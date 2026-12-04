@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 # Precomputed sets for faster lookups
 IGNORE_WORDS = {
-    "rarbg", "dub", "sub", "sample", "mkv", "aac", "combined",
+    "rarbg", "dub", "sub", "sample", "mkv", "aac", "combined", "ofcl",
     "action", "adventure", "animation", "biography", "comedy", "crime",
     "documentary", "drama", "family", "fantasy", "film-noir", "history",
     "horror", "music", "musical", "mystery", "romance", "sci-fi", "sport",
@@ -42,7 +42,11 @@ MOVIE_AUTOPOST_TEXT = (
     "🔊 <b>Audio: {languages}</b>\n"
     "🎞️ <b>Quality: {qualities}</b>\n"
     "📝 <b>Subtitles: English</b>\n"
-    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>"
+    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
+    "<b>_____________________________</b>\n\n"
+    "⚡️<b>Available Now</b>\n"
+    "▶️<b>Watch It In VCL Player App</b>\n"
+    "👇<b>Get The F!les</b>"
 )
 
 SERIES_AUTOPOST_TEXT = (
@@ -539,15 +543,14 @@ def generate_movie_message(movie_doc, base_name):
 
     is_series = ("#SERIES" in all_tags) or (movie_doc.get("tag") == "#SERIES") or bool(seasons_found)
 
-    # Clean title (strip trailing year if present so {year} stays in its own slot for movies)
     clean_title = re.sub(r"\s*\(?(?:19|20)\d{2}\)?\s*$", "", base_name).strip() or base_name
     filtered_qualities = [q for q in ALLOWED_QUALITIES if q in all_qualities]
-    quality_str = ", ".join(filtered_qualities) if filtered_qualities else "N/A"
+    quality_str = " • ".join(filtered_qualities) if filtered_qualities else "N/A"
     language_str = ", ".join(sorted(all_languages)) if all_languages else "N/A"
 
     if is_series:
         if seasons_found:
-            season_str = ", ".join(f"S{s}" for s in sorted(seasons_found))
+            season_str = ", ".join(f"S{s:02d}" for s in sorted(seasons_found))
         else:
             season_str = "S01"
         return SERIES_AUTOPOST_TEXT.format(
