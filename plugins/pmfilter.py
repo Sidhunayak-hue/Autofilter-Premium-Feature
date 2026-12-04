@@ -133,22 +133,17 @@ def format_file_button(file, index: int | None = None) -> InlineKeyboardButton:
     title = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", title).strip()
     title = re.sub(r"\s+", " ", title)
     size_tag = format_bracket_size(getattr(file, "file_size", 0))
-    prefix = f"{index}. " if index is not None else ""
     return InlineKeyboardButton(
-        text=f"{prefix}{size_tag} {title}".strip(),
+        text=f"{size_tag} {title}".strip(),
         callback_data=f'file#{file.file_id}',
     )
 
 
 def build_result_buttons(page_files, key: str, offset: int, next_offset, total: int, req: int, settings: dict):
-    is_episode_list = sum(1 for f in page_files if extract_season_episode(f) is not None) >= 2
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
 
     if settings.get('button'):
-        btn = [
-            [format_file_button(file, index=(offset + idx + 1) if is_episode_list else None)]
-            for idx, file in enumerate(page_files)
-        ]
+        btn = [[format_file_button(file)] for file in page_files]
         btn.insert(0,
                    [
                        InlineKeyboardButton(
