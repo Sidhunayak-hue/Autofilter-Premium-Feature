@@ -6,7 +6,7 @@ import warnings
 import logging
 
 from io import BytesIO
-from PIL import Image
+from PIL import Image, ImageOps
 from info import DREAMXBOTZ_IMAGE_FETCH, TMDB_API_KEY
 from imdb import Cinemagoer
 
@@ -42,12 +42,21 @@ async def fetch_image(url, size=(1280, 720)):
                     return None
 
                 data = await response.read()
-                img = Image.open(BytesIO(data))
-                img = img.convert("RGB")
-                img = img.resize(size, Image.LANCZOS)
+                img = Image.open(BytesIO(data)).convert("RGB")
+
+                # Keep original proportions.
+                # Fit the image inside a landscape canvas without stretching.
+                img.thumbnail(size, Image.LANCZOS)
+
+                canvas = Image.new("RGB", size, (0, 0, 0))
+
+                x = (size[0] - img.width) // 2
+                y = (size[1] - img.height) // 2
+
+                canvas.paste(img, (x, y))
 
                 out = BytesIO()
-                img.save(out, format="JPEG", quality=90)
+                canvas.save(out, format="JPEG", quality=90)
                 out.seek(0)
 
                 return out
@@ -184,8 +193,11 @@ async def get_movie_detailsx(query, id=False, file=None):
     Direct TMDB API integration.
 
     Supports movies and TV series.
-    Prefers landscape backdrops.
-    Falls back to portrait posters when no backdrop exists.
+    Priority:
+    1. Landscape TMDB backdrop.
+    2. Original portrait TMDB poster as fallback.
+
+    No artificial title text or image overlays.
     """
 
     if not TMDB_API_KEY:
@@ -258,7 +270,7 @@ async def get_movie_detailsx(query, id=False, file=None):
                 else ["movie", "tv"]
             )
 
-            # Try the original title and title without year.
+            # Try original title and title without year.
             search_queries = [
                 search_query,
                 re.sub(
@@ -325,7 +337,7 @@ async def get_movie_detailsx(query, id=False, file=None):
                         if not title:
                             continue
 
-                        # Ignore results without usable images.
+                        # Accept results with either image type.
                         if not (
                             item.get("backdrop_path")
                             or item.get("poster_path")
@@ -351,8 +363,8 @@ async def get_movie_detailsx(query, id=False, file=None):
                 )
                 return {}
 
-            # Prefer the closest title match.
-            # When matches are equally close, prefer landscape backdrop.
+            # First select the closest title match.
+            # For similarly matching titles, prefer landscape artwork.
             candidates.sort(
                 key=lambda x: (
                     x["similarity"],
@@ -376,20 +388,31 @@ async def get_movie_detailsx(query, id=False, file=None):
             poster_path = item.get("poster_path")
             backdrop_path = item.get("backdrop_path")
 
-            # Prefer landscape backdrop as the main announcement image.
+            # LANDSCAPE FIRST.
+            # Use portrait only when landscape is unavailable.
             if backdrop_path:
-                poster = f"{image_url}/w1280{backdrop_path}"
+                poster = f"{image_url}/original{backdrop_path}"
+                image_type = "landscape"
 
             elif poster_path:
-                poster = f"{image_url}/w780{poster_path}"
+                poster = f"{image_url}/original{poster_path}"
+                image_type = "portrait_fallback"
 
             else:
                 poster = None
+                image_type = "none"
 
-            # Keep the original backdrop separately available.
+            # Keep the original landscape backdrop separately.
             backdrop = (
-                f"{image_url}/w1280{backdrop_path}"
+                f"{image_url}/original{backdrop_path}"
                 if backdrop_path
+                else None
+            )
+
+            # Keep the original portrait poster separately.
+            original_poster = (
+                f"{image_url}/original{poster_path}"
+                if poster_path
                 else None
             )
 
@@ -429,8 +452,11 @@ async def get_movie_detailsx(query, id=False, file=None):
                 # Main image: landscape preferred.
                 "poster_url": poster,
 
-                # Separate landscape backdrop field.
+                # Additional image URLs.
                 "backdrop_url": backdrop,
+                "original_poster_url": original_poster,
+
+                "image_type": image_type,
 
                 "tmdb_id": tmdb_id,
                 "tmdb_url": tmdb_url,
@@ -456,11 +482,11 @@ async def get_movie_detailsx(query, id=False, file=None):
             }
 
             logger.info(
-                "TMDB poster found: %s (%s) - %s | Backdrop: %s",
+                "TMDB image selected: %s (%s) - %s | Type: %s",
                 title,
                 year,
                 media_type,
-                bool(backdrop_path)
+                image_type
             )
 
             return details
