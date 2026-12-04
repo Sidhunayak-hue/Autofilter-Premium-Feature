@@ -1,4 +1,10 @@
-from utils import get_size, is_subscribed, is_req_subscribed, group_setting_buttons, get_poster, get_posterx, temp, get_settings, save_group_settings, get_cap, imdb, is_check_admin, extract_request_content, log_error, clean_filename, generate_season_variations, clean_search_text
+from utils import (
+    get_size, is_subscribed, is_req_subscribed, group_setting_buttons,
+    get_poster, get_posterx, get_result_poster, temp, get_settings,
+    save_group_settings, get_cap, imdb, is_check_admin,
+    extract_request_content, log_error, clean_filename,
+    generate_season_variations, clean_search_text,
+)
 import tracemalloc
 from fuzzywuzzy import process
 from dreamxbotz.util.file_properties import get_name, get_hash
@@ -122,17 +128,9 @@ async def get_search_poster_url(query_text: str) -> str | None:
 
     poster_url = None
     try:
-        data = await get_posterx(title) if globals().get("TMDB_ON_SEARCH") else await get_poster(title)
-        if isinstance(data, dict):
-            poster_url = (
-                data.get("poster")
-                or data.get("poster_url")
-                or data.get("poster_path")
-                or data.get("image")
-                or data.get("thumb")
-            )
-            if isinstance(poster_url, str) and poster_url.startswith("/"):
-                poster_url = f"https://image.tmdb.org/t/p/w500{poster_url}"
+        poster_url = await get_result_poster(title)
+        if isinstance(poster_url, str) and poster_url.startswith("/"):
+            poster_url = f"https://image.tmdb.org/t/p/w500{poster_url}"
     except Exception as e:
         logger.warning("Poster lookup failed for '%s': %s", title, e)
 
