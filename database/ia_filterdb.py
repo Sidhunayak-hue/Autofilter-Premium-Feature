@@ -12,7 +12,6 @@ from marshmallow import ValidationError
 from info import *
 from utils import get_settings, save_group_settings
 from datetime import datetime, timedelta
-import logging
 import asyncio
 
 logger = logging.getLogger(__name__)
@@ -31,6 +30,29 @@ instance = Instance.from_db(db)
 client2 = AsyncIOMotorClient(DATABASE_URI2)
 db2 = client2[DATABASE_NAME]
 instance2 = Instance.from_db(db2)
+
+REGIONAL_LANGUAGE_ALIASES = {
+    "telugu": ["telugu", "tel"],
+    "tel": ["telugu", "tel"],
+    "tamil": ["tamil", "tam"],
+    "tam": ["tamil", "tam"],
+    "malayalam": ["malayalam", "mal"],
+    "mal": ["malayalam", "mal"],
+    "kannada": ["kannada", "kan"],
+    "kan": ["kannada", "kan"],
+    "hindi": ["hindi", "hin"],
+    "hin": ["hindi", "hin"],
+    "english": ["english", "eng"],
+    "eng": ["english", "eng"],
+}
+
+SEARCH_NOISE_WORDS = {
+    "rarbg", "dub", "dubbed", "sub", "subs", "subtitle", "subtitles", "esub",
+    "sample", "mkv", "mp4", "avi", "aac", "ac3", "eac3", "dts", "hevc", "x264", "x265",
+    "hdcam", "hdtc", "camrip", "ts", "tc", "telesync", "dvdscr", "dvdrip", "predvd",
+    "webrip", "web-dl", "webdl", "tvrip", "hdtv", "bluray", "brrip", "bdrip", "hdrip",
+    "ofcl", "official", "full", "movie", "movies", "series", "with", "and", "in"
+}
 
 
 @instance.register
@@ -138,6 +160,42 @@ async def save_file(media):
     logger.info(f"[SUCCESS] '{file_name}' saved to {target_db} DB.")
     return True, 1
 
+
+def _normalize_query_string(q: str) -> str:
+    s = (q or "").strip().lower()
+    s = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", s)
+    s = re.sub(r"[._\-:/\\()\[\]{}]+", " ", s)
+    tokens = [t for t in s.split() if t and t not in SEARCH_NOISE_WORDS]
+    return re.sub(r"\s+", " ", " ".join(tokens)).strip()
+
+
+def _word_regex_piece(word: str) -> str:
+    w = word.lower()
+    if w in REGIONAL_LANGUAGE_ALIASES:
+        alts = "|".join(re.escape(a) for a in REGIONAL_LANGUAGE_ALIASES[w])
+        return rf"(?<![a-z0-9])(?:{alts})(?![a-z0-9])"
+    if re.fullmatch(r"(?:19|20)\d{2}", w):
+        return rf"(?<![a-z0-9])\(?{re.escape(w)}\)?(?![a-z0-9])"
+    if len(w) <= 3:
+        # Short queries like 'kid' or 'kgf' match as whole tokens/prefixes rather than random substrings
+        return rf"(?<![a-z0-9]){re.escape(w)}[a-z0-9]*"
+    return rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])"
+
+
+def _build_query_regex(q: str):
+    cleaned = _normalize_query_string(q)
+    if not cleaned:
+        return None
+    words = cleaned.split()
+    sep = r"[\s._\-:/\\()\[\]{}+]*"
+    if len(words) == 1:
+        pattern = _word_regex_piece(words[0])
+    else:
+        pieces = [_word_regex_piece(w) for w in words]
+        pattern = sep.join(pieces)
+    return re.compile(pattern, flags=re.IGNORECASE)
+
+
 async def get_search_results(chat_id, query, file_type=None, max_results=None, offset=0, filter=False):
     if chat_id is not None:
         settings = await get_settings(int(chat_id))
@@ -149,34 +207,40 @@ async def get_search_results(chat_id, query, file_type=None, max_results=None, o
                 settings = await get_settings(int(chat_id))
                 max_results = 10 if settings.get("max_btn") else int(MAX_B_TN)
 
-    # This is the new "middle-ground" regex logic for speed and flexibility
     if isinstance(query, list):
-        # This part handles season searches etc., where you need to match any of the full phrases.
-        raw_pattern = '|'.join(re.escape(q.strip()) for q in query if q.strip())
-        regex_list = [re.compile(raw_pattern, re.IGNORECASE)] if raw_pattern else []
-        
+        compiled_list = []
+        for item in query:
+            if not item or not str(item).strip():
+                continue
+            r = _build_query_regex(str(item))
+            if r:
+                compiled_list.append(r)
+            else:
+                compiled_list.append(re.compile(re.escape(str(item).strip()), re.IGNORECASE))
+
+        if not compiled_list:
+            return [], "", 0
+
         if USE_CAPTION_FILTER:
-            filter_mongo = {"$or": ([{"file_name": r} for r in regex_list] + [{"caption": r} for r in regex_list])}
+            filter_mongo = {
+                "$or": (
+                    [{"file_name": r} for r in compiled_list]
+                    + [{"caption": r} for r in compiled_list]
+                )
+            }
         else:
-            filter_mongo = {"$or": [{"file_name": r} for r in regex_list]}
+            filter_mongo = {"$or": [{"file_name": r} for r in compiled_list]}
     else:
-        query = query.strip()
+        query = (query or "").strip()
         if not query:
-            return [], None, 0
-            
-        # This is the key change for balancing speed and flexibility
-        if ' ' in query:
-            # For multi-word queries, allow spaces, dots, or hyphens between words.
-            words = [re.escape(word) for word in query.split()]
-            raw_pattern = r'.*'.join(words)
-        else:
-            # For single-word queries, use a flexible substring search.
-            raw_pattern = re.escape(query)
+            return [], "", 0
 
         try:
-            regex = re.compile(raw_pattern, flags=re.IGNORECASE)
+            regex = _build_query_regex(query)
+            if regex is None:
+                return [], "", 0
         except re.error:
-            return [], None, 0
+            return [], "", 0
 
         if USE_CAPTION_FILTER:
             filter_mongo = {"$or": [{"file_name": regex}, {"caption": regex}]}
@@ -185,19 +249,18 @@ async def get_search_results(chat_id, query, file_type=None, max_results=None, o
 
     if file_type:
         filter_mongo["file_type"] = file_type
-    
-    # The rest of the function remains the same, using parallel queries.
+
     if ULTRA_FAST_MODE:
         limit = max_results + 1
         find_tasks = [Media.find(filter_mongo).sort("$natural", -1).skip(offset).limit(limit).to_list(length=limit)]
         if MULTIPLE_DB:
             find_tasks.append(Media2.find(filter_mongo).sort("$natural", -1).skip(offset).limit(limit).to_list(length=limit))
-        
+
         results = await asyncio.gather(*find_tasks)
         files = results[0]
         if MULTIPLE_DB and len(results) > 1:
             files.extend(results[1])
-        
+
         files = files[:limit]
 
         has_next_page = len(files) > max_results
@@ -213,24 +276,25 @@ async def get_search_results(chat_id, query, file_type=None, max_results=None, o
         if MULTIPLE_DB:
             count_tasks.append(Media2.count_documents(filter_mongo))
             find_tasks.append(Media2.find(filter_mongo).sort("$natural", -1).skip(offset).limit(max_results).to_list(length=max_results))
-        
+
         count_results, find_results = await asyncio.gather(
             asyncio.gather(*count_tasks),
             asyncio.gather(*find_tasks)
         )
-        
+
         total_results = sum(count_results)
         files = find_results[0]
         if MULTIPLE_DB and len(find_results) > 1:
             files.extend(find_results[1])
-        
+
         files = files[:max_results]
-        
+
         next_offset = offset + len(files)
         if next_offset >= total_results:
             next_offset = ""
 
     return files, next_offset, total_results
+
 
 async def get_bad_files(query, file_type=None):
     query = query.strip()
@@ -242,7 +306,7 @@ async def get_bad_files(query, file_type=None):
         raw_pattern = query.replace(" ", r".*[\s\.\+\-_()]")
     try:
         regex = re.compile(raw_pattern, flags=re.IGNORECASE)
-    except:
+    except Exception:
         return []
     if USE_CAPTION_FILTER:
         filter = {'$or': [{'file_name': regex}, {'caption': regex}]}
@@ -264,17 +328,17 @@ async def get_bad_files(query, file_type=None):
 
 async def get_file_details(query):
     filter = {"file_id": query}
-    
+
     tasks = [Media.find(filter).to_list(length=1)]
     if MULTIPLE_DB:
         tasks.append(Media2.find(filter).to_list(length=1))
-        
+
     results = await asyncio.gather(*tasks)
-    
+
     for filedetails in results:
         if filedetails:
             return filedetails
-            
+
     return []
 
 
