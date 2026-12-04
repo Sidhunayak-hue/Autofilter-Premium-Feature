@@ -1426,6 +1426,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             return
 
 
+    
     elif query.data == "prestream":
         await query.answer(text=script.PRE_STREAM_ALERT, show_alert=True)
         dreamcinezone = await client.send_photo(
@@ -1439,42 +1440,23 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await asyncio.sleep(DELETE_TIME)
         await dreamcinezone.delete()
 
-
     elif query.data == "pagesn1":
         await query.answer(text=script.PAGE_TXT, show_alert=True)
 
     elif query.data == "sinfo":
         await query.answer(text=script.SINFO, show_alert=True)
 
-            elif query.data == "sinfo":
-        await query.answer(text=script.SINFO, show_alert=True)
-
     elif query.data == "start":
-        buttons = []
-        if START_EXTRA_BTNS:
-            buttons.append([
-                InlineKeyboardButton('🔰 ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ 🔰', url=f'http://telegram.me/{temp.U_NAME}?startgroup=true')
-            ])
-            buttons.append([
-                InlineKeyboardButton(' ʜᴇʟᴘ 📢', callback_data='help'),
-                InlineKeyboardButton(' ᴀʙᴏᴜᴛ 📖', callback_data='about')
-            ])
-        else:
-            buttons.append([
-                InlineKeyboardButton(' ᴀʙᴏᴜᴛ 📖', callback_data='about')
-            ])
-
-        last_row = []
-        if TOP_SEARCH:
-            last_row.append(InlineKeyboardButton('ᴛᴏᴘ sᴇᴀʀᴄʜɪɴɢ ⭐', callback_data="topsearch"))
-        if START_EXTRA_BTNS:
-            last_row.append(InlineKeyboardButton('ᴜᴘɢʀᴀᴅᴇ 🎟', callback_data="premium_info"))
-        if last_row:
-            buttons.append(last_row)
+        buttons = [[
+            InlineKeyboardButton("About", callback_data="about"),
+            InlineKeyboardButton("Close", callback_data="close")
+        ]]
 
         reply_markup = InlineKeyboardMarkup(buttons)
+
         current_time = datetime.now(pytz.timezone(TIMEZONE))
         curr_time = current_time.hour
+
         if curr_time < 12:
             gtxt = "ɢᴏᴏᴅ ᴍᴏʀɴɪɴɢ 🌞"
         elif curr_time < 17:
@@ -1483,20 +1465,28 @@ async def cb_handler(client: Client, query: CallbackQuery):
             gtxt = "ɢᴏᴏᴅ ᴇᴠᴇɴɪɴɢ 🌘"
         else:
             gtxt = "ɢᴏᴏᴅ ɴɪɢʜᴛ 🌑"
+
         try:
             await client.edit_message_media(
                 query.message.chat.id,
                 query.message.id,
                 InputMediaPhoto(random.choice(PICS))
             )
-        except Exception as e:
+        except Exception:
             pass
-        await query.message.edit_text(
-            text=script.START_TXT.format(query.from_user.mention, gtxt, temp.U_NAME, temp.B_NAME),
+
+        await query.message.edit_caption(
+            caption=script.START_TXT.format(
+                query.from_user.mention,
+                gtxt,
+                temp.U_NAME,
+                temp.B_NAME
+            ),
             reply_markup=reply_markup,
             parse_mode=enums.ParseMode.HTML
         )
         await query.answer(MSG_ALRT)
+
 
     elif query.data == "donation":
         buttons = [[
