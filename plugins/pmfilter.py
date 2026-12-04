@@ -42,12 +42,85 @@ EPISODE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+ALLOWED_AUTOPOST_QUALITIES = ("480p", "720p", "1080p")
+
 NO_RESULTS_TEXT = (
     "<blockquote><b>❗ No Results Found</b>\n\n"
     "<b>Please check the spelling,\n"
     "or it might not be available\n"
     "in our database.</b></blockquote>"
 )
+
+MOVIE_AUTOPOST_TEXT = (
+    "🎬 <b>{title}</b> <b>{year}</b>\n\n"
+    "🔊 <b>Audio: {languages}</b>\n"
+    "🎞️ <b>Quality: {qualities}</b>\n"
+    "📝 <b>Subtitles: English</b>\n"
+    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>"
+)
+
+SERIES_AUTOPOST_TEXT = (
+    "🎬 <b>{title}</b> <b>{season}</b>\n\n"
+    "🔊 <b>Audio: {languages}</b>\n"
+    "🎞️ <b>Quality: {qualities}</b>\n"
+    "📝 <b>Subtitles: English</b>\n"
+    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
+    "<b>_____________________________</b>\n\n"
+    "⚡️<b>Available Now</b>\n"
+    "▶️<b>Watch It In VCL Player App</b>\n"
+    "👇<b>Get The F!les</b>"
+)
+
+
+def format_autopost_qualities(raw_qualities) -> str:
+    if not raw_qualities:
+        return "N/A"
+
+    if isinstance(raw_qualities, str):
+        items = re.split(r"[,/|+\s]+", raw_qualities)
+    else:
+        items = list(raw_qualities)
+
+    found = []
+    for item in items:
+        q = str(item).strip().lower()
+        if q in ALLOWED_AUTOPOST_QUALITIES and q not in found:
+            found.append(q)
+
+    return ", ".join(found) if found else "N/A"
+
+
+def build_autopost_caption(
+    *,
+    is_series: bool = False,
+    title: str = "",
+    year: str = "",
+    season: str = "",
+    languages: str = "N/A",
+    qualities=None,
+) -> str:
+    clean_title = (title or "Unknown").strip()
+    clean_langs = ", ".join(
+        [x.strip() for x in (languages.split(",") if isinstance(languages, str) else list(languages or [])) if x.strip()]
+    ) or "N/A"
+    filtered_qualities = format_autopost_qualities(qualities)
+
+    if is_series:
+        clean_season = (season or "S01").strip()
+        return SERIES_AUTOPOST_TEXT.format(
+            title=clean_title,
+            season=clean_season,
+            languages=clean_langs,
+            qualities=filtered_qualities,
+        )
+
+    clean_year = (year or "").strip()
+    return MOVIE_AUTOPOST_TEXT.format(
+        title=clean_title,
+        year=clean_year,
+        languages=clean_langs,
+        qualities=filtered_qualities,
+    )
 
 
 def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
@@ -927,7 +1000,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 print(f"Error In killfiledq -{e}")
                 await query.message.edit_text(f'Error: {e}')
             else:
-                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛᴀᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
+                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
 
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
