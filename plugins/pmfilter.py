@@ -126,6 +126,7 @@ async def get_search_poster_url(query_text: str) -> str | None:
         if isinstance(data, dict):
             poster_url = (
                 data.get("poster")
+                or data.get("poster_url")
                 or data.get("poster_path")
                 or data.get("image")
                 or data.get("thumb")
@@ -133,31 +134,32 @@ async def get_search_poster_url(query_text: str) -> str | None:
             if isinstance(poster_url, str) and poster_url.startswith("/"):
                 poster_url = f"https://image.tmdb.org/t/p/w500{poster_url}"
     except Exception as e:
-        logger.debug("Poster lookup failed for '%s': %s", title, e)
+        logger.warning("Poster lookup failed for '%s': %s", title, e)
 
-    POSTER_CACHE[cache_key] = poster_url
+    if poster_url:
+        POSTER_CACHE[cache_key] = poster_url
     return poster_url
 
 
-async def _attach_poster_to_result(client, sent_msg, query_text: str, caption: str, reply_markup):
-    try:
-        if not sent_msg or len(caption) > 1024:
-            return
-        poster_url = await get_search_poster_url(query_text)
-        if not poster_url:
-            return
-        await client.edit_message_media(
-            chat_id=sent_msg.chat.id,
-            message_id=sent_msg.id,
-            media=InputMediaPhoto(
-                media=poster_url,
+async def send_result_message(message, query_text: str, caption: str, reply_markup):
+    poster_url = await get_search_poster_url(query_text)
+    if poster_url and len(caption) <= 1024:
+        try:
+            return await message.reply_photo(
+                photo=poster_url,
                 caption=caption,
+                reply_markup=reply_markup,
                 parse_mode=enums.ParseMode.HTML,
-            ),
-            reply_markup=reply_markup,
-        )
-    except Exception as e:
-        logger.debug("Could not attach poster to result message: %s", e)
+            )
+        except Exception as e:
+            logger.warning("reply_photo failed for '%s', falling back to text: %s", query_text, e)
+
+    return await message.reply_text(
+        text=caption,
+        reply_markup=reply_markup,
+        disable_web_page_preview=True,
+        parse_mode=enums.ParseMode.HTML,
+    )
 
 
 def format_autopost_qualities(raw_qualities) -> str:
@@ -2242,15 +2244,7 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
         markup = InlineKeyboardMarkup(btn)
         sent = None
         try:
-            sent = await message.reply_text(
-                text=cap,
-                reply_markup=markup,
-                disable_web_page_preview=True,
-                parse_mode=enums.ParseMode.HTML,
-            )
-            asyncio.create_task(
-                _attach_poster_to_result(client, sent, search, cap, markup)
-            )
+            sent = await send_result_message(message, search, cap, markup)
         except Exception as e:
             logger.exception("Failed to send result: %s", e)
             return
