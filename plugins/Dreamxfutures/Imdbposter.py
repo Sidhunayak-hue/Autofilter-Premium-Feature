@@ -144,12 +144,20 @@ async def get_movie_detailsx(query, id=False, file=None):
                 if resp.status != 200:
                     text = await resp.text()
                     logger.error(f"API request failed [{resp.status}] for query={q}\n {text}")
-                    return await resp.json()
-                
+                    try:
+                        error_data = await resp.json()
+                        return error_data if isinstance(error_data, dict) else {}
+                    except Exception:
+                        return {}
+
                 data = await resp.json()
     except Exception as e:
         logger.error(f"An error occurred in get_movie_detailsx: {e}")
-        return None
+        return {}
+
+    if not isinstance(data, dict) or data.get("error"):
+        logger.error("TMDB poster service returned invalid data for query=%r: %r", q, data)
+        return {}
 
     # Normalize fields
     details = {}
