@@ -685,3 +685,5 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         except MessageNotModified:
             pass
     await query.answer()
+
+# --- Paste the rest of your original pmfilter.py (seasons_cb_handler, auto_filter, etc.) below ---
