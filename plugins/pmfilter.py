@@ -37,6 +37,69 @@ BUTTONS1 = {}
 BUTTONS2 = {}
 SPELL_CHECK = {}
 
+EPISODE_PATTERN = re.compile(
+    r"(?:S(\d{1,3})\s*[-._ ]?\s*E(\d{1,3})|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
+    re.IGNORECASE,
+)
+
+
+def extract_season_episode(file) -> tuple[int, int] | None:
+    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
+    match = EPISODE_PATTERN.search(text)
+    if not match:
+        return None
+    if match.group(1) and match.group(2):
+        return (int(match.group(1)), int(match.group(2)))
+    if match.group(3) and match.group(4):
+        return (int(match.group(3)), int(match.group(4)))
+    if match.group(5):
+        return (1, int(match.group(5)))
+    if match.group(6):
+        return (1, int(match.group(6)))
+    return None
+
+
+def sort_episode_files(files):
+    if not files:
+        return []
+    files_list = list(files)
+    episode_matches = [(extract_season_episode(f), idx, f) for idx, f in enumerate(files_list)]
+    ep_count = sum(1 for se, _, _ in episode_matches if se is not None)
+    if ep_count < 2:
+        return files_list
+
+    sorted_items = sorted(
+        episode_matches,
+        key=lambda item: (
+            0 if item[0] is not None else 1,
+            item[0][0] if item[0] is not None else 999999,
+            item[0][1] if item[0] is not None else 999999,
+            item[1],
+        ),
+    )
+    return [item[2] for item in sorted_items]
+
+
+async def get_ordered_page_files(chat_id, search, offset: int, settings: dict):
+    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+    offset = max(0, int(offset or 0))
+
+    all_files, _, total_results = await get_search_results(
+        chat_id,
+        search,
+        offset=0,
+        max_results=max(total_results or 500, offset + page_size + 50),
+        filter=True,
+    )
+    if not all_files:
+        return [], "", 0
+
+    ordered_files = sort_episode_files(all_files)
+    total = len(ordered_files)
+    page_files = ordered_files[offset:offset + page_size]
+    next_offset = (offset + page_size) if (offset + page_size) < total else ""
+    return page_files, next_offset, total
+
 
 def format_bracket_size(size_bytes: int) -> str:
     size_bytes = int(size_bytes or 0)
@@ -45,19 +108,118 @@ def format_bracket_size(size_bytes: int) -> str:
     return f"[{round(size_bytes / (1024 ** 2))}MB]"
 
 
-def format_file_button(file) -> InlineKeyboardButton:
+def format_file_button(file, index: int | None = None) -> InlineKeyboardButton:
     raw_name = getattr(file, "file_name", None) or getattr(file, "caption", None) or "File"
     title = clean_filename(raw_name)
     title = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", title).strip()
     title = re.sub(r"\s+", " ", title)
     size_tag = format_bracket_size(getattr(file, "file_size", 0))
+    prefix = f"{index}. " if index is not None else ""
     return InlineKeyboardButton(
-        text=f"{size_tag} {title}".strip(),
-        callback_data=f'file#{file.file_id}'
+        text=f"{prefix}{size_tag} {title}".strip(),
+        callback_data=f'file#{file.file_id}',
     )
 
 
-def build_result_caption(query: str, first_name: str, count: int, files=None, chat_id=None, button_mode: bool = True) -> str:
+def build_result_buttons(page_files, key: str, offset: int, next_offset, total: int, req: int, settings: dict):
+    is_episode_list = sum(1 for f in page_files if extract_season_episode(f) is not None) >= 2
+    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+
+    if settings.get('button'):
+        btn = [
+            [format_file_button(file, index=(offset + idx + 1) if is_episode_list else None)]
+            for idx, file in enumerate(page_files)
+        ]
+        btn.insert(0,
+                   [
+                       InlineKeyboardButton(
+                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
+                       InlineKeyboardButton(
+                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
+                       InlineKeyboardButton(
+                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
+                   ])
+        btn.insert(0,
+                   [
+                       InlineKeyboardButton(
+                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
+                   ])
+    else:
+        btn = []
+        btn.insert(0,
+                   [
+                       InlineKeyboardButton(
+                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
+                       InlineKeyboardButton(
+                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
+                       InlineKeyboardButton(
+                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
+                   ])
+        btn.insert(0,
+                   [
+                       InlineKeyboardButton(
+                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
+                   ])
+
+    if next_offset != "":
+        if ULTRA_FAST_MODE:
+            if 0 < offset <= page_size:
+                off_set = 0
+            elif offset == 0:
+                off_set = None
+            else:
+                off_set = offset - page_size
+
+            if next_offset == 0:
+                btn.append([
+                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
+                    InlineKeyboardButton(f"{math.ceil(offset / page_size) + 1}", callback_data="pages"),
+                ])
+            elif off_set is None:
+                btn.append([
+                    InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"),
+                    InlineKeyboardButton(f"{math.ceil(offset / page_size) + 1}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+            else:
+                btn.append([
+                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
+                    InlineKeyboardButton(f"{math.ceil(offset / page_size) + 1}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+        else:
+            total_pages = max(1, math.ceil(int(total) / page_size))
+            current_page = (offset // page_size) + 1
+            if offset == 0:
+                btn.append([
+                    InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"),
+                    InlineKeyboardButton(f"{current_page}/{total_pages}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+            else:
+                prev_offset = max(0, offset - page_size)
+                btn.append([
+                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{prev_offset}"),
+                    InlineKeyboardButton(f"{current_page}/{total_pages}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+    else:
+        if offset > 0:
+            total_pages = max(1, math.ceil(int(total) / page_size))
+            current_page = (offset // page_size) + 1
+            prev_offset = max(0, offset - page_size)
+            btn.append([
+                InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{prev_offset}"),
+                InlineKeyboardButton(f"{current_page}/{total_pages}", callback_data="pages"),
+            ])
+        else:
+            btn.append([InlineKeyboardButton(
+                text="↭ ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ ↭", callback_data="pages")])
+
+    return btn
+
+
+def build_result_caption(query: str, first_name: str, count: int, files=None, chat_id=None, button_mode: bool = True, start_index: int = 1) -> str:
     safe_query = query
     safe_name = first_name or "Member"
     cap = (
@@ -70,7 +232,7 @@ def build_result_caption(query: str, first_name: str, count: int, files=None, ch
     )
     if not button_mode and files:
         cap += "\n\n<b><u>Your Requested Files Are Here</u></b>\n\n"
-        for idx, file in enumerate(files, start=1):
+        for idx, file in enumerate(files, start=start_index):
             cap += (
                 f"<b>\n{idx}. <a href='https://telegram.me/{temp.U_NAME}"
                 f"?start=file_{chat_id}_{file.file_id}'>"
@@ -197,148 +359,24 @@ async def next_page(bot, query):
     if not search:
         await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
         return
-    files, n_offset, total = await get_search_results(query.message.chat.id, search, offset=offset, filter=True)
-    try:
-        n_offset = int(n_offset)
-    except Exception:
-        n_offset = 0
 
+    settings = await get_settings(query.message.chat.id)
+    files, n_offset, total = await get_ordered_page_files(query.message.chat.id, search, offset=offset, settings=settings)
     if not files:
         return
+
     temp.GETALL[key] = files
     temp.SHORT[query.from_user.id] = query.message.chat.id
-    settings = await get_settings(query.message.chat.id)
-    if settings.get('button'):
-        btn = [[format_file_button(file)] for file in files]
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ]
-                   )
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-                   ]
-                   )
-    else:
-        btn = []
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ]
-                   )
-        btn.insert(0, [
-            InlineKeyboardButton("Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-        ])
-    if ULTRA_FAST_MODE:
-        if 0 < offset <= 10:
-            off_set = 0
-        elif offset == 0:
-            off_set = None
-        else:
-            off_set = offset - 10
-        if n_offset == 0:
-            btn.append(
-                [InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(f"{math.ceil(int(offset)/10)+1}", callback_data="pages")]
-            )
-        elif off_set is None:
-            btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(f"{math.ceil(int(offset)/10)+1}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-        else:
-            btn.append(
-                [
-                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                    InlineKeyboardButton(f"{math.ceil(int(offset)/10)+1}", callback_data="pages"),
-                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                ],
-            )
-    else:
-        try:
-            if settings['max_btn']:
-                if 0 < offset <= 10:
-                    off_set = 0
-                elif offset == 0:
-                    off_set = None
-                else:
-                    off_set = offset - 10
-                if n_offset == 0:
-                    btn.append([InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages")])
-                elif off_set is None:
-                    btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-                else:
-                    btn.append(
-                        [
-                            InlineKeyboardButton(
-                                "⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                            InlineKeyboardButton(
-                                f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"),
-                            InlineKeyboardButton(
-                                "ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                        ],
-                    )
-            else:
-                if 0 < offset <= int(MAX_B_TN):
-                    off_set = 0
-                elif offset == 0:
-                    off_set = None
-                else:
-                    off_set = offset - int(MAX_B_TN)
-                if n_offset == 0:
-                    btn.append([InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/int(MAX_B_TN))+1} / {math.ceil(total/int(MAX_B_TN))}", callback_data="pages")])
-                elif off_set is None:
-                    btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/int(MAX_B_TN))+1} / {math.ceil(total/int(MAX_B_TN))}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-                else:
-                    btn.append(
-                        [
-                            InlineKeyboardButton(
-                                "⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                            InlineKeyboardButton(
-                                f"{math.ceil(int(offset)/int(MAX_B_TN))+1} / {math.ceil(total/int(MAX_B_TN))}", callback_data="pages"),
-                            InlineKeyboardButton(
-                                "ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                        ],
-                    )
-        except KeyError:
-            await save_group_settings(query.message.chat.id, 'max_btn', True)
-            if 0 < offset <= 10:
-                off_set = 0
-            elif offset == 0:
-                off_set = None
-            else:
-                off_set = offset - 10
-            if n_offset == 0:
-                btn.append(
-                    [InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages")]
-                )
-            elif off_set is None:
-                btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                    f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-            else:
-                btn.append(
-                    [
-                        InlineKeyboardButton(
-                            "⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                        InlineKeyboardButton(
-                            f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"),
-                        InlineKeyboardButton(
-                            "ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                    ],
-                )
+    btn = build_result_buttons(
+        page_files=files,
+        key=key,
+        offset=offset,
+        next_offset=n_offset,
+        total=total,
+        req=int(req),
+        settings=settings,
+    )
+
     if not settings["button"]:
         cap = build_result_caption(
             query=search,
@@ -347,6 +385,7 @@ async def next_page(bot, query):
             files=files,
             chat_id=query.message.chat.id,
             button_mode=False,
+            start_index=offset + 1,
         )
         try:
             if query.message.caption:
@@ -456,68 +495,21 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     if qual != "homepage":
         search = f"{search} {qual}"
     BUTTONS[key] = search
-    files, offset, total_results = await get_search_results(chat_id, search, offset=0, filter=True)
+    settings = await get_settings(message.chat.id)
+    files, n_offset, total_results = await get_ordered_page_files(chat_id, search, offset=0, settings=settings)
     if not files:
         await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
         return
     temp.GETALL[key] = files
-    settings = await get_settings(message.chat.id)
-    if settings.get('button'):
-        btn = [[format_file_button(file)] for file in files]
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ])
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-                   ])
-    else:
-        btn = []
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ]
-                   )
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-                   ])
-    if offset != "":
-        try:
-            if settings['max_btn']:
-                btn.append(
-                    [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")]
-                )
-            else:
-                btn.append(
-                    [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        text=f"1/{math.ceil(int(total_results)/int(MAX_B_TN))}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")]
-                )
-        except KeyError:
-            await save_group_settings(query.message.chat.id, 'max_btn', True)
-            btn.append(
-                [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                    text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")]
-            )
-    else:
-        btn.append(
-            [InlineKeyboardButton(
-                text="↭ ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ ↭", callback_data="pages")]
-        )
+    btn = build_result_buttons(
+        page_files=files,
+        key=key,
+        offset=0,
+        next_offset=n_offset,
+        total=total_results,
+        req=req,
+        settings=settings,
+    )
     if not settings["button"]:
         cap = build_result_caption(
             query=search,
@@ -526,6 +518,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
             files=files,
             chat_id=chat_id,
             button_mode=False,
+            start_index=1,
         )
         try:
             await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
@@ -596,70 +589,21 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     if lang != "homepage":
         search = f"{search} {lang}"
     BUTTONS[key] = search
-    files, offset, total_results = await get_search_results(chat_id, search, offset=0, filter=True)
+    settings = await get_settings(message.chat.id)
+    files, n_offset, total_results = await get_ordered_page_files(chat_id, search, offset=0, settings=settings)
     if not files:
         await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
         return
     temp.GETALL[key] = files
-    settings = await get_settings(message.chat.id)
-    if settings.get('button'):
-        btn = [[format_file_button(file)] for file in files]
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ]
-                   )
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-                   ]
-                   )
-    else:
-        btn = []
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ])
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-                   ])
-    if offset != "":
-        try:
-            if settings['max_btn']:
-                btn.append(
-                    [
-                        InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                            text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")
-                    ])
-            else:
-                btn.append(
-                    [
-                        InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                            text=f"1/{math.ceil(int(total_results)/int(MAX_B_TN))}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")
-                    ])
-        except KeyError:
-            await save_group_settings(query.message.chat.id, 'max_btn', True)
-            btn.append(
-                [
-                    InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")
-                ])
-    else:
-        btn.append([InlineKeyboardButton(
-            text="↭ ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ ↭", callback_data="pages")])
+    btn = build_result_buttons(
+        page_files=files,
+        key=key,
+        offset=0,
+        next_offset=n_offset,
+        total=total_results,
+        req=req,
+        settings=settings,
+    )
     if not settings["button"]:
         cap = build_result_caption(
             query=search,
@@ -668,6 +612,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
             files=files,
             chat_id=chat_id,
             button_mode=False,
+            start_index=1,
         )
         try:
             await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
@@ -736,54 +681,22 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
 
     chat_id = query.message.chat.id
     req = query.from_user.id
-    files, n_offset, total_results = await get_search_results(chat_id, query_input, offset=0, filter=True)
+    settings = await get_settings(chat_id)
+    files, n_offset, total_results = await get_ordered_page_files(chat_id, query_input, offset=0, settings=settings)
     if not files:
         BUTTONS[key] = None
         return await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ꜰᴏᴜɴᴅ 🚫", show_alert=True)
 
     temp.GETALL[key] = files
-    settings = await get_settings(chat_id)
-    btn: list[list[InlineKeyboardButton]] = []
-    if settings.get("button"):
-        btn.extend([[format_file_button(f)] for f in files])
-    btn.insert(
-        0,
-        [
-            InlineKeyboardButton("Qᴜᴀʟɪᴛʏ", callback_data=f"qualities#{key}"),
-            InlineKeyboardButton("Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-            InlineKeyboardButton("Sᴇᴀꜱᴏɴ", callback_data=f"seasons#{key}"),
-        ],
+    btn = build_result_buttons(
+        page_files=files,
+        key=key,
+        offset=0,
+        next_offset=n_offset,
+        total=total_results,
+        req=req,
+        settings=settings,
     )
-    btn.insert(
-        0,
-        [
-            InlineKeyboardButton("Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}"),
-        ],
-    )
-    if n_offset != "":
-        try:
-            if settings['max_btn']:
-                btn.append(
-                    [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")]
-                )
-            else:
-                btn.append(
-                    [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        text=f"1/{math.ceil(int(total_results)/int(MAX_B_TN))}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")]
-                )
-        except KeyError:
-            await save_group_settings(query.message.chat.id, 'max_btn', True)
-            btn.append(
-                [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                    text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")]
-            )
-    else:
-        n_offset = 0
-        btn.append(
-            [InlineKeyboardButton(
-                "↭  ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ ↭", callback_data="pages")]
-        )
     if not settings.get("button"):
         cap = build_result_caption(
             query=search_final,
@@ -792,6 +705,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
             files=files,
             chat_id=chat_id,
             button_mode=False,
+            start_index=1,
         )
         try:
             await query.message.edit_text(
@@ -1731,9 +1645,9 @@ async def auto_filter(client, msg, spoll=False):
                 search = search.replace("-", " ")
                 search = search.replace(":", "")
 
-                files, offset, total_results = await get_search_results(message.chat.id, search, offset=0, filter=True)
-
                 settings = await get_settings(message.chat.id)
+                files, offset, total_results = await get_ordered_page_files(message.chat.id, search, offset=0, settings=settings)
+
                 if not files:
                     if settings.get("spell_check"):
                         is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
@@ -1750,76 +1664,24 @@ async def auto_filter(client, msg, spoll=False):
             message = msg.message.reply_to_message
             search, files, offset, total_results = spoll
             settings = await get_settings(message.chat.id)
+            files = sort_episode_files(files)
             await msg.message.delete()
 
         key = f"{message.chat.id}-{message.id}"
         FRESH[key] = search
         temp.GETALL[key] = files
         temp.SHORT[message.from_user.id] = message.chat.id
+        req_user_id = message.from_user.id if message.from_user else 0
 
-        if settings.get('button'):
-            btn = [[format_file_button(file)] for file in files]
-            btn.insert(0,
-                       [
-                           InlineKeyboardButton(
-                               'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                           InlineKeyboardButton(
-                               "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                           InlineKeyboardButton(
-                               "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                       ]
-                       )
-            btn.insert(0,
-                       [
-                           InlineKeyboardButton(
-                               "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-                       ])
-        else:
-            btn = []
-            btn.insert(0,
-                       [
-                           InlineKeyboardButton(
-                               'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                           InlineKeyboardButton(
-                               "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                           InlineKeyboardButton(
-                               "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                       ]
-                       )
-            btn.insert(0,
-                       [
-                           InlineKeyboardButton(
-                               "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-                       ])
-
-        if offset != "":
-            req = message.from_user.id if message.from_user else 0
-            if ULTRA_FAST_MODE:
-                btn.append(
-                    [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        text="1", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")]
-                )
-            else:
-                try:
-                    if settings['max_btn']:
-                        btn.append(
-                            [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                                text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")]
-                        )
-                    else:
-                        btn.append(
-                            [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                                text=f"1/{math.ceil(int(total_results)/int(MAX_B_TN))}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")]
-                        )
-                except KeyError:
-                    await save_group_settings(message.chat.id, 'max_btn', True)
-                    btn.append(
-                        [InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                            text=f"1/{math.ceil(int(total_results)/10)}", callback_data="pages"), InlineKeyboardButton(text="ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{offset}")]
-                    )
-        else:
-            btn.append([InlineKeyboardButton(
-                text="↭ ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ ↭", callback_data="pages")])
+        btn = build_result_buttons(
+            page_files=files,
+            key=key,
+            offset=0,
+            next_offset=offset,
+            total=total_results,
+            req=req_user_id,
+            settings=settings,
+        )
 
         cap = build_result_caption(
             query=search,
@@ -1828,6 +1690,7 @@ async def auto_filter(client, msg, spoll=False):
             files=files,
             chat_id=message.chat.id,
             button_mode=bool(settings.get('button')),
+            start_index=1,
         )
         temp.IMDB_CAP[message.from_user.id] = cap
 
