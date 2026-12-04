@@ -178,8 +178,8 @@ SEASON_COUNT = 12
 SEASONS = [f"S{str(i).zfill(2)}" for i in range(1, SEASON_COUNT + 1)]
 
 BAD_WORDS = {
-    "PrivateMovieZ",
-    "toonworld4all",
+    "Ofcl",
+    "TrollerMawa_Ofcl -",
     "themoviesboss",
     "1tamilmv",
     "tamilblasters",
