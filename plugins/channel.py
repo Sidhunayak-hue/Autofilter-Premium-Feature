@@ -26,16 +26,16 @@ IGNORE_WORDS = {
     "thriller", "war", "western", "hdcam", "hdtc", "camrip", "ts", "tc",
     "telesync", "dvdscr", "dvdrip", "predvd", "webrip", "web-dl", "tvrip",
     "hdtv", "web dl", "webdl", "bluray", "brrip", "bdrip", "360p", "480p",
-    "720p", "1080p", "2160p", "4k", "1440p", "540p", "240p", "140p", "hevc",
+    "720p", "1080p", "2160p", "4k", "1440p", "", "240p", "140p", "hevc",
     "hdrip", "hin", "hindi", "tam", "tamil", "kan", "kannada", "tel", "telugu",
     "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali",
     "mar", "marathi", "guj", "gujarati", "urd", "urdu", "kor", "korean", "jpn",
     "japanese", "nf", "netflix", "sonyliv", "sony", "sliv", "amzn", "prime",
-    "primevideo", "hotstar", "zee5", "jio", "jhs", "aha", "hbo", "paramount",
-    "Ofcl -", "TrollerMawa_Ofcl -", "sunnxt", "-"
+    "primevideo", "hotstar", "zee5", "jio", "jhs", "aha", "TrollerMawa", "-",
+    "apple", "TrollerMawa_Ofcl", "sunnxt", "Ofcl"
 } | BAD_WORDS
 
-ALLOWED_QUALITIES = ("480p", "720p", "1080p")
+ALLOWED_QUALITIES = ("540p", "480p", "720p", "1080p")
 
 MOVIE_AUTOPOST_TEXT = (
     "🎬 <b>{title}</b> <b>{year}</b>\n\n"
@@ -291,13 +291,13 @@ async def get_best_movie_details(base_name):
                 result = await get_movie_detailsx(query)
                 if isinstance(result, dict) and not result.get("error"):
                     tmdb_details = result
-                    if tmdb_details.get("poster_url") or tmdb_details.get("backdrop_url"):
+                    if tmdb_details.get("poster_url"):
                         break
             except Exception:
                 logger.exception("TMDB lookup failed for %r", query)
 
     imdb_details = {}
-    if not tmdb_details or not (tmdb_details.get("poster_url") or tmdb_details.get("backdrop_url")):
+    if not tmdb_details.get("poster_url"):
         for query in queries:
             try:
                 result = await get_movie_details(query)
@@ -310,8 +310,7 @@ async def get_best_movie_details(base_name):
 
     details = dict(imdb_details)
     details.update(tmdb_details)
-    tmdb_image = (tmdb_details.get("backdrop_url") if LANDSCAPE_POSTER else tmdb_details.get("poster_url"))
-    details["poster_url"] = tmdb_image or tmdb_details.get("poster_url") or imdb_details.get("poster_url")
+    details["poster_url"] = tmdb_details.get("poster_url") or imdb_details.get("poster_url")
     details["url"] = details.get("url") or imdb_details.get("url")
     details["tmdb_url"] = details.get("tmdb_url") or tmdb_details.get("tmdb_url")
     return details
