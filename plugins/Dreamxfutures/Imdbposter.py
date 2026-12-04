@@ -200,6 +200,7 @@ async def get_movie_detailsx(query, id=False, file=None):
 
         timeout = aiohttp.ClientTimeout(total=20)
 
+ 
         async with aiohttp.ClientSession(timeout=timeout) as session:
 
             # Search both movies and television.
@@ -208,87 +209,89 @@ async def get_movie_detailsx(query, id=False, file=None):
                 else ["movie", "tv"]
             )
 
+            # Try multiple title variations.
+            search_queries = [
+                search_query,
+                re.sub(
+                    r'\b(19|20)\d{2}\b',
+                    '',
+                    search_query
+                ).strip()
+            ]
+
+            search_queries = list(dict.fromkeys(
+                q for q in search_queries if q
+            ))
+
             candidates = []
 
-            
-        # Try multiple title variations
-        search_queries = [
-            search_query,
-            re.sub(r'\b(19|20)\d{2}\b', '', search_query).strip()
-        ]
+            for media_type in endpoints:
 
-        search_queries = list(dict.fromkeys(
-            q for q in search_queries if q
-        ))
+                for current_query in search_queries:
 
-        candidates = []
+                    url = f"{base_url}/search/{media_type}"
 
-        for media_type in endpoints:
+                    params = {
+                        "api_key": TMDB_API_KEY,
+                        "query": current_query,
+                        "language": "en-US",
+                        "include_adult": "false",
+                        "page": 1
+                    }
 
-            for current_query in search_queries:
+                    async with session.get(
+                        url,
+                        params=params
+                    ) as response:
 
-                url = f"{base_url}/search/{media_type}"
+                        if response.status != 200:
+                            logger.error(
+                                "TMDB %s search failed: %s",
+                                media_type,
+                                response.status
+                            )
+                            continue
 
-                params = {
-                    "api_key": TMDB_API_KEY,
-                    "query": current_query,
-                    "language": "en-US",
-                    "include_adult": "false",
-                    "page": 1
-                }
+                        data = await response.json()
 
-                async with session.get(
-                    url,
-                    params=params
-                ) as response:
+                    results = data.get("results", [])
 
-                    if response.status != 200:
-                        logger.error(
-                            "TMDB %s search failed: %s",
-                            media_type,
-                            response.status
-                        )
-                        continue
-
-                    data = await response.json()
-
-                results = data.get("results", [])
-
-                logger.info(
-                    "TMDB search: %s | %s | %s results",
-                    media_type,
-                    current_query,
-                    len(results)
-                )
-
-                for item in results:
-
-                    title = (
-                        item.get("name")
-                        if media_type == "tv"
-                        else item.get("title")
+                    logger.info(
+                        "TMDB search: %s | %s | %s results",
+                        media_type,
+                        current_query,
+                        len(results)
                     )
 
-                    if not title:
-                        continue
+                    for item in results:
 
-                    if not (
-                        item.get("poster_path")
-                        or item.get("backdrop_path")
-                    ):
-                        continue
+                        title = (
+                            item.get("name")
+                            if media_type == "tv"
+                            else item.get("title")
+                        )
 
-                    similarity = difflib.SequenceMatcher(
-                        None,
-                        current_query.lower(),
-                        title.lower()
-                    ).ratio()
+                        if not title:
+                            continue
 
-                    candidates.append({
-                        "item": item,
-                        "media_type": media_type,
-                        "similarity": similarity
-                    })
+                        if not (
+                            item.get("poster_path")
+                            or item.get("backdrop_path")
+                        ):
+                            continue
+
+                        similarity = difflib.SequenceMatcher(
+                            None,
+                            current_query.lower(),
+                            title.lower()
+                        ).ratio()
+
+                        candidates.append({
+                            "item": item,
+                            "media_type": media_type,
+                            "similarity": similarity
+                        })
+
 
 
             if not candidates:
