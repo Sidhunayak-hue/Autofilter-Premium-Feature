@@ -196,6 +196,13 @@ BAD_WORDS = {
     "villa",
     "tg",
     "original"
+    "Ofcl"
+    "ofcl"
+     "Ofcl -"
+     "ofcl -"
+     "@TrollerMawa_Ofcl"
+     "@TrollerMawa_Ofcl —"
+     "@TrollerMawa_Ofcl -"
 } # Set of bad words to filter out
    
 
