@@ -402,27 +402,45 @@ async def save_group_settings(group_id, key, value):
     await db.update_settings(group_id, current)
 
 
-def clean_filename(file_name):
-    unwanted = {word.lower() for word in BAD_WORDS}
 
-    # Remove unwanted words even when separated by dots,
-    # underscores, hyphens or other filename separators.
-    for word in unwanted:
-        pattern = (
+def clean_filename(file_name):
+    if not file_name:
+        return file_name
+
+    # Remove unwanted channel tags and usernames
+    file_name = re.sub(
+        r'(?i)@TrollerMawa_Ofcl',
+        ' ',
+        file_name
+    )
+
+    # Remove Ofcl as a complete word, including nearby trailing dashes
+    file_name = re.sub(
+        r'(?i)(?<![a-zA-Z0-9])ofcl(?![a-zA-Z0-9])\s*[-—–]?',
+        ' ',
+        file_name
+    )
+
+    # Remove other configured bad words
+    for word in BAD_WORDS:
+        if word.lower() == "ofcl":
+            continue
+
+        file_name = re.sub(
             r'(?i)(?<![a-zA-Z0-9])'
             + re.escape(word)
-            + r'(?![a-zA-Z0-9])'
+            + r'(?![a-zA-Z0-9])',
+            ' ',
+            file_name
         )
-        file_name = re.sub(pattern, ' ', file_name)
 
-    # Remove Telegram usernames and unwanted links.
-    file_name = re.sub(r'@\S+', ' ', file_name)
-    file_name = re.sub(r'www\.\S+', ' ', file_name)
-
-    # Remove leftover separators and extra spaces.
-    file_name = re.sub(r'[\s\-—_]+', ' ', file_name)
+    # Clean extra spaces and leftover punctuation
+    file_name = re.sub(r'\s+', ' ', file_name)
+    file_name = re.sub(r'^\s*[-—–]+\s*', '', file_name)
+    file_name = re.sub(r'\s*[-—–]+\s*$', '', file_name)
 
     return file_name.strip()
+
 
 
 def get_size(size):
