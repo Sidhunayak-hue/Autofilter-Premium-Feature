@@ -38,6 +38,7 @@ BUTTONS1 = {}
 BUTTONS2 = {}
 SPELL_CHECK = {}
 SIMPLIFIED_SEARCH_CACHE = {}
+POSTER_CACHE = {}
 
 EPISODE_PATTERN = re.compile(
     r"(?:S(\d{1,3})\s*[-._ ]?\s*E(\d{1,3})|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
@@ -96,6 +97,67 @@ SERIES_AUTOPOST_TEXT = (
     "▶️<b>Watch It In VCL Player App</b>\n"
     "👇<b>Get The F!les</b>"
 )
+
+
+def _clean_poster_title(raw_query: str) -> str:
+    q = re.sub(
+        r"\b(s\d{1,2}\s*e\d{1,3}|s\d{1,2}|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"web\s*dl|webrip|bluray|brrip|hdrip|esub|hindi|tamil|telugu|malayalam|kannada|english)\b",
+        " ",
+        raw_query or "",
+        flags=re.IGNORECASE,
+    )
+    q = re.sub(r"\s+", " ", q).strip()
+    return q or (raw_query or "").strip()
+
+
+async def get_search_poster_url(query_text: str) -> str | None:
+    title = _clean_poster_title(query_text)
+    if not title:
+        return None
+
+    cache_key = title.lower()
+    if cache_key in POSTER_CACHE:
+        return POSTER_CACHE[cache_key]
+
+    poster_url = None
+    try:
+        data = await get_posterx(title) if globals().get("TMDB_ON_SEARCH") else await get_poster(title)
+        if isinstance(data, dict):
+            poster_url = (
+                data.get("poster")
+                or data.get("poster_path")
+                or data.get("image")
+                or data.get("thumb")
+            )
+            if isinstance(poster_url, str) and poster_url.startswith("/"):
+                poster_url = f"https://image.tmdb.org/t/p/w500{poster_url}"
+    except Exception as e:
+        logger.debug("Poster lookup failed for '%s': %s", title, e)
+
+    POSTER_CACHE[cache_key] = poster_url
+    return poster_url
+
+
+async def _attach_poster_to_result(client, sent_msg, query_text: str, caption: str, reply_markup):
+    try:
+        if not sent_msg or len(caption) > 1024:
+            return
+        poster_url = await get_search_poster_url(query_text)
+        if not poster_url:
+            return
+        await client.edit_message_media(
+            chat_id=sent_msg.chat.id,
+            message_id=sent_msg.id,
+            media=InputMediaPhoto(
+                media=poster_url,
+                caption=caption,
+                parse_mode=enums.ParseMode.HTML,
+            ),
+            reply_markup=reply_markup,
+        )
+    except Exception as e:
+        logger.debug("Could not attach poster to result message: %s", e)
 
 
 def format_autopost_qualities(raw_qualities) -> str:
@@ -839,7 +901,9 @@ async def next_page(bot, query):
             start_index=offset + 1,
         )
         try:
-            if query.message.caption:
+            if query.message.photo and len(cap) <= 1024:
+                await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+            elif query.message.caption:
                 try:
                     await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
                 except Exception as e:
@@ -972,7 +1036,10 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
             start_index=1,
         )
         try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+            if query.message.photo and len(cap) <= 1024:
+                await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+            else:
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
     else:
@@ -1066,7 +1133,10 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
             start_index=1,
         )
         try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+            if query.message.photo and len(cap) <= 1024:
+                await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+            else:
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
     else:
@@ -1159,12 +1229,19 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
             start_index=1,
         )
         try:
-            await query.message.edit_text(
-                text=cap,
-                reply_markup=InlineKeyboardMarkup(btn),
-                disable_web_page_preview=True,
-                parse_mode=enums.ParseMode.HTML,
-            )
+            if query.message.photo and len(cap) <= 1024:
+                await query.message.edit_caption(
+                    caption=cap,
+                    reply_markup=InlineKeyboardMarkup(btn),
+                    parse_mode=enums.ParseMode.HTML,
+                )
+            else:
+                await query.message.edit_text(
+                    text=cap,
+                    reply_markup=InlineKeyboardMarkup(btn),
+                    disable_web_page_preview=True,
+                    parse_mode=enums.ParseMode.HTML,
+                )
         except MessageNotModified:
             pass
     else:
@@ -2162,13 +2239,17 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
         )
         temp.IMDB_CAP[message.from_user.id] = cap
 
+        markup = InlineKeyboardMarkup(btn)
         sent = None
         try:
             sent = await message.reply_text(
                 text=cap,
-                reply_markup=InlineKeyboardMarkup(btn),
+                reply_markup=markup,
                 disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML,
+            )
+            asyncio.create_task(
+                _attach_poster_to_result(client, sent, search, cap, markup)
             )
         except Exception as e:
             logger.exception("Failed to send result: %s", e)
