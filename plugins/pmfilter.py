@@ -43,6 +43,26 @@ EPISODE_PATTERN = re.compile(
 )
 
 
+async def send_no_files_log(client, message, query_text: str):
+    log_chat = globals().get("LOG_CHANNEL") or globals().get("BIN_CHANNEL")
+    if not log_chat:
+        return
+    try:
+        user_id = message.from_user.id if message.from_user else 0
+        user_name = message.from_user.first_name if message.from_user else "Unknown"
+        safe_query = (query_text or message.text or "").strip()
+        text = (
+            f"#No Files Found for this request,\n\n"
+            f"id : {user_id}\n"
+            f"Name : {user_name}\n\n"
+            f"Message : {safe_query}\n\n"
+            f"ignore if spelling is wrong"
+        )
+        await client.send_message(chat_id=int(log_chat), text=text)
+    except Exception as e:
+        logger.exception("Failed to send no-files log: %s", e)
+
+
 def extract_season_episode(file) -> tuple[int, int] | None:
     text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
     match = EPISODE_PATTERN.search(text)
@@ -1663,6 +1683,7 @@ async def auto_filter(client, msg, spoll=False):
                 files, offset, total_results = await get_ordered_page_files(message.chat.id, search, offset=0, settings=settings)
 
                 if not files:
+                    await send_no_files_log(client, message, search or message.text)
                     if settings.get("spell_check"):
                         is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
 
