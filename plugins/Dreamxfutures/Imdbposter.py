@@ -210,13 +210,28 @@ async def get_movie_detailsx(query, id=False, file=None):
 
             candidates = []
 
-            for media_type in endpoints:
+            
+        # Try multiple title variations
+        search_queries = [
+            search_query,
+            re.sub(r'\b(19|20)\d{2}\b', '', search_query).strip()
+        ]
+
+        search_queries = list(dict.fromkeys(
+            q for q in search_queries if q
+        ))
+
+        candidates = []
+
+        for media_type in endpoints:
+
+            for current_query in search_queries:
 
                 url = f"{base_url}/search/{media_type}"
 
                 params = {
                     "api_key": TMDB_API_KEY,
-                    "query": search_query,
+                    "query": current_query,
                     "language": "en-US",
                     "include_adult": "false",
                     "page": 1
@@ -228,18 +243,23 @@ async def get_movie_detailsx(query, id=False, file=None):
                 ) as response:
 
                     if response.status != 200:
-                        error = await response.text()
                         logger.error(
-                            "TMDB %s search failed [%s]: %s",
+                            "TMDB %s search failed: %s",
                             media_type,
-                            response.status,
-                            error[:300]
+                            response.status
                         )
                         continue
 
                     data = await response.json()
 
                 results = data.get("results", [])
+
+                logger.info(
+                    "TMDB search: %s | %s | %s results",
+                    media_type,
+                    current_query,
+                    len(results)
+                )
 
                 for item in results:
 
@@ -252,16 +272,16 @@ async def get_movie_detailsx(query, id=False, file=None):
                     if not title:
                         continue
 
-                    if not item.get("poster_path") and not item.get("backdrop_path"):
+                    if not (
+                        item.get("poster_path")
+                        or item.get("backdrop_path")
+                    ):
                         continue
-
-                    normalized_query = search_query.lower()
-                    normalized_title = title.lower()
 
                     similarity = difflib.SequenceMatcher(
                         None,
-                        normalized_query,
-                        normalized_title
+                        current_query.lower(),
+                        title.lower()
                     ).ratio()
 
                     candidates.append({
@@ -269,6 +289,7 @@ async def get_movie_detailsx(query, id=False, file=None):
                         "media_type": media_type,
                         "similarity": similarity
                     })
+
 
             if not candidates:
                 logger.warning(
