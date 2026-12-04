@@ -409,17 +409,24 @@ async def start(client, message):
                 protect_content=settings.get('file_secure', PROTECT_CONTENT),
                 reply_markup=InlineKeyboardMarkup(btn))
 
-            filetype = msg.media
+                        filetype = msg.media
             file = getattr(msg, filetype.value)
             title = file.file_name
-size = get_size(file.file_size)
-f_caption = f"<code>{title}</code>"
+            size = get_size(file.file_size)
+            f_caption = f"<code>{title}</code>"
+
             settings = await get_settings(int(grp_id))
             DREAMX_CAPTION = settings.get('caption', CUSTOM_FILE_CAPTION)
+
             if DREAMX_CAPTION:
                 try:
-                    f_caption=DREAMX_CAPTION.format(file_name= '' if title is None else title, file_size='' if size is None else size, file_caption='')
-                except:
+                    f_caption = DREAMX_CAPTION.format(
+                        file_name='' if title is None else title,
+                        file_size='' if size is None else size,
+                        file_caption=''
+                    )
+                except Exception as e:
+                    logger.exception(e)
                     return
             await msg.edit_caption(
                 f_caption,
