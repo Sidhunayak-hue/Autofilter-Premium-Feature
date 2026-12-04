@@ -234,13 +234,54 @@ async def process_and_send_update(bot, filename, caption):
     except Exception as e:
         logger.exception("Processing failed: %s", e)
 
+async def get_best_movie_details(base_name):
+    """Try TMDB first (when enabled), then IMDb; tolerate missing poster data."""
+    queries = [base_name]
+    # For episodic filenames, retry with the series title only.
+    series_title = re.sub(r"\s+S\d{1,2}\s*E\d{1,2}.*$", "", base_name, flags=re.IGNORECASE).strip()
+    if series_title and series_title.casefold() != base_name.casefold():
+        queries.append(series_title)
+
+    tmdb_details = {}
+    if TMDB_POSTER:
+        for query in queries:
+            try:
+                result = await get_movie_detailsx(query)
+                if isinstance(result, dict) and not result.get("error"):
+                    tmdb_details = result
+                    if tmdb_details.get("poster_url") or tmdb_details.get("backdrop_url"):
+                        break
+            except Exception:
+                logger.exception("TMDB lookup failed for %r", query)
+
+    imdb_details = {}
+    # Always allow IMDb to supply a missing poster, even if TMDB supplied metadata.
+    if not tmdb_details or not (tmdb_details.get("poster_url") or tmdb_details.get("backdrop_url")):
+        for query in queries:
+            try:
+                result = await get_movie_details(query)
+                if isinstance(result, dict):
+                    imdb_details = result
+                    if imdb_details.get("poster_url"):
+                        break
+            except Exception:
+                logger.exception("IMDb lookup failed for %r", query)
+
+    details = dict(imdb_details)
+    details.update(tmdb_details)
+    # Prefer the selected TMDB image, but fall back to IMDb when TMDB has none.
+    tmdb_image = (tmdb_details.get("backdrop_url") if LANDSCAPE_POSTER else tmdb_details.get("poster_url"))
+    details["poster_url"] = tmdb_image or tmdb_details.get("poster_url") or imdb_details.get("poster_url")
+    details["url"] = details.get("url") or imdb_details.get("url")
+    details["tmdb_url"] = details.get("tmdb_url") or tmdb_details.get("tmdb_url")
+    return details
+
+
 async def _process_with_lock(bot, filename, caption, media_info, base_name, processed):
     if not hasattr(db, 'movie_updates'):
         db.movie_updates = db.db.movie_updates
 
     movie_doc = await db.movie_updates.find_one({"_id": base_name})
-    global error_tmdb
-    error_tmdb=False
     file_data = {
         "filename": filename,
         "processed": processed,
@@ -254,14 +295,7 @@ async def _process_with_lock(bot, filename, caption, media_info, base_name, proc
     }
 
     if not movie_doc:
-        if TMDB_POSTER:
-            details = await get_movie_detailsx(base_name)
-            if details.get("error"):
-                error_tmdb=True
-                logger.info("TMDB error switching to IMDB")
-                details = await get_movie_details(base_name) or {}
-        else:
-            details = await get_movie_details(base_name) or {}
+        details = await get_best_movie_details(base_name)
 
         raw_genres = details.get("genres", "N/A")
         if isinstance(raw_genres, str):
@@ -272,10 +306,10 @@ async def _process_with_lock(bot, filename, caption, media_info, base_name, proc
         movie_doc = {
             "_id": base_name,
             "files": [file_data],
-            "poster_url": details.get("backdrop_url") if LANDSCAPE_POSTER and TMDB_POSTER and not error_tmdb else details.get("poster_url"),
+            "poster_url": details.get("poster_url"),
             "genres": genres,
             "rating": details.get("rating", "N/A"),
-            "imdb_url": details.get("url", "")if not TMDB_POSTER else details.get("tmdb_url"),
+            "imdb_url": details.get("tmdb_url") or details.get("url", ""),
             "year": media_info["year"] or details.get("year"),
             "tag": media_info["tag"],
             "ott_platform": media_info["ott_platform"],
@@ -305,7 +339,33 @@ async def _process_with_lock(bot, filename, caption, media_info, base_name, proc
             {"$push": {"files": file_data}}
         )
         movie_doc["files"].append(file_data)
-        schedule_update(bot, base_name)
+
+        # Existing records created before poster lookup was fixed may have no poster.
+        if not movie_doc.get("poster_url"):
+            refreshed = await get_best_movie_details(base_name)
+            poster_url = refreshed.get("poster_url")
+            if poster_url:
+                await db.movie_updates.update_one(
+                    {"_id": base_name},
+                    {"$set": {"poster_url": poster_url}}
+                )
+                movie_doc["poster_url"] = poster_url
+                old_message_id = movie_doc.get("message_id")
+                if old_message_id and not movie_doc.get("is_photo", False):
+                    try:
+                        await bot.delete_messages(MOVIE_UPDATE_CHANNEL, old_message_id)
+                    except Exception:
+                        logger.warning("Could not replace previous text-only movie post for %s", base_name)
+                    await db.movie_updates.update_one(
+                        {"_id": base_name},
+                        {"$set": {"message_id": None, "is_photo": False}}
+                    )
+                    movie_doc["message_id"] = None
+
+        if movie_doc.get("poster_url") and not movie_doc.get("message_id"):
+            await send_movie_update(bot, base_name)
+        else:
+            schedule_update(bot, base_name)
 
 async def send_movie_update(bot, base_name):
     max_retries = 3
@@ -324,8 +384,11 @@ async def send_movie_update(bot, base_name):
                 )
             ]])
 
+            resized_poster = None
             if movie_doc.get("poster_url") and not LINK_PREVIEW:
-                resized_poster = await fetch_image(movie_doc["poster_url"], size=(2560, 1440) if LANDSCAPE_POSTER and TMDB_POSTER and not error_tmdb else (853, 1280))
+                resized_poster = await fetch_image(movie_doc["poster_url"])
+
+            if resized_poster is not None and not LINK_PREVIEW:
                 msg = await bot.send_photo(
                     chat_id=MOVIE_UPDATE_CHANNEL,
                     photo=resized_poster,
