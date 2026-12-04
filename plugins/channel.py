@@ -20,20 +20,42 @@ logger = logging.getLogger(__name__)
 # Precomputed sets for faster lookups
 IGNORE_WORDS = {
     "rarbg", "dub", "sub", "sample", "mkv", "aac", "combined",
-    "action", "adventure", "animation", "biography", "comedy", "crime", 
-    "documentary", "drama", "family", "fantasy", "film-noir", "history", 
-    "horror", "music", "musical", "mystery", "romance", "sci-fi", "sport", 
-    "thriller", "war", "western", "hdcam", "hdtc", "camrip", "ts", "tc", 
-    "telesync", "dvdscr", "dvdrip", "predvd", "webrip", "web-dl", "tvrip", 
-    "hdtv", "web dl", "webdl", "bluray", "brrip", "bdrip", "360p", "480p", 
-    "720p", "1080p", "2160p", "4k", "1440p", "540p", "240p", "140p", "hevc", 
-    "hdrip", "hin", "hindi", "tam", "tamil", "kan", "kannada", "tel", "telugu", 
-    "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali", 
-    "mar", "marathi", "guj", "gujarati", "urd", "urdu", "kor", "korean", "jpn", 
-    "japanese", "nf", "netflix", "sonyliv", "sony", "sliv", "amzn", "prime", 
-    "primevideo", "hotstar", "zee5", "jio", "jhs", "aha", "hbo", "paramount", 
+    "action", "adventure", "animation", "biography", "comedy", "crime",
+    "documentary", "drama", "family", "fantasy", "film-noir", "history",
+    "horror", "music", "musical", "mystery", "romance", "sci-fi", "sport",
+    "thriller", "war", "western", "hdcam", "hdtc", "camrip", "ts", "tc",
+    "telesync", "dvdscr", "dvdrip", "predvd", "webrip", "web-dl", "tvrip",
+    "hdtv", "web dl", "webdl", "bluray", "brrip", "bdrip", "360p", "480p",
+    "720p", "1080p", "2160p", "4k", "1440p", "540p", "240p", "140p", "hevc",
+    "hdrip", "hin", "hindi", "tam", "tamil", "kan", "kannada", "tel", "telugu",
+    "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali",
+    "mar", "marathi", "guj", "gujarati", "urd", "urdu", "kor", "korean", "jpn",
+    "japanese", "nf", "netflix", "sonyliv", "sony", "sliv", "amzn", "prime",
+    "primevideo", "hotstar", "zee5", "jio", "jhs", "aha", "hbo", "paramount",
     "apple", "hoichoi", "sunnxt", "viki"
-}|BAD_WORDS
+} | BAD_WORDS
+
+ALLOWED_QUALITIES = ("480p", "720p", "1080p")
+
+MOVIE_AUTOPOST_TEXT = (
+    "🎬 <b>{title}</b> <b>{year}</b>\n\n"
+    "🔊 <b>Audio: {languages}</b>\n"
+    "🎞️ <b>Quality: {qualities}</b>\n"
+    "📝 <b>Subtitles: English</b>\n"
+    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>"
+)
+
+SERIES_AUTOPOST_TEXT = (
+    "🎬 <b>{title}</b> <b>{season}</b>\n\n"
+    "🔊 <b>Audio: {languages}</b>\n"
+    "🎞️ <b>Quality: {qualities}</b>\n"
+    "📝 <b>Subtitles: English</b>\n"
+    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
+    "<b>_____________________________</b>\n\n"
+    "⚡️<b>Available Now</b>\n"
+    "▶️<b>Watch It In VCL Player App</b>\n"
+    "👇<b>Get The F!les</b>"
+)
 
 # Constants
 CAPTION_LANGUAGES = {
@@ -74,14 +96,14 @@ NORMALIZE_PATTERN = re.compile(r"[._]+|[()\[\]{}:;'–!,.?_]")
 QUALITY_PATTERN = re.compile(
     r"\b(?:HDCam|HDTC|CamRip|TS|TC|TeleSync|DVDScr|DVDRip|PreDVD|"
     r"WEBRip|WEB-DL|TVRip|HDTV|WEB DL|WebDl|BluRay|BRRip|BDRip|"
-    r"360p|480p|720p|1080p|2160p|4K|1440p|540p|240p|140p|HEVC|HDRip)\b", 
+    r"360p|480p|720p|1080p|2160p|4K|1440p|540p|240p|140p|HEVC|HDRip)\b",
     re.IGNORECASE
 )
 YEAR_PATTERN = re.compile(r"(?<![A-Za-z0-9])(?:19|20)\d{2}(?![A-Za-z0-9])")
-RANGE_REGEX = re.compile(r'\bS(\d{1,2})[^\w\n\r]*E(?:p(?:isode)?)?0*(\d{1,2})\s*(?:to|-)\s*(?:E(?:p(?:isode)?)?)?0*(\d{1,2})',re.IGNORECASE)
+RANGE_REGEX = re.compile(r'\bS(\d{1,2})[^\w\n\r]*E(?:p(?:isode)?)?0*(\d{1,2})\s*(?:to|-)\s*(?:E(?:p(?:isode)?)?)?0*(\d{1,2})', re.IGNORECASE)
 SINGLE_REGEX = re.compile(r'\bS(\d{1,2})[^\w\n\r]*E(?:p(?:isode)?)?0*(\d{1,3})', re.IGNORECASE)
 NAMED_REGEX = re.compile(r'Season\s*0*(\d{1,2})[\s\-,:]*Ep(?:isode)?\s*0*(\d{1,3})', re.IGNORECASE)
-EP_ONLY_RANGE = re.compile(r'\b(?:EP|Episode)0*(\d{1,3})\s*-\s*0*(\d{1,3})\b',re.IGNORECASE)
+EP_ONLY_RANGE = re.compile(r'\b(?:EP|Episode)0*(\d{1,3})\s*-\s*0*(\d{1,3})\b', re.IGNORECASE)
 
 
 MEDIA_FILTER = filters.document | filters.video | filters.audio
@@ -92,22 +114,32 @@ pending_updates = {}
 def clean_mentions_links(text: str) -> str:
     return CLEAN_PATTERN.sub("", text or "").strip()
 
+
 def normalize(s: str) -> str:
     s = NORMALIZE_PATTERN.sub(" ", s)
     return re.sub(r"\s+", " ", s).strip()
+
 
 def remove_ignored_words(text: str) -> str:
     IGNORE_WORDS_LOWER = {w.lower() for w in IGNORE_WORDS}
     return " ".join(word for word in text.split() if word.lower() not in IGNORE_WORDS_LOWER)
 
+
 def get_qualities(text: str) -> str:
     qualities = QUALITY_PATTERN.findall(text)
-    return ", ".join(qualities) if qualities else "N/A"
+    found = []
+    for q in qualities:
+        ql = q.lower()
+        if ql in ALLOWED_QUALITIES and ql not in found:
+            found.append(ql)
+    return ", ".join(found) if found else "N/A"
+
 
 def extract_ott_platform(text: str) -> str:
     text = text.lower()
     platforms = {plat for key, plat in OTT_PLATFORMS.items() if key in text}
     return " | ".join(platforms) if platforms else "N/A"
+
 
 def extract_season_episode(filename: str) -> Tuple[Optional[int], Optional[str]]:
     if m := EP_ONLY_RANGE.search(filename):
@@ -122,16 +154,18 @@ def extract_season_episode(filename: str) -> Tuple[Optional[int], Optional[str]]
             return season, ep
     return None, None
 
+
 def schedule_update(bot, base_name, delay=5):
     if handle := pending_updates.get(base_name):
         if not handle.cancelled():
             handle.cancel()
-    
+
     loop = asyncio.get_event_loop()
     pending_updates[base_name] = loop.call_later(
         delay,
         lambda: asyncio.create_task(update_movie_message(bot, base_name))
     )
+
 
 def extract_media_info(filename: str, caption: str):
     filename = normalize(clean_mentions_links(filename).title())
@@ -141,7 +175,9 @@ def extract_media_info(filename: str, caption: str):
     season = episode = year = None
     tag = "#MOVIE"
     processed_raw = base_raw = filename
-    quality = get_qualities(caption_clean) or get_qualities(filename.lower()) or "N/A"
+    quality = get_qualities(caption_clean)
+    if quality == "N/A":
+        quality = get_qualities(filename.lower())
     ott_platform = extract_ott_platform(f"{filename} {caption_clean}")
 
     lang_keys = {k for k in CAPTION_LANGUAGES if k in caption_clean or k in filename.lower()}
@@ -160,7 +196,7 @@ def extract_media_info(filename: str, caption: str):
                 y = year_match.group(0)
                 yi = filename.lower().find(y, end_idx)
                 if yi != -1:
-                    processed_raw = filename[:yi+4]
+                    processed_raw = filename[:yi + 4]
                     base_raw += f" {y}"
     else:
         if year_match := YEAR_PATTERN.search(unified):
@@ -198,6 +234,7 @@ def extract_media_info(filename: str, caption: str):
         "language": language
     }
 
+
 @Client.on_message(filters.chat(CHANNELS) & MEDIA_FILTER)
 async def media_handler(bot, message):
     media = next(
@@ -220,6 +257,7 @@ async def media_handler(bot, message):
     except Exception:
         logger.exception("Error processing media")
 
+
 async def process_and_send_update(bot, filename, caption):
     try:
         media_info = extract_media_info(filename, caption)
@@ -234,10 +272,10 @@ async def process_and_send_update(bot, filename, caption):
     except Exception as e:
         logger.exception("Processing failed: %s", e)
 
+
 async def get_best_movie_details(base_name):
     """Try TMDB first (when enabled), then IMDb; tolerate missing poster data."""
     queries = [base_name]
-    # For episodic filenames, retry with the series title only.
     series_title = re.sub(r"\s+S\d{1,2}\s*E\d{1,2}.*$", "", base_name, flags=re.IGNORECASE).strip()
     if series_title and series_title.casefold() != base_name.casefold():
         queries.append(series_title)
@@ -255,7 +293,6 @@ async def get_best_movie_details(base_name):
                 logger.exception("TMDB lookup failed for %r", query)
 
     imdb_details = {}
-    # Always allow IMDb to supply a missing poster, even if TMDB supplied metadata.
     if not tmdb_details or not (tmdb_details.get("poster_url") or tmdb_details.get("backdrop_url")):
         for query in queries:
             try:
@@ -269,7 +306,6 @@ async def get_best_movie_details(base_name):
 
     details = dict(imdb_details)
     details.update(tmdb_details)
-    # Prefer the selected TMDB image, but fall back to IMDb when TMDB has none.
     tmdb_image = (tmdb_details.get("backdrop_url") if LANDSCAPE_POSTER else tmdb_details.get("poster_url"))
     details["poster_url"] = tmdb_image or tmdb_details.get("poster_url") or imdb_details.get("poster_url")
     details["url"] = details.get("url") or imdb_details.get("url")
@@ -340,7 +376,6 @@ async def _process_with_lock(bot, filename, caption, media_info, base_name, proc
         )
         movie_doc["files"].append(file_data)
 
-        # Existing records created before poster lookup was fixed may have no poster.
         if not movie_doc.get("poster_url"):
             refreshed = await get_best_movie_details(base_name)
             poster_url = refreshed.get("poster_url")
@@ -367,9 +402,9 @@ async def _process_with_lock(bot, filename, caption, media_info, base_name, proc
         else:
             schedule_update(bot, base_name)
 
+
 async def send_movie_update(bot, base_name):
     max_retries = 3
-    base_delay = 5
     for attempt in range(max_retries):
         try:
             movie_doc = await db.movie_updates.find_one({"_id": base_name})
@@ -421,6 +456,7 @@ async def send_movie_update(bot, base_name):
             logger.error(f"Failed to send movie update: {e}")
             break
     return None
+
 
 async def update_movie_message(bot, base_name):
     try:
@@ -481,81 +517,54 @@ async def update_movie_message(bot, base_name):
     except Exception as e:
         logger.error(f"Failed to update movie message: {e}")
 
+
 def generate_movie_message(movie_doc, base_name):
     all_qualities = set()
     all_languages = set()
-    all_ott_platforms = set()
     all_tags = set()
-    episodes_by_season = defaultdict(set)
+    seasons_found = set()
 
     for file in movie_doc["files"]:
-        if file["quality"] != "N/A":
-            all_qualities.update(q.strip() for q in file["quality"].split(",") if q.strip())
-        if file["language"] != "N/A":
+        if file.get("quality") and file["quality"] != "N/A":
+            for q in file["quality"].split(","):
+                ql = q.strip().lower()
+                if ql in ALLOWED_QUALITIES:
+                    all_qualities.add(ql)
+        if file.get("language") and file["language"] != "N/A":
             all_languages.update(l.strip() for l in file["language"].split(",") if l.strip())
-        if file["ott_platform"] != "N/A":
-            platforms = [p.strip() for p in file["ott_platform"].split("|") if p.strip()]
-            all_ott_platforms.update(platforms)
-        if file["tag"]:
+        if file.get("tag"):
             all_tags.add(file["tag"])
-        if file.get("season") and file.get("episode"):
-            season = file["season"]
-            episode = file["episode"]
-            episodes_by_season[season].add(episode)
+        if file.get("season") is not None:
+            seasons_found.add(int(file["season"]))
 
-    primary_tag = "#SERIES" if "#SERIES" in all_tags else "#MOVIE"
-    epi_block = ""
-    if episodes_by_season:
-        episode_lines = []
-        for season, episodes in sorted(episodes_by_season.items(), key=lambda x: int(x[0])):
-            singles = []
-            ranges = []
+    is_series = ("#SERIES" in all_tags) or (movie_doc.get("tag") == "#SERIES") or bool(seasons_found)
 
-            for ep in episodes:
-                if "-" in ep:
-                    ranges.append(ep)
-                else:
-                    try:
-                        singles.append(int(ep))
-                    except ValueError:
-                        ranges.append(ep)
-
-            singles.sort()
-            collapsed = []
-            start = end = None
-            for num in singles:
-                if start is None:
-                    start = end = num
-                elif num == end + 1:
-                    end = num
-                else:
-                    collapsed.append(str(start) if start == end else f"{start}-{end}")
-                    start = end = num
-            if start is not None:
-                collapsed.append(str(start) if start == end else f"{start}-{end}")
-
-            all_ep_parts = collapsed + sorted(ranges, key=lambda s: int(s.split("-")[0]))
-            episode_lines.append(f"S{int(season)}: {', '.join(all_ep_parts)}")
-
-        epi_str = "\n".join(episode_lines)
-        if epi_str:
-            epi_block = f"📺 ᴇᴘɪsᴏᴅᴇs : <b>\n{epi_str}</b>"
-
-    genres = movie_doc.get("genres", "N/A")
-    quality_str = ", ".join(sorted(all_qualities)) if all_qualities else "N/A"
+    # Clean title (strip trailing year if present so {year} stays in its own slot for movies)
+    clean_title = re.sub(r"\s*\(?(?:19|20)\d{2}\)?\s*$", "", base_name).strip() or base_name
+    filtered_qualities = [q for q in ALLOWED_QUALITIES if q in all_qualities]
+    quality_str = ", ".join(filtered_qualities) if filtered_qualities else "N/A"
     language_str = ", ".join(sorted(all_languages)) if all_languages else "N/A"
-    ott_str = ", ".join(sorted(all_ott_platforms)) if all_ott_platforms else "N/A"
 
-    return script.MOVIE_UPDATE_NOTIFY_TXT.format(
-        poster_url=movie_doc.get("poster_url", ""),
-        imdb_url=movie_doc.get("imdb_url", ""),
-        filename=base_name,
-        tag=primary_tag,
-        genres=genres,
-        ott=ott_str,
-        quality=quality_str,
-        language=language_str,
-        episodes=epi_block,
-        rating=movie_doc.get("rating", "N/A"),
-        search_link=temp.B_LINK
+    if is_series:
+        if seasons_found:
+            season_str = ", ".join(f"S{s}" for s in sorted(seasons_found))
+        else:
+            season_str = "S01"
+        return SERIES_AUTOPOST_TEXT.format(
+            title=clean_title,
+            season=season_str,
+            languages=language_str,
+            qualities=quality_str,
+        )
+
+    year_val = movie_doc.get("year")
+    if not year_val:
+        ym = YEAR_PATTERN.search(base_name)
+        year_val = ym.group(0) if ym else ""
+
+    return MOVIE_AUTOPOST_TEXT.format(
+        title=clean_title,
+        year=str(year_val).strip(),
+        languages=language_str,
+        qualities=quality_str,
     )
