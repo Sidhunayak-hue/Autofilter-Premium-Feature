@@ -337,7 +337,7 @@ async def start(client, message):
                         logger.exception(e)
                         f_caption = f_caption
                 if f_caption is None:
-    f_caption = f"{files1.file_name}"
+                     f_caption = f"{files1.file_name}"
                 
                 if STREAM_MODE and not PREMIUM_STREAM_MODE:
                     
