@@ -401,15 +401,29 @@ async def save_group_settings(group_id, key, value):
     temp.SETTINGS.update({group_id: current})
     await db.update_settings(group_id, current)
 
+
 def clean_filename(file_name):
-    prefixes = ('[', '@', 'www.')
     unwanted = {word.lower() for word in BAD_WORDS}
-    
-    file_name = ' '.join(
-        word for word in file_name.split()
-        if not (word.startswith(prefixes) or word.lower() in unwanted)
-    )
-    return file_name
+
+    # Remove unwanted words even when separated by dots,
+    # underscores, hyphens or other filename separators.
+    for word in unwanted:
+        pattern = (
+            r'(?i)(?<![a-zA-Z0-9])'
+            + re.escape(word)
+            + r'(?![a-zA-Z0-9])'
+        )
+        file_name = re.sub(pattern, ' ', file_name)
+
+    # Remove Telegram usernames and unwanted links.
+    file_name = re.sub(r'@\S+', ' ', file_name)
+    file_name = re.sub(r'www\.\S+', ' ', file_name)
+
+    # Remove leftover separators and extra spaces.
+    file_name = re.sub(r'[\s\-—_]+', ' ', file_name)
+
+    return file_name.strip()
+
 
 def get_size(size):
     units = ["Bytes", "KB", "MB", "GB", "TB", "PB", "EB"]
