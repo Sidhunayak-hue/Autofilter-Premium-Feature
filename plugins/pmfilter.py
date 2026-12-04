@@ -42,6 +42,13 @@ EPISODE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+NO_RESULTS_TEXT = (
+    "<blockquote><b>❗ No Results Found</b>\n\n"
+    "<b>Please check the spelling,\n"
+    "or it might not be available\n"
+    "in our database.</b></blockquote>"
+)
+
 
 async def send_no_files_log(client, message, query_text: str):
     log_chat = globals().get("LOG_CHANNEL") or globals().get("BIN_CHANNEL")
@@ -1778,15 +1785,10 @@ async def ai_spell_check(chat_id, wrong_name):
 
 async def advantage_spell_chok(client, message):
     search = message.text
-    chat_id = message.chat.id
-    query = re.sub(
-        r"\b(pl(i|e)*?(s|z+|ease|se|ese|(e+)s(e)?)|((send|snd|giv(e)?|gib)(\sme)?)|movie(s)?|new|latest|^h(e|a)?(l)*(o)*|mal(ayalam)?|t(h)?amil|file|that|find|und(o)*|kit(t(i|y)?)?o(w)?|thar(u)?(o)*w?|kittum(o)*|aya(k)*(um(o)*)?|full\smovie|any(one)|with\ssubtitle(s)?)",
-        "", message.text, flags=re.IGNORECASE)
-    query = query.strip() + " movie"
     try:
         movies = await get_poster(search, bulk=True)
     except Exception:
-        k = await message.reply(script.I_CUDNT.format(message.from_user.mention))
+        k = await message.reply(NO_RESULTS_TEXT, parse_mode=enums.ParseMode.HTML)
         await asyncio.sleep(60)
         await k.delete()
         try:
@@ -1798,7 +1800,11 @@ async def advantage_spell_chok(client, message):
         google = search.replace(" ", "+")
         button = [[InlineKeyboardButton(
             "🔍 ᴄʜᴇᴄᴋ sᴘᴇʟʟɪɴɢ ᴏɴ ɢᴏᴏɢʟᴇ 🔍", url=f"https://www.google.com/search?q={google}")]]
-        k = await message.reply_text(text=script.I_CUDNT.format(search), reply_markup=InlineKeyboardMarkup(button))
+        k = await message.reply_text(
+            text=NO_RESULTS_TEXT,
+            reply_markup=InlineKeyboardMarkup(button),
+            parse_mode=enums.ParseMode.HTML,
+        )
         await asyncio.sleep(60)
         await k.delete()
         try:
