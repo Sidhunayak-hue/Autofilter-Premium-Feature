@@ -32,7 +32,7 @@ IGNORE_WORDS = {
     "mar", "marathi", "guj", "gujarati", "urd", "urdu", "kor", "korean", "jpn",
     "japanese", "nf", "netflix", "sonyliv", "sony", "sliv", "amzn", "prime",
     "primevideo", "hotstar", "zee5", "jio", "jhs", "aha", "hbo", "paramount",
-    "Ofcl -", "TrollerMawa_Ofcl -", "sunnxt", "viki"
+    "Ofcl -", "TrollerMawa_Ofcl -", "sunnxt", "-"
 } | BAD_WORDS
 
 ALLOWED_QUALITIES = ("480p", "720p", "1080p")
