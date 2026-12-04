@@ -404,16 +404,42 @@ async def save_group_settings(group_id, key, value):
 
 
 
+
 def clean_filename(file_name):
     if not file_name:
         return file_name
 
-    # Remove @TrollerMawa_Ofcl and its following dash
+    # Remove channel username, with or without _Ofcl
     file_name = re.sub(
-        r'(?i)@TrollerMawa_Ofcl\s*[-—–]?\s*',
+        r'(?i)@TrollerMawa(?:_Ofcl)?\s*[-—–]?\s*',
         '',
         file_name
     )
+
+    # Remove standalone Ofcl
+    file_name = re.sub(
+        r'(?i)(?<![a-zA-Z0-9])ofcl(?![a-zA-Z0-9])\s*[-—–]?',
+        '',
+        file_name
+    )
+
+    # Remove configured unwanted words
+    for word in BAD_WORDS:
+        if word.lower() == "ofcl":
+            continue
+
+        file_name = re.sub(
+            r'(?i)(?<![a-zA-Z0-9])'
+            + re.escape(word)
+            + r'(?![a-zA-Z0-9])',
+            '',
+            file_name
+        )
+
+    file_name = re.sub(r'\s+', ' ', file_name).strip()
+
+    return file_name
+
 
     # Remove standalone Ofcl with nearby dashes
     file_name = re.sub(
