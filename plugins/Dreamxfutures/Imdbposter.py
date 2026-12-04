@@ -1,4 +1,3 @@
-
 import re
 import difflib
 import aiohttp
@@ -14,6 +13,8 @@ from imdb import Cinemagoer
 logger = logging.getLogger(__name__)
 ia = Cinemagoer()
 LONG_IMDB_DESCRIPTION = False
+
+PREFERRED_TEXT_LANGS = ("en", "te", "ta", "hi", "kn", "ml")
 
 
 def list_to_str(lst):
@@ -71,6 +72,66 @@ async def fetch_image(url, size=(1280, 720)):
         logger.exception("Unexpected error in fetch_image: %s", e)
 
     return None
+
+
+def _pick_best_tmdb_image(images_data: dict, fallback_poster_path: str | None, fallback_backdrop_path: str | None, image_url: str):
+    """
+    Pick an image that actually contains title text (non-null iso_639_1).
+    Prioritizes posters with text over backdrops, and prefers regional/English text.
+    """
+    posters = images_data.get("posters") or []
+    backdrops = images_data.get("backdrops") or []
+
+    def _lang_rank(img_obj: dict) -> int:
+        lang = (img_obj.get("iso_639_1") or "").lower()
+        if not lang:
+            return 999  # No language tag = usually textless
+        if lang in PREFERRED_TEXT_LANGS:
+            return PREFERRED_TEXT_LANGS.index(lang)
+        return len(PREFERRED_TEXT_LANGS) + 1
+
+    # 1. Posters with title text (iso_639_1 present)
+    text_posters = [p for p in posters if p.get("file_path") and p.get("iso_639_1")]
+    if text_posters:
+        text_posters.sort(
+            key=lambda p: (
+                _lang_rank(p),
+                -(p.get("vote_average") or 0),
+                -(p.get("width") or 0),
+            )
+        )
+        best = text_posters[0]
+        return f"{image_url}/original{best['file_path']}", "poster_with_text"
+
+    # 2. Backdrops with title text if no text poster exists
+    text_backdrops = [b for b in backdrops if b.get("file_path") and b.get("iso_639_1")]
+    if text_backdrops:
+        text_backdrops.sort(
+            key=lambda b: (
+                _lang_rank(b),
+                -(b.get("vote_average") or 0),
+                -(b.get("width") or 0),
+            )
+        )
+        best = text_backdrops[0]
+        return f"{image_url}/original{best['file_path']}", "backdrop_with_text"
+
+    # 3. Any poster even if iso_639_1 wasn't tagged
+    if posters:
+        any_posters = [p for p in posters if p.get("file_path")]
+        if any_posters:
+            any_posters.sort(
+                key=lambda p: (-(p.get("vote_average") or 0), -(p.get("width") or 0))
+            )
+            return f"{image_url}/original{any_posters[0]['file_path']}", "poster_untagged"
+
+    if fallback_poster_path:
+        return f"{image_url}/original{fallback_poster_path}", "portrait_fallback"
+
+    if fallback_backdrop_path:
+        return f"{image_url}/original{fallback_backdrop_path}", "backdrop_fallback"
+
+    return None, "none"
 
 
 async def get_movie_details(query, id=False, file=None):
@@ -193,11 +254,7 @@ async def get_movie_detailsx(query, id=False, file=None):
     Direct TMDB API integration.
 
     Supports movies and TV series.
-    Priority:
-    1. Landscape TMDB backdrop.
-    2. Original portrait TMDB poster as fallback.
-
-    No artificial title text or image overlays.
+    Prioritizes posters with title text (iso_639_1 present) over textless backdrops.
     """
 
     if not TMDB_API_KEY:
@@ -337,10 +394,9 @@ async def get_movie_detailsx(query, id=False, file=None):
                         if not title:
                             continue
 
-                        # Accept results with either image type.
                         if not (
-                            item.get("backdrop_path")
-                            or item.get("poster_path")
+                            item.get("poster_path")
+                            or item.get("backdrop_path")
                         ):
                             continue
 
@@ -363,12 +419,11 @@ async def get_movie_detailsx(query, id=False, file=None):
                 )
                 return {}
 
-            # First select the closest title match.
-            # For similarly matching titles, prefer landscape artwork.
+            # Select the closest title match, preferring items with a poster_path.
             candidates.sort(
                 key=lambda x: (
                     x["similarity"],
-                    bool(x["item"].get("backdrop_path")),
+                    bool(x["item"].get("poster_path")),
                     x["item"].get("popularity", 0)
                 ),
                 reverse=True
@@ -378,6 +433,7 @@ async def get_movie_detailsx(query, id=False, file=None):
 
             item = selected["item"]
             media_type = selected["media_type"]
+            tmdb_id = item.get("id")
 
             title = (
                 item.get("name")
@@ -388,28 +444,37 @@ async def get_movie_detailsx(query, id=False, file=None):
             poster_path = item.get("poster_path")
             backdrop_path = item.get("backdrop_path")
 
-            # LANDSCAPE FIRST.
-            # Use portrait only when landscape is unavailable.
-            if backdrop_path:
-                poster = f"{image_url}/original{backdrop_path}"
-                image_type = "landscape"
+            images_data = {}
+            if tmdb_id:
+                try:
+                    images_url = f"{base_url}/{media_type}/{tmdb_id}/images"
+                    async with session.get(
+                        images_url,
+                        params={"api_key": TMDB_API_KEY}
+                    ) as img_resp:
+                        if img_resp.status == 200:
+                            images_data = await img_resp.json()
+                except Exception as img_err:
+                    logger.warning(
+                        "TMDB images fetch failed for %s/%s: %s",
+                        media_type,
+                        tmdb_id,
+                        img_err
+                    )
 
-            elif poster_path:
-                poster = f"{image_url}/original{poster_path}"
-                image_type = "portrait_fallback"
+            poster, image_type = _pick_best_tmdb_image(
+                images_data=images_data,
+                fallback_poster_path=poster_path,
+                fallback_backdrop_path=backdrop_path,
+                image_url=image_url,
+            )
 
-            else:
-                poster = None
-                image_type = "none"
-
-            # Keep the original landscape backdrop separately.
             backdrop = (
                 f"{image_url}/original{backdrop_path}"
                 if backdrop_path
                 else None
             )
 
-            # Keep the original portrait poster separately.
             original_poster = (
                 f"{image_url}/original{poster_path}"
                 if poster_path
@@ -427,8 +492,6 @@ async def get_movie_detailsx(query, id=False, file=None):
                 if release_date and len(release_date) >= 4
                 else None
             )
-
-            tmdb_id = item.get("id")
 
             if media_type == "tv":
                 tmdb_url = (
@@ -449,7 +512,7 @@ async def get_movie_detailsx(query, id=False, file=None):
                 "votes": item.get("vote_count", 0),
                 "plot": item.get("overview"),
 
-                # Main image: landscape preferred.
+                # Main image: title-bearing poster preferred.
                 "poster_url": poster,
 
                 # Additional image URLs.
