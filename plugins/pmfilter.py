@@ -1522,19 +1522,21 @@ async def cb_handler(client: Client, query: CallbackQuery):
         )
 
     
-elif query.data == "about":
-    buttons = [[
-        InlineKeyboardButton('⇋ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ⇋', callback_data='start')
-    ]]
 
-    reply_markup = InlineKeyboardMarkup(buttons)
+    elif query.data == "about":
+        buttons = [[
+            InlineKeyboardButton('⇋ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ⇋', callback_data='start')
+        ]]
 
-    await query.message.edit_text(
-        text=script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK),
-        reply_markup=reply_markup,
-        disable_web_page_preview=True,
-        parse_mode=enums.ParseMode.HTML
-    )
+        reply_markup = InlineKeyboardMarkup(buttons)
+
+        await query.message.edit_text(
+            text=script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK),
+            reply_markup=reply_markup,
+            disable_web_page_preview=True,
+            parse_mode=enums.ParseMode.HTML
+        )
+
 
 
     elif query.data == "give_trial":
