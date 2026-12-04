@@ -2,7 +2,7 @@ import re
 import os
 import logging
 from info import *
-from imdb import Cinemagoer 
+from imdb import Cinemagoer
 import asyncio
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from pyrogram.errors import InputUserDeactivated, UserNotParticipant, FloodWait, UserIsBlocked, PeerIdInvalid, ChatAdminRequired, MessageNotModified
@@ -25,21 +25,21 @@ BTN_URL_REGEX = re.compile(
 )
 
 
-imdb = Cinemagoer() 
+imdb = Cinemagoer()
 BANNED = {}
 SMART_OPEN = '“'
 SMART_CLOSE = '”'
 START_CHAR = ('\'', '"', SMART_OPEN)
 
 
-class temp(object):   
+class temp(object):
     BANNED_USERS = []
     BANNED_CHATS = []
     ME = None
-    CURRENT=int(os.environ.get("SKIP", 2))
+    CURRENT = int(os.environ.get("SKIP", 2))
     CANCEL = False
     B_USERS_CANCEL = False
-    B_GROUPS_CANCEL = False 
+    B_GROUPS_CANCEL = False
     MELCOW = {}
     U_NAME = None
     B_NAME = None
@@ -50,6 +50,7 @@ class temp(object):
     IMDB_CAP = {}
     VERIFICATIONS = {}
     TEMP_INVITE_LINKS = {}
+
 
 async def is_req_subscribed(bot, user_id, rqfsub_channels):
     btn = []
@@ -67,7 +68,7 @@ async def is_req_subscribed(bot, user_id, rqfsub_channels):
             logger.error(f"Error checking membership in {ch_id}: {e}")
 
         try:
-            chat   = await bot.get_chat(ch_id)
+            chat = await bot.get_chat(ch_id)
             invite = await bot.create_chat_invite_link(
                 ch_id,
                 creates_join_request=True
@@ -77,16 +78,15 @@ async def is_req_subscribed(bot, user_id, rqfsub_channels):
             logger.warning(f"Bot not admin in {ch_id}")
         except Exception as e:
             logger.warning(f"Invite link error for {ch_id}: {e}")
-            
+
     return btn
 
 
 async def is_subscribed(bot, user_id, fsub_channels):
     btn = []
-    
+
     async def check_channel(channel_id):
         try:
-            # No need to get chat object separately
             await bot.get_chat_member(channel_id, user_id)
         except UserNotParticipant:
             try:
@@ -105,25 +105,27 @@ async def is_subscribed(bot, user_id, fsub_channels):
     for button in results:
         if button:
             btn.append([button])
-            
+
     return btn
+
 
 async def is_check_admin(bot, chat_id, user_id):
     try:
         member = await bot.get_chat_member(chat_id, user_id)
         return member.status in [enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER]
-    except:
+    except Exception:
         return False
-    
+
+
 async def users_broadcast(user_id, message, is_pin):
     try:
-        m=await message.copy(chat_id=user_id)
+        m = await message.copy(chat_id=user_id)
         if is_pin:
             await m.pin(both_sides=True)
         return True, "Success"
     except FloodWait as e:
         await asyncio.sleep(e.x)
-        return await users_broadcast(user_id, message)
+        return await users_broadcast(user_id, message, is_pin)
     except InputUserDeactivated:
         await db.delete_user(int(user_id))
         logging.info(f"{user_id}-Removed from Database, since deleted account.")
@@ -136,8 +138,9 @@ async def users_broadcast(user_id, message, is_pin):
         await db.delete_user(int(user_id))
         logging.info(f"{user_id} - PeerIdInvalid")
         return False, "Error"
-    except Exception as e:
+    except Exception:
         return False, "Error"
+
 
 async def groups_broadcast(chat_id, message, is_pin):
     try:
@@ -145,15 +148,16 @@ async def groups_broadcast(chat_id, message, is_pin):
         if is_pin:
             try:
                 await m.pin()
-            except:
+            except Exception:
                 pass
         return "Success"
     except FloodWait as e:
         await asyncio.sleep(e.x)
-        return await groups_broadcast(chat_id, message)
-    except Exception as e:
+        return await groups_broadcast(chat_id, message, is_pin)
+    except Exception:
         await db.delete_chat(chat_id)
         return "Error"
+
 
 async def junk_group(chat_id, message):
     try:
@@ -164,10 +168,10 @@ async def junk_group(chat_id, message):
         await asyncio.sleep(e.value)
         return await junk_group(chat_id, message)
     except Exception as e:
-        await db.delete_chat(int(chat_id))       
+        await db.delete_chat(int(chat_id))
         logging.info(f"{chat_id} - PeerIdInvalid")
         return False, "deleted", f'{e}\n\n'
-    
+
 
 async def clear_junk(user_id, message):
     try:
@@ -188,48 +192,61 @@ async def clear_junk(user_id, message):
         await db.delete_user(int(user_id))
         logging.info(f"{user_id} - PeerIdInvalid")
         return False, "Error"
-    except Exception as e:
+    except Exception:
         return False, "Error"
-     
+
+
 async def get_status(bot_id):
     try:
-        return await db.movie_update_status(bot_id) or False  
+        return await db.movie_update_status(bot_id) or False
     except Exception as e:
         logging.error(f"Error in get_movie_update_status: {e}")
-        return False  
+        return False
+
 
 async def add_name_to_db(filename):
     """
     Helper function to add a filename to the database.
     """
-    
-    return await db.add_name(filename) 
+    return await db.add_name(filename)
+
+
+def list_to_str(k):
+    if not k:
+        return "N/A"
+    elif len(k) == 1:
+        return str(k[0])
+    elif MAX_LIST_ELM:
+        k = k[:int(MAX_LIST_ELM)]
+        return ' '.join(f'{elem}, ' for elem in k)
+    else:
+        return ' '.join(f'{elem}, ' for elem in k)
+
 
 async def get_poster(query, bulk=False, id=False, file=None):
     if not id:
         query = (query.strip()).lower()
         title = query
         year = re.findall(r'[1-2]\d{3}$', query, re.IGNORECASE)
-        imdb
         if year:
             year = list_to_str(year[:1])
             title = (query.replace(year, "")).strip()
         elif file is not None:
             year = re.findall(r'[1-2]\d{3}', file, re.IGNORECASE)
             if year:
-                year = list_to_str(year[:1]) 
+                year = list_to_str(year[:1])
         else:
             year = None
         movieid = imdb.search_movie(title.lower(), results=10)
         if not movieid:
             return None
         if year:
-            filtered=list(filter(lambda k: str(k.get('year')) == str(year), movieid))
+            filtered = list(filter(lambda k: str(k.get('year')) == str(year), movieid))
             if not filtered:
                 filtered = movieid
         else:
             filtered = movieid
-        movieid=list(filter(lambda k: k.get('kind') in ['movie', 'tv series'], filtered))
+        movieid = list(filter(lambda k: k.get('kind') in ['movie', 'tv series'], filtered))
         if not movieid:
             movieid = filtered
         if bulk:
@@ -265,7 +282,7 @@ async def get_poster(query, bulk=False, id=False, file=None):
         genres = ", ".join(g for g in genre_list if g in STANDARD_GENRES) or "N/A"
     else:
         genres = ", ".join(g for g in raw_genres if g in STANDARD_GENRES) or "N/A"
-        
+
     return {
         'title': movie.get('title'),
         'votes': movie.get('votes'),
@@ -281,10 +298,10 @@ async def get_poster(query, bulk=False, id=False, file=None):
         "certificates": list_to_str(movie.get("certificates")),
         "languages": list_to_str(movie.get("languages")),
         "director": list_to_str(movie.get("director")),
-        "writer":list_to_str(movie.get("writer")),
-        "producer":list_to_str(movie.get("producer")),
-        "composer":list_to_str(movie.get("composer")) ,
-        "cinematographer":list_to_str(movie.get("cinematographer")),
+        "writer": list_to_str(movie.get("writer")),
+        "producer": list_to_str(movie.get("producer")),
+        "composer": list_to_str(movie.get("composer")),
+        "cinematographer": list_to_str(movie.get("cinematographer")),
         "music_team": list_to_str(movie.get("music department")),
         "distributors": list_to_str(movie.get("distributors")),
         'release_date': date,
@@ -293,24 +310,23 @@ async def get_poster(query, bulk=False, id=False, file=None):
         'poster': movie.get('full-size cover url'),
         'plot': plot,
         'rating': str(movie.get("rating")),
-        'url':f'https://www.imdb.com/title/tt{movieid}'
+        'url': f'https://www.imdb.com/title/tt{movieid}'
     }
-    
+
+
 async def get_posterx(query, bulk=False, id=False, file=None):
     """
     Fetches movie details from TMDB using the get_movie_detailsx helper
     and formats the output to be compatible with the original get_poster function.
     """
     if not id:
-        # The get_movie_detailsx function handles searching by query string.
         details = await get_movie_detailsx(query, file=file)
     else:
-        # Assumes the 'id' is a TMDB ID or IMDb ID that get_movie_detailsx can handle.
         details = await get_movie_detailsx(query, id=True)
 
     if not details or details.get("error"):
         return None
-    
+
     plot = ""
     if not LONG_IMDB_DESCRIPTION:
         plot = details.get('plot')
@@ -321,9 +337,7 @@ async def get_posterx(query, bulk=False, id=False, file=None):
     if plot and len(plot) > 800:
         plot = plot[0:800] + "..."
 
-    # --- Mapping TMDB keys to the original IMDb key format ---
-
-    def list_to_str(val):
+    def _map_str(val):
         if isinstance(val, list):
             return ", ".join(str(x) for x in val if x)
         return str(val) if val else ""
@@ -331,50 +345,91 @@ async def get_posterx(query, bulk=False, id=False, file=None):
     return {
         'title': details.get('title'),
         'votes': details.get('votes'),
-        "aka": None,  # Not typically provided by TMDB in this format
+        "aka": None,
         "seasons": details.get('seasons'),
         "box_office": details.get('box_office'),
         'localized_title': details.get('localized_title'),
         'kind': 'movie' if 'movie' in details.get('tmdb_url', '') else 'tv series',
         "imdb_id": details.get('imdb_id'),
-        "cast": list_to_str(details.get("cast")),
-        "runtime": list_to_str(details.get("runtime")),
-        "countries": list_to_str(details.get("countries")),
-        "certificates": list_to_str(details.get("certificates")),
-        "languages": list_to_str(details.get("languages")),
-        "director": list_to_str(details.get("director")),
-        "writer": list_to_str(details.get("writer")),
-        "producer": list_to_str(details.get("producer")),
-        "composer": list_to_str(details.get("composer")),
-        "cinematographer": list_to_str(details.get("cinematographer")),
-        "music_team": None, # Not provided by the TMDB API wrapper
-        "distributors": list_to_str(details.get("distributors")),
+        "cast": _map_str(details.get("cast")),
+        "runtime": _map_str(details.get("runtime")),
+        "countries": _map_str(details.get("countries")),
+        "certificates": _map_str(details.get("certificates")),
+        "languages": _map_str(details.get("languages")),
+        "director": _map_str(details.get("director")),
+        "writer": _map_str(details.get("writer")),
+        "producer": _map_str(details.get("producer")),
+        "composer": _map_str(details.get("composer")),
+        "cinematographer": _map_str(details.get("cinematographer")),
+        "music_team": None,
+        "distributors": _map_str(details.get("distributors")),
         'release_date': details.get('release_date'),
         'year': details.get('year'),
-        'genres': list_to_str(details.get("genres")),
+        'genres': _map_str(details.get("genres")),
         'poster': details.get('poster_url'),
-        'backdrop' : details.get('backdrop_url'),
+        'backdrop': details.get('backdrop_url'),
         'plot': plot,
         'rating': str(details.get("rating", "N/A")),
         'url': details.get('tmdb_url')
     }
-    
+
+
+async def get_result_poster(query: str, file=None) -> str | None:
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return None
+
+    try:
+        details = await asyncio.wait_for(get_posterx(clean_q, file=file), timeout=6)
+        if isinstance(details, dict):
+            p = details.get("poster")
+            if isinstance(p, str) and p.strip():
+                return p.strip()
+    except Exception as e:
+        logger.debug("get_result_poster get_posterx skipped/failed: %s", e)
+
+    try:
+        def _sync_imdb():
+            q_lower = clean_q.lower()
+            yr_match = re.search(r"\b((?:19|20)\d{2})\b", q_lower)
+            year = yr_match.group(1) if yr_match else None
+            title = re.sub(r"\b(?:19|20)\d{2}\b", "", q_lower).strip() if year else q_lower
+            results = imdb.search_movie(title or q_lower, results=5) or []
+            if not results:
+                return None
+            if year:
+                yr_hits = [m for m in results if str(m.get("year")) == str(year)]
+                if yr_hits:
+                    results = yr_hits
+            mv = imdb.get_movie(results[0].movieID)
+            return mv.get("full-size cover url") or mv.get("cover url")
+
+        poster = await asyncio.wait_for(asyncio.to_thread(_sync_imdb), timeout=8)
+        if isinstance(poster, str) and poster.strip():
+            return poster.strip()
+    except Exception as e:
+        logger.debug("get_result_poster imdb fallback failed: %s", e)
+
+    return None
+
+
 async def search_gagala(text):
     usr_agent = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
         'Chrome/61.0.3163.100 Safari/537.36'
-        }
+    }
     text = text.replace(" ", '+')
     url = f'https://www.google.com/search?q={text}'
     response = requests.get(url, headers=usr_agent)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, 'html.parser')
-    titles = soup.find_all( 'h3' )
+    titles = soup.find_all('h3')
     return [title.getText() for title in titles]
+
 
 async def get_shortlink(link, grp_id, is_second_shortener=False, is_third_shortener=False):
     settings = await get_settings(grp_id)
-    if is_third_shortener:             
+    if is_third_shortener:
         api, site = settings['api_three'], settings['shortner_three']
     else:
         if is_second_shortener:
@@ -384,9 +439,10 @@ async def get_shortlink(link, grp_id, is_second_shortener=False, is_third_shorte
     shortzy = Shortzy(api, site)
     try:
         link = await shortzy.convert(link)
-    except Exception as e:
+    except Exception:
         link = await shortzy.get_quick_link(link)
     return link
+
 
 async def get_settings(group_id):
     settings = temp.SETTINGS.get(group_id)
@@ -394,7 +450,8 @@ async def get_settings(group_id):
         settings = await db.get_settings(group_id)
         temp.SETTINGS.update({group_id: settings})
     return settings
-    
+
+
 async def save_group_settings(group_id, key, value):
     current = await get_settings(group_id)
     current.update({key: value})
@@ -402,28 +459,22 @@ async def save_group_settings(group_id, key, value):
     await db.update_settings(group_id, current)
 
 
-
-
-
 def clean_filename(file_name):
     if not file_name:
         return file_name
 
-    # Remove channel username, with or without _Ofcl
     file_name = re.sub(
         r'(?i)@TrollerMawa(?:_Ofcl)?\s*[-—–]?\s*',
         '',
         file_name
     )
 
-    # Remove standalone Ofcl
     file_name = re.sub(
         r'(?i)(?<![a-zA-Z0-9])ofcl(?![a-zA-Z0-9])\s*[-—–]?',
         '',
         file_name
     )
 
-    # Remove configured unwanted words
     for word in BAD_WORDS:
         if word.lower() == "ofcl":
             continue
@@ -436,44 +487,11 @@ def clean_filename(file_name):
             file_name
         )
 
-    file_name = re.sub(r'\s+', ' ', file_name).strip()
-
-    return file_name
-
-
-    # Remove standalone Ofcl with nearby dashes
-    file_name = re.sub(
-        r'(?i)(?<![a-zA-Z0-9])ofcl(?![a-zA-Z0-9])\s*[-—–]?',
-        '',
-        file_name
-    )
-
-    # Remove other configured bad words
-    for word in BAD_WORDS:
-        if word.lower() == "ofcl":
-            continue
-
-        file_name = re.sub(
-            r'(?i)(?<![a-zA-Z0-9])'
-            + re.escape(word)
-            + r'(?![a-zA-Z0-9])',
-            '',
-            file_name
-        )
-
-    # Clean extra spaces
-    file_name = re.sub(r'\s+', ' ', file_name).strip()
-
-    return file_name
-
-
-    # Clean extra spaces and leftover punctuation
     file_name = re.sub(r'\s+', ' ', file_name)
     file_name = re.sub(r'^\s*[-—–]+\s*', '', file_name)
     file_name = re.sub(r'\s*[-—–]+\s*$', '', file_name)
 
     return file_name.strip()
-
 
 
 def get_size(size):
@@ -485,9 +503,11 @@ def get_size(size):
         size /= 1024.0
     return "%.2f %s" % (size, units[i])
 
+
 def split_list(l, n):
     for i in range(0, len(l), n):
-        yield l[i:i + n]  
+        yield l[i:i + n]
+
 
 def extract_request_content(message_text):
     match = re.search(r"<u>(.*?)</u>", message_text)
@@ -497,6 +517,7 @@ def extract_request_content(message_text):
     if match:
         return match.group(1).strip()
     return message_text.strip()
+
 
 def generate_settings_text(settings, title, reset_done=False):
     note = "\n<b>📌 ɴᴏᴛᴇ :- ʀᴇꜱᴇᴛ ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ ✅</b>" if reset_done else ""
@@ -531,40 +552,51 @@ def generate_settings_text(settings, title, reset_done=False):
 {note}
 """
 
+
 async def group_setting_buttons(grp_id):
     settings = await get_settings(grp_id)
-    buttons = [[
-                InlineKeyboardButton('ʀᴇꜱᴜʟᴛ ᴘᴀɢᴇ', callback_data=f'setgs#button#{settings.get("button")}#{grp_id}',),
-                InlineKeyboardButton('ʙᴜᴛᴛᴏɴ' if settings.get("button") else 'ᴛᴇxᴛ', callback_data=f'setgs#button#{settings.get("button")}#{grp_id}',),
-            ],[
-                InlineKeyboardButton('ꜰɪʟᴇ ꜱᴇᴄᴜʀᴇ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{grp_id}',),
-                InlineKeyboardButton('✔ Oɴ' if settings["file_secure"] else '✘ Oғғ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{grp_id}',),
-            ],[
-                InlineKeyboardButton('ɪᴍᴅʙ ᴘᴏꜱᴛᴇʀ', callback_data=f'setgs#imdb#{settings["imdb"]}#{grp_id}',),
-                InlineKeyboardButton('✔ Oɴ' if settings["imdb"] else '✘ Oғғ', callback_data=f'setgs#imdb#{settings["imdb"]}#{grp_id}',),
-            ],[
-                InlineKeyboardButton('ᴡᴇʟᴄᴏᴍᴇ ᴍꜱɢ', callback_data=f'setgs#welcome#{settings["welcome"]}#{grp_id}',),
-                InlineKeyboardButton('✔ Oɴ' if settings["welcome"] else '✘ Oғғ', callback_data=f'setgs#welcome#{settings["welcome"]}#{grp_id}',),
-            ],[
-                InlineKeyboardButton('ᴀᴜᴛᴏ ᴅᴇʟᴇᴛᴇ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{grp_id}',),
-                InlineKeyboardButton('✔ Oɴ' if settings["auto_delete"] else '✘ Oғғ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{grp_id}',),
-            ],[
-                InlineKeyboardButton('ᴍᴀx ʙᴜᴛᴛᴏɴꜱ', callback_data=f'setgs#max_btn#{settings["max_btn"]}#{grp_id}',),
-                InlineKeyboardButton('10' if settings["max_btn"] else f'{MAX_B_TN}', callback_data=f'setgs#max_btn#{settings["max_btn"]}#{grp_id}',),
-            ],[
-                InlineKeyboardButton('ꜱᴘᴇʟʟ ᴄʜᴇᴄᴋ',callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}'),
-                InlineKeyboardButton('✔ Oɴ' if settings["spell_check"] else '✘ Oғғ',callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}')
-            ],[
-                InlineKeyboardButton('Vᴇʀɪғʏ', callback_data=f'setgs#is_verify#{settings.get("is_verify", IS_VERIFY)}#{grp_id}'),
-                InlineKeyboardButton('✔ Oɴ' if settings.get("is_verify", IS_VERIFY) else '✘ Oғғ', callback_data=f'setgs#is_verify#{settings.get("is_verify", IS_VERIFY)}#{grp_id}'),
-            ],
-            [
-                InlineKeyboardButton("❌ Remove ❌ ", callback_data=f"removegrp#{grp_id}")
-            ],
-            [
-                InlineKeyboardButton('⇋ ᴄʟᴏꜱᴇ ꜱᴇᴛᴛɪɴɢꜱ ᴍᴇɴᴜ ⇋', callback_data='close_data')
-    ]]
+    buttons = [
+        [
+            InlineKeyboardButton('ʀᴇꜱᴜʟᴛ ᴘᴀɢᴇ', callback_data=f'setgs#button#{settings.get("button")}#{grp_id}'),
+            InlineKeyboardButton('ʙᴜᴛᴛᴏɴ' if settings.get("button") else 'ᴛᴇxᴛ', callback_data=f'setgs#button#{settings.get("button")}#{grp_id}'),
+        ],
+        [
+            InlineKeyboardButton('ꜰɪʟᴇ ꜱᴇᴄᴜʀᴇ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{grp_id}'),
+            InlineKeyboardButton('✔ Oɴ' if settings["file_secure"] else '✘ Oғғ', callback_data=f'setgs#file_secure#{settings["file_secure"]}#{grp_id}'),
+        ],
+        [
+            InlineKeyboardButton('ɪᴍᴅʙ ᴘᴏꜱᴛᴇʀ', callback_data=f'setgs#imdb#{settings["imdb"]}#{grp_id}'),
+            InlineKeyboardButton('✔ Oɴ' if settings["imdb"] else '✘ Oғғ', callback_data=f'setgs#imdb#{settings["imdb"]}#{grp_id}'),
+        ],
+        [
+            InlineKeyboardButton('ᴡᴇʟᴄᴏᴍᴇ ᴍꜱɢ', callback_data=f'setgs#welcome#{settings["welcome"]}#{grp_id}'),
+            InlineKeyboardButton('✔ Oɴ' if settings["welcome"] else '✘ Oғғ', callback_data=f'setgs#welcome#{settings["welcome"]}#{grp_id}'),
+        ],
+        [
+            InlineKeyboardButton('ᴀᴜᴛᴏ ᴅᴇʟᴇᴛᴇ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{grp_id}'),
+            InlineKeyboardButton('✔ Oɴ' if settings["auto_delete"] else '✘ Oғғ', callback_data=f'setgs#auto_delete#{settings["auto_delete"]}#{grp_id}'),
+        ],
+        [
+            InlineKeyboardButton('ᴍᴀx ʙᴜᴛᴛᴏɴꜱ', callback_data=f'setgs#max_btn#{settings["max_btn"]}#{grp_id}'),
+            InlineKeyboardButton('10' if settings["max_btn"] else f'{MAX_B_TN}', callback_data=f'setgs#max_btn#{settings["max_btn"]}#{grp_id}'),
+        ],
+        [
+            InlineKeyboardButton('ꜱᴘᴇʟʟ ᴄʜᴇᴄᴋ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}'),
+            InlineKeyboardButton('✔ Oɴ' if settings["spell_check"] else '✘ Oғғ', callback_data=f'setgs#spell_check#{settings["spell_check"]}#{str(grp_id)}'),
+        ],
+        [
+            InlineKeyboardButton('Vᴇʀɪғʏ', callback_data=f'setgs#is_verify#{settings.get("is_verify", IS_VERIFY)}#{grp_id}'),
+            InlineKeyboardButton('✔ Oɴ' if settings.get("is_verify", IS_VERIFY) else '✘ Oғғ', callback_data=f'setgs#is_verify#{settings.get("is_verify", IS_VERIFY)}#{grp_id}'),
+        ],
+        [
+            InlineKeyboardButton("❌ Remove ❌ ", callback_data=f"removegrp#{grp_id}")
+        ],
+        [
+            InlineKeyboardButton('⇋ ᴄʟᴏꜱᴇ ꜱᴇᴛᴛɪɴɢꜱ ᴍᴇɴᴜ ⇋', callback_data='close_data')
+        ]
+    ]
     return buttons
+
 
 def get_file_id(msg: Message):
     if msg.media:
@@ -583,6 +615,7 @@ def get_file_id(msg: Message):
                 setattr(obj, "message_type", message_type)
                 return obj
 
+
 def extract_user(message: Message) -> Union[int, str]:
     user_id = None
     user_first_name = None
@@ -595,13 +628,11 @@ def extract_user(message: Message) -> Union[int, str]:
             len(message.entities) > 1 and
             message.entities[1].type == enums.MessageEntityType.TEXT_MENTION
         ):
-           
             required_entity = message.entities[1]
             user_id = required_entity.user.id
             user_first_name = required_entity.user.first_name
         else:
             user_id = message.command[1]
-            # don't want to make a request -_-
             user_first_name = user_id
         try:
             user_id = int(user_id)
@@ -612,16 +643,6 @@ def extract_user(message: Message) -> Union[int, str]:
         user_first_name = message.from_user.first_name
     return (user_id, user_first_name)
 
-def list_to_str(k):
-    if not k:
-        return "N/A"
-    elif len(k) == 1:
-        return str(k[0])
-    elif MAX_LIST_ELM:
-        k = k[:int(MAX_LIST_ELM)]
-        return ' '.join(f'{elem}, ' for elem in k)
-    else:
-        return ' '.join(f'{elem}, ' for elem in k)
 
 def last_online(from_user):
     time = ""
@@ -659,6 +680,7 @@ def split_quotes(text: str) -> List:
     if not key:
         key = text[0] + text[0]
     return list(filter(None, [key, rest]))
+
 
 def gfilterparser(text, keyword):
     if "buttonalert" in text:
@@ -709,8 +731,9 @@ def gfilterparser(text, keyword):
 
     try:
         return note_data, buttons, alerts
-    except:
+    except Exception:
         return note_data, buttons, None
+
 
 def parser(text, keyword):
     if "buttonalert" in text:
@@ -761,8 +784,9 @@ def parser(text, keyword):
 
     try:
         return note_data, buttons, alerts
-    except:
+    except Exception:
         return note_data, buttons, None
+
 
 def remove_escapes(text: str) -> str:
     res = ""
@@ -777,10 +801,11 @@ def remove_escapes(text: str) -> str:
             res += text[counter]
     return res
 
+
 async def log_error(client, error_message):
     try:
         await client.send_message(
-            chat_id=LOG_CHANNEL, 
+            chat_id=LOG_CHANNEL,
             text=f"<b>⚠️ Error Log:</b>\n<code>{error_message}</code>"
         )
     except Exception as e:
@@ -795,7 +820,8 @@ def get_time(seconds):
             period_value, seconds = divmod(seconds, period_seconds)
             result += f'{int(period_value)}{period_name}'
     return result
-    
+
+
 def humanbytes(size):
     if not size:
         return ""
@@ -807,6 +833,7 @@ def humanbytes(size):
         n += 1
     return str(round(size, 2)) + " " + Dic_powerN[n] + 'B'
 
+
 def get_readable_time(seconds):
     periods = [('d', 86400), ('h', 3600), ('m', 60), ('s', 1)]
     result = []
@@ -814,7 +841,8 @@ def get_readable_time(seconds):
         if seconds >= period_seconds:
             period_value, seconds = divmod(seconds, period_seconds)
             result.append(f'{int(period_value)}{period_name}')
-    return ' '.join(result)  
+    return ' '.join(result)
+
 
 def generate_season_variations(search_raw: str, season_number: int):
     return [
@@ -822,7 +850,6 @@ def generate_season_variations(search_raw: str, season_number: int):
         f"{search_raw} season {season_number}",
         f"{search_raw} season {season_number:02}",
     ]
-
 
 
 async def get_seconds(time_string):
@@ -852,14 +879,14 @@ async def get_seconds(time_string):
         return value * 86400 * 365
     else:
         return 0
-    
+
 
 def clean_search_text(search_raw: str) -> str:
     search_lower = search_raw.lower()
     phrases = re.split(r'\s{2,}', search_lower.strip())
     lang_pattern = r'\b(hin(di)?|eng(lish)?|mal(ayalam)?|tam(il)?|tel(ugu)?|kan(nada)?|ben(gali)?|mar(athi)?|urdu|guj(arat)?|punj(abi)?)\b'
     season_pattern = r's(eason)?\s*0*\d+'
-    quality_pattern = r'\b(360p|480p|720p|1080p|1440p|2160p|4k)\b'  
+    quality_pattern = r'\b(360p|480p|720p|1080p|1440p|2160p|4k)\b'
     cleaned_phrases = []
     for phrase in phrases:
         phrase = re.sub(season_pattern, '', phrase, flags=re.IGNORECASE)
@@ -879,6 +906,7 @@ def clean_search_text(search_raw: str) -> str:
     else:
         return ""
 
+
 async def get_cap(settings, remaining_seconds, files, query, total_results, search, offset=0):
     try:
         if settings["imdb"]:
@@ -887,54 +915,50 @@ async def get_cap(settings, remaining_seconds, files, query, total_results, sear
                 cap = IMDB_CAP
                 cap += "\n\n<u>Your Requested Files Are Here</u>\n\n</b>"
                 for idx, file in enumerate(files, start=offset + 1):
-                        cap += (
-                            f"<b>{idx}. "
-                            f"<a href='https://telegram.me/{temp.U_NAME}"
-                            f"?start=file_{query.message.chat.id}_{file.file_id}'>"
-                            f"[{get_size(file.file_size)}] "
-                            f"{clean_filename(file.file_name)}\n\n"
-                            f"</a></b>"
-                        )
+                    cap += (
+                        f"<b>{idx}. "
+                        f"<a href='https://telegram.me/{temp.U_NAME}"
+                        f"?start=file_{query.message.chat.id}_{file.file_id}'>"
+                        f"[{get_size(file.file_size)}] "
+                        f"{clean_filename(file.file_name)}\n\n"
+                        f"</a></b>"
+                    )
             else:
-                if settings["imdb"]:
-                    imdb = await get_posterx(search, file=(files[0]).file_name) if TMDB_ON_SEARCH else await get_poster(search, file=(files[0]).file_name)
-                else:
-                    imdb = None
-                if imdb:
+                imdb_data = await get_posterx(search, file=(files[0]).file_name) if TMDB_ON_SEARCH else await get_poster(search, file=(files[0]).file_name)
+                if imdb_data:
                     TEMPLATE = script.IMDB_TEMPLATE_TXT
                     cap = TEMPLATE.format(
-                        query=search, 
-                        title=imdb['title'],
-                        votes=imdb['votes'],
-                        aka=imdb["aka"],
-                        seasons=imdb["seasons"],
-                        box_office=imdb['box_office'],
-                        localized_title=imdb['localized_title'],
-                        kind=imdb['kind'],
-                        imdb_id=imdb["imdb_id"],
-                        cast=imdb["cast"],
-                        runtime=imdb["runtime"],
-                        countries=imdb["countries"],
-                        certificates=imdb["certificates"],
-                        languages=imdb["languages"],
-                        director=imdb["director"],
-                        writer=imdb["writer"],
-                        producer=imdb["producer"],
-                        composer=imdb["composer"],
-                        cinematographer=imdb["cinematographer"],
-                        music_team=imdb["music_team"],
-                        distributors=imdb["distributors"],
-                        release_date=imdb['release_date'],
-                        year=imdb['year'],
-                        genres=imdb['genres'],
-                        poster=imdb['poster'],
-                        plot=imdb['plot'],
-                        rating=imdb['rating'],
-                        url=imdb['url'],
+                        query=search,
+                        title=imdb_data['title'],
+                        votes=imdb_data['votes'],
+                        aka=imdb_data["aka"],
+                        seasons=imdb_data["seasons"],
+                        box_office=imdb_data['box_office'],
+                        localized_title=imdb_data['localized_title'],
+                        kind=imdb_data['kind'],
+                        imdb_id=imdb_data["imdb_id"],
+                        cast=imdb_data["cast"],
+                        runtime=imdb_data["runtime"],
+                        countries=imdb_data["countries"],
+                        certificates=imdb_data["certificates"],
+                        languages=imdb_data["languages"],
+                        director=imdb_data["director"],
+                        writer=imdb_data["writer"],
+                        producer=imdb_data["producer"],
+                        composer=imdb_data["composer"],
+                        cinematographer=imdb_data["cinematographer"],
+                        music_team=imdb_data["music_team"],
+                        distributors=imdb_data["distributors"],
+                        release_date=imdb_data['release_date'],
+                        year=imdb_data['year'],
+                        genres=imdb_data['genres'],
+                        poster=imdb_data['poster'],
+                        plot=imdb_data['plot'],
+                        rating=imdb_data['rating'],
+                        url=imdb_data['url'],
                         **locals()
                     )
-                    
-                    for idx, file in enumerate(files, start=offset+1):
+                    for idx, file in enumerate(files, start=offset + 1):
                         cap += (
                             f"<b>{idx}. "
                             f"<a href='https://telegram.me/{temp.U_NAME}"
@@ -969,7 +993,6 @@ async def get_cap(settings, remaining_seconds, files, query, total_results, sear
                             f"{clean_filename(file.file_name)}\n\n"
                             f"</a></b>"
                         )
-
         else:
             if ULTRA_FAST_MODE:
                 cap = (
@@ -983,19 +1006,19 @@ async def get_cap(settings, remaining_seconds, files, query, total_results, sear
                     f"🧱 ᴛᴏᴛᴀʟ ꜰɪʟᴇꜱ : <code>{total_results}</code>\n"
                     f"⏰ ʀᴇsᴜʟᴛ ɪɴ : <code>{remaining_seconds} Sᴇᴄᴏɴᴅs</code>\n\n"
                     f"📝 ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ : {query.from_user.mention}\n"
-                    f"⚜️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ : ⚡ {query.message.chat.title or temp.B_LINK or 'ᴅʀᴇᴀᴍxʙᴏᴛᴢ'}\n</b>"
+                    f"⚜️ ᴘᴏᴡᴇʀᴇᴅ ʙʏ :⚡ {query.message.chat.title or temp.B_LINK or 'ᴅʀᴇᴀᴍxʙᴏᴛᴢ'}\n</b>"
                 )
 
             cap += "\n\n<u>Your Requested Files Are Here</u>\n\n</b>"
             for idx, file in enumerate(files, start=offset):
-                        cap += (
-                            f"<b>{idx}. "
-                            f"<a href='https://telegram.me/{temp.U_NAME}"
-                            f"?start=file_{query.message.chat.id}_{file.file_id}'>"
-                            f"[{get_size(file.file_size)}] "
-                            f"{clean_filename(file.file_name)}\n\n"
-                            f"</a></b>"
-                        )
+                cap += (
+                    f"<b>{idx}. "
+                    f"<a href='https://telegram.me/{temp.U_NAME}"
+                    f"?start=file_{query.message.chat.id}_{file.file_id}'>"
+                    f"[{get_size(file.file_size)}] "
+                    f"{clean_filename(file.file_name)}\n\n"
+                    f"</a></b>"
+                )
         return cap
     except Exception as e:
         logging.error(f"Error in get_cap: {e}")
