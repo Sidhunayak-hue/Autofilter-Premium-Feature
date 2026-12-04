@@ -251,15 +251,20 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
                 "label": label,
                 "search_query": search_query,
                 "qualities": set(),
+                "files": [],
                 "score": score,
             }
         elif score > buckets[key]["score"]:
             buckets[key]["score"] = score
 
+        buckets[key]["files"].append(f)
         if info["quality"]:
             buckets[key]["qualities"].add(info["quality"])
 
     entries = list(buckets.values())
+    for entry in entries:
+        entry["files"] = sort_episode_files(entry["files"])
+
     entries.sort(
         key=lambda e: (
             -round(e["score"], 2),
@@ -280,7 +285,19 @@ def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int)
 
 
 async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
-    entries = build_search_entries(query_text, files)
+    try:
+        all_files, _, _ = await get_search_results(
+            message.chat.id,
+            query_text,
+            offset=0,
+            max_results=1000,
+            filter=True,
+        )
+    except Exception:
+        all_files = files
+
+    pool = all_files or files
+    entries = build_search_entries(query_text, pool, limit=15)
     if not entries:
         return False
 
@@ -292,6 +309,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     SIMPLIFIED_SEARCH_CACHE[cache_key] = {
         "query_text": query_text,
         "entries": entries,
+        "orig_message": message,
     }
 
     await message.reply_text(
@@ -588,13 +606,18 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         return await query.answer()
 
     await query.answer(f"Searching: {entry['label']}")
-    target_msg = query.message.reply_to_message or query.message
-    target_msg.text = entry["search_query"]
+    target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
     try:
         await query.message.delete()
     except Exception:
         pass
-    await auto_filter(client, target_msg, skip_picker=True)
+    await auto_filter(
+        client,
+        target_msg,
+        skip_picker=True,
+        direct_search=entry["search_query"],
+        direct_files=entry.get("files") or [],
+    )
 
 
 @Client.on_callback_query(filters.regex(r"^pickback#"))
@@ -637,16 +660,36 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
     entry = cached["entries"][idx]
-    final_query = entry["search_query"] if qual == "all" else f"{entry['search_query']} {qual}"
+    season_files = entry.get("files") or []
+
+    if qual == "all":
+        filtered_files = season_files
+        final_query = entry["search_query"]
+    else:
+        filtered_files = [
+            f for f in season_files
+            if (parse_file_entry(f).get("quality") or "").lower() == qual.lower()
+            or re.search(
+                rf"\b{re.escape(qual)}\b",
+                f"{getattr(f, 'file_name', '')} {getattr(f, 'caption', '')}",
+                re.IGNORECASE,
+            )
+        ]
+        final_query = f"{entry['search_query']} {qual}"
 
     await query.answer(f"Searching: {final_query}")
-    target_msg = query.message.reply_to_message or query.message
-    target_msg.text = final_query
+    target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
     try:
         await query.message.delete()
     except Exception:
         pass
-    await auto_filter(client, target_msg, skip_picker=True)
+    await auto_filter(
+        client,
+        target_msg,
+        skip_picker=True,
+        direct_search=final_query,
+        direct_files=sort_episode_files(filtered_files),
+    )
 
 
 @Client.on_message(filters.group & filters.text & filters.incoming)
@@ -1093,7 +1136,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     files, n_offset, total_results = await get_ordered_page_files(chat_id, query_input, offset=0, settings=settings)
     if not files:
         BUTTONS[key] = None
-        return await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ꜰᴏᴜɴᴅ 🚫", show_alert=True)
+        return await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=True)
 
     temp.GETALL[key] = files
     btn = build_result_buttons(
@@ -2010,7 +2053,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
     await query.answer(MSG_ALRT)
 
 
-async def auto_filter(client, msg, spoll=False, skip_picker=False):
+async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search=None, direct_files=None):
     """
     Core auto_filter logic with timing/debug logging removed.
     """
@@ -2031,49 +2074,60 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False):
     try:
         if not spoll:
             message = msg
-            if message.text.startswith("/"):
-                return
-            if re.findall(r"((^\/|^,|^!|^\.|^[\U0001F600-\U000E007F]).*)", message.text):
-                return
-            if len(message.text) < 100:
-                message_text = message.text or ""
-                search = message_text.lower()
-
-                find = search.split(" ")
-                search = ""
-                removes = ["in", "upload", "series", "full",
-                           "horror", "thriller", "mystery", "print", "file"]
-                for x in find:
-                    if x in removes:
-                        continue
-                    else:
-                        search = search + x + " "
-                search = re.sub(r"\b(pl(i|e)*?(s|z+|ease|se|ese|(e+)s(e)?)|((send|snd|giv(e)?|gib)(\sme)?)|movie(s)?|new|latest|bro|bruh|broh|helo|that|find|dubbed|link|venum|iruka|pannunga|pannungga|anuppunga|anupunga|anuppungga|anupungga|film|undo|kitti|kitty|tharu|kittumo|kittum|movie|any(one)|with\ssubtitle(s)?)", "", search, flags=re.IGNORECASE)
-                search = re.sub(r"\s+", " ", search).strip()
-                search = search.replace("-", " ")
-                search = search.replace(":", "")
-
+            if direct_search is not None and direct_files is not None:
+                search = direct_search
                 settings = await get_settings(message.chat.id)
-                files, offset, total_results = await get_ordered_page_files(message.chat.id, search, offset=0, settings=settings)
-
-                if not files:
-                    await send_no_files_log(client, message, search or message.text)
-                    if settings.get("spell_check"):
-                        is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
-
-                        if is_misspelled:
-                            message.text = is_misspelled
-                            return await auto_filter(client, message)
-                        return await advantage_spell_chok(client, message)
-                    else:
-                        return await advantage_spell_chok(client, message)
-
-                if not skip_picker:
-                    shown_picker = await maybe_show_simplified_picker(client, message, search, files)
-                    if shown_picker:
-                        return
+                page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+                ordered = sort_episode_files(direct_files)
+                total_results = len(ordered)
+                if total_results == 0:
+                    return await advantage_spell_chok(client, message)
+                files = ordered[:page_size]
+                offset = page_size if total_results > page_size else ""
             else:
-                return
+                if message.text.startswith("/"):
+                    return
+                if re.findall(r"((^\/|^,|^!|^\.|^[\U0001F600-\U000E007F]).*)", message.text):
+                    return
+                if len(message.text) < 100:
+                    message_text = message.text or ""
+                    search = message_text.lower()
+
+                    find = search.split(" ")
+                    search = ""
+                    removes = ["in", "upload", "series", "full",
+                               "horror", "thriller", "mystery", "print", "file"]
+                    for x in find:
+                        if x in removes:
+                            continue
+                        else:
+                            search = search + x + " "
+                    search = re.sub(r"\b(pl(i|e)*?(s|z+|ease|se|ese|(e+)s(e)?)|((send|snd|giv(e)?|gib)(\sme)?)|movie(s)?|new|latest|bro|bruh|broh|helo|that|find|dubbed|link|venum|iruka|pannunga|pannungga|anuppunga|anupunga|anuppungga|anupungga|film|undo|kitti|kitty|tharu|kittumo|kittum|movie|any(one)|with\ssubtitle(s)?)", "", search, flags=re.IGNORECASE)
+                    search = re.sub(r"\s+", " ", search).strip()
+                    search = search.replace("-", " ")
+                    search = search.replace(":", "")
+
+                    settings = await get_settings(message.chat.id)
+                    files, offset, total_results = await get_ordered_page_files(message.chat.id, search, offset=0, settings=settings)
+
+                    if not files:
+                        await send_no_files_log(client, message, search or message.text)
+                        if settings.get("spell_check"):
+                            is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
+
+                            if is_misspelled:
+                                message.text = is_misspelled
+                                return await auto_filter(client, message)
+                            return await advantage_spell_chok(client, message)
+                        else:
+                            return await advantage_spell_chok(client, message)
+
+                    if not skip_picker:
+                        shown_picker = await maybe_show_simplified_picker(client, message, search, files)
+                        if shown_picker:
+                            return
+                else:
+                    return
         else:
             message = msg.message.reply_to_message
             search, files, offset, total_results = spoll
