@@ -325,7 +325,7 @@ async def start(client, message):
                 file_id = file.file_id
                 files_ = await get_file_details(file_id)
                 files1 = files_[0]
-                title = clean_filename(files1.file_name)
+                title = files1.file_name
                 size = get_size(files1.file_size)
                 f_caption = files1.caption
                 settings = await get_settings(int(grp_id))
@@ -337,7 +337,7 @@ async def start(client, message):
                         logger.exception(e)
                         f_caption = f_caption
                 if f_caption is None:
-                    f_caption = f"{clean_filename(files1.file_name)}"
+    f_caption = f"{files1.file_name}"
                 
                 if STREAM_MODE and not PREMIUM_STREAM_MODE:
                     
@@ -411,9 +411,9 @@ async def start(client, message):
 
             filetype = msg.media
             file = getattr(msg, filetype.value)
-            title = clean_filename(file.file_name)
-            size=get_size(file.file_size)
-            f_caption = f"<code>{title}</code>"
+            title = file.file_name
+size = get_size(file.file_size)
+f_caption = f"<code>{title}</code>"
             settings = await get_settings(int(grp_id))
             DREAMX_CAPTION = settings.get('caption', CUSTOM_FILE_CAPTION)
             if DREAMX_CAPTION:
@@ -438,7 +438,7 @@ async def start(client, message):
         return await message.reply('ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !')
     
     files = files_[0]
-    title = clean_filename(files.file_name)
+    title = files.file_name
     size = get_size(files.file_size)
     f_caption = files.caption
     settings = await get_settings(int(grp_id))            
@@ -451,7 +451,7 @@ async def start(client, message):
             f_caption = f_caption
 
     if f_caption is None:
-        f_caption = clean_filename(files.file_name)
+    f_caption = files.file_name
     
     if STREAM_MODE and not PREMIUM_STREAM_MODE:
         btn = [
