@@ -84,13 +84,32 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict):
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
     offset = max(0, int(offset or 0))
 
-    all_files, _, total_results = await get_search_results(
+    _, _, total_results = await get_search_results(
         chat_id,
         search,
         offset=0,
-        max_results=max(total_results or 500, offset + page_size + 50),
         filter=True,
     )
+    if not total_results:
+        return [], "", 0
+
+    fetch_limit = min(max(int(total_results), offset + page_size), 1000)
+    try:
+        all_files, _, _ = await get_search_results(
+            chat_id,
+            search,
+            offset=0,
+            max_results=fetch_limit,
+            filter=True,
+        )
+    except TypeError:
+        all_files, _, _ = await get_search_results(
+            chat_id,
+            search,
+            offset=0,
+            filter=True,
+        )
+
     if not all_files:
         return [], "", 0
 
