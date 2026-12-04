@@ -15,6 +15,7 @@ from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidD
 from database.refer import referdb
 from database.users_chats_db import db
 import asyncio
+import difflib
 import re
 import math
 import random
@@ -36,11 +37,32 @@ BUTTONS0 = {}
 BUTTONS1 = {}
 BUTTONS2 = {}
 SPELL_CHECK = {}
+SIMPLIFIED_SEARCH_CACHE = {}
 
 EPISODE_PATTERN = re.compile(
     r"(?:S(\d{1,3})\s*[-._ ]?\s*E(\d{1,3})|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
     re.IGNORECASE,
 )
+
+QUALITY_ORDER = ["360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k"]
+QUALITY_EXTRACT_RE = re.compile(r"\b(360p|480p|540p|720p|1080p|1440p|2160p|4k)\b", re.IGNORECASE)
+SEASON_EXTRACT_RE = re.compile(
+    r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E\d{1,3}|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
+    re.IGNORECASE,
+)
+
+SEARCH_NOISE_TOKENS = {
+    "rarbg", "dub", "dubbed", "sub", "subs", "subtitle", "subtitles", "esub",
+    "sample", "mkv", "mp4", "avi", "aac", "ac3", "eac3", "dts", "hevc", "x264", "x265",
+    "hdcam", "hdtc", "camrip", "ts", "tc", "telesync", "dvdscr", "dvdrip", "predvd",
+    "webrip", "web-dl", "webdl", "tvrip", "hdtv", "bluray", "brrip", "bdrip", "hdrip",
+    "360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k",
+    "hin", "hindi", "tam", "tamil", "kan", "kannada", "tel", "telugu",
+    "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali",
+    "mar", "marathi", "guj", "gujarati", "kor", "korean", "jpn", "japanese",
+    "nf", "netflix", "sonyliv", "amzn", "prime", "hotstar", "zee5", "jio", "aha",
+    "ofcl", "official", "full", "movie", "movies", "series", "season", "ep", "episode"
+}
 
 ALLOWED_AUTOPOST_QUALITIES = ("480p", "720p", "1080p")
 
@@ -56,7 +78,11 @@ MOVIE_AUTOPOST_TEXT = (
     "🔊 <b>Audio: {languages}</b>\n"
     "🎞️ <b>Quality: {qualities}</b>\n"
     "📝 <b>Subtitles: English</b>\n"
-    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>"
+    "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
+    "<b>_____________________________</b>\n\n"
+    "⚡️<b>Available Now</b>\n"
+    "▶️<b>Watch It In VCL Player App</b>\n"
+    "👇<b>Get The F!les</b>"
 )
 
 SERIES_AUTOPOST_TEXT = (
@@ -87,7 +113,7 @@ def format_autopost_qualities(raw_qualities) -> str:
         if q in ALLOWED_AUTOPOST_QUALITIES and q not in found:
             found.append(q)
 
-    return ", ".join(found) if found else "N/A"
+    return " • ".join(found) if found else "N/A"
 
 
 def build_autopost_caption(
@@ -121,6 +147,160 @@ def build_autopost_caption(
         languages=clean_langs,
         qualities=filtered_qualities,
     )
+
+
+def simplify_search_query(raw_text: str) -> str:
+    text = (raw_text or "").strip().lower()
+    text = re.sub(r"@\S+|https?://\S+|www\.\S+", " ", text)
+    text = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", text)
+    text = re.sub(r"[._\-:/\\()\[\]{}]+", " ", text)
+    tokens = [t for t in text.split() if t and t not in SEARCH_NOISE_TOKENS]
+    return re.sub(r"\s+", " ", " ".join(tokens)).strip()
+
+
+def parse_file_entry(file) -> dict:
+    raw = getattr(file, "file_name", None) or getattr(file, "caption", None) or ""
+    raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
+    raw = re.sub(r"\.(mkv|mp4|avi|mov|webm)$", "", raw, flags=re.IGNORECASE)
+    raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
+    raw = re.sub(r"[._\-]+", " ", raw)
+
+    season = None
+    if sm := SEASON_EXTRACT_RE.search(raw):
+        s_val = sm.group(1) or sm.group(2) or sm.group(3)
+        if s_val:
+            season = int(s_val)
+
+    quality = None
+    if qm := QUALITY_EXTRACT_RE.search(raw):
+        quality = qm.group(1).lower()
+
+    year = ""
+    if ym := re.search(r"\b((?:19|20)\d{2})\b", raw):
+        year = ym.group(1)
+
+    cut_pattern = re.compile(
+        r"\b(?:s\d{1,2}\s*e\d{1,3}|s\d{1,2}\b|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"web\s*dl|webrip|bluray|brrip|hdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
+        r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
+        re.IGNORECASE,
+    )
+    m = cut_pattern.search(raw)
+    head = raw[:m.start()] if m else raw
+    if year and head.strip().endswith(year):
+        head = head.strip()[: -len(year)]
+
+    words = [w for w in head.split() if w.lower() not in SEARCH_NOISE_TOKENS]
+    clean_title = re.sub(r"\s+", " ", " ".join(words)).strip().title()
+
+    return {
+        "file": file,
+        "title": clean_title,
+        "year": year,
+        "season": season,
+        "quality": quality,
+    }
+
+
+def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]:
+    q = simplify_search_query(query)
+    if not q or not files:
+        return []
+
+    q_tokens = set(q.split())
+    buckets = {}
+
+    for f in files:
+        info = parse_file_entry(f)
+        title = info["title"]
+        if not title:
+            continue
+
+        norm_title = simplify_search_query(title)
+        if not norm_title:
+            continue
+
+        title_tokens = set(norm_title.split())
+        has_token = bool(q_tokens & title_tokens) or (q in norm_title) or any(
+            t.startswith(q) for t in title_tokens
+        )
+        ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
+        if not has_token and ratio < 0.55:
+            continue
+
+        exact_match = int(norm_title == q or norm_title.startswith(q + " "))
+        token_overlap = len(q_tokens & title_tokens)
+        score = exact_match * 100 + token_overlap * 20 + ratio * 10
+
+        if info["season"] is not None:
+            key = ("series", title.lower(), info["season"])
+            label = f"{title} Season {info['season']}"
+            search_query = f"{title} S{info['season']:02d}"
+        else:
+            year_part = f" {info['year']}" if info["year"] else ""
+            key = ("movie", title.lower(), info["year"])
+            label = f"{title}{year_part}".strip()
+            search_query = label
+
+        if key not in buckets:
+            buckets[key] = {
+                "type": "series" if info["season"] is not None else "movie",
+                "title": title,
+                "season": info["season"],
+                "year": info["year"],
+                "label": label,
+                "search_query": search_query,
+                "qualities": set(),
+                "score": score,
+            }
+        elif score > buckets[key]["score"]:
+            buckets[key]["score"] = score
+
+        if info["quality"]:
+            buckets[key]["qualities"].add(info["quality"])
+
+    entries = list(buckets.values())
+    entries.sort(
+        key=lambda e: (
+            -round(e["score"], 2),
+            e["season"] if e["season"] is not None else 999,
+            e["label"],
+        )
+    )
+    return entries[:limit]
+
+
+def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int) -> InlineKeyboardMarkup:
+    buttons = [
+        [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{cache_key}#{idx}#{user_id}")]
+        for idx, entry in enumerate(entries)
+    ]
+    buttons.append([InlineKeyboardButton(text="✕ CLOSE RESULTS", callback_data="close_data")])
+    return InlineKeyboardMarkup(buttons)
+
+
+async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
+    entries = build_search_entries(query_text, files)
+    if not entries:
+        return False
+
+    if len(entries) == 1 and entries[0]["type"] == "movie":
+        return False
+
+    user_id = message.from_user.id if message.from_user else 0
+    cache_key = f"{message.chat.id}:{message.id}:{user_id}"
+    SIMPLIFIED_SEARCH_CACHE[cache_key] = {
+        "query_text": query_text,
+        "entries": entries,
+    }
+
+    await message.reply_text(
+        text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
+        reply_markup=build_entry_picker_markup(entries, cache_key, user_id),
+        parse_mode=enums.ParseMode.HTML,
+        reply_to_message_id=message.id,
+    )
+    return True
 
 
 def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
@@ -364,6 +544,109 @@ def build_result_caption(query: str, first_name: str, count: int, files=None, ch
                 f"[{get_size(file.file_size)}] {clean_filename(file.file_name)}\n</a></b>"
             )
     return cap
+
+
+@Client.on_callback_query(filters.regex(r"^pickentry#"))
+async def pick_entry_callback(client: Client, query: CallbackQuery):
+    try:
+        _, cache_key, idx_str, req_user = query.data.split("#", 3)
+        idx = int(idx_str)
+        req_user_id = int(req_user)
+    except Exception:
+        return await query.answer("Invalid selection.", show_alert=True)
+
+    if req_user_id != 0 and query.from_user.id != req_user_id:
+        return await query.answer("This is not your search request.", show_alert=True)
+
+    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached or idx < 0 or idx >= len(cached["entries"]):
+        return await query.answer("Search list expired. Please search again.", show_alert=True)
+
+    entry = cached["entries"][idx]
+
+    if entry["type"] == "series":
+        available_quals = sorted(
+            entry["qualities"],
+            key=lambda q: QUALITY_ORDER.index(q) if q in QUALITY_ORDER else 99,
+            reverse=True,
+        )
+        buttons = [
+            [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{req_user_id}")]
+        ]
+        for q in available_quals:
+            buttons.append([
+                InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{req_user_id}")
+            ])
+        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{req_user_id}")])
+        buttons.append([InlineKeyboardButton(text="✕ CLOSE RESULTS", callback_data="close_data")])
+
+        await query.message.edit_text(
+            text=f"<b>{entry['label']} — choose quality</b>",
+            reply_markup=InlineKeyboardMarkup(buttons),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        return await query.answer()
+
+    await query.answer(f"Searching: {entry['label']}")
+    target_msg = query.message.reply_to_message or query.message
+    target_msg.text = entry["search_query"]
+    try:
+        await query.message.delete()
+    except Exception:
+        pass
+    await auto_filter(client, target_msg, skip_picker=True)
+
+
+@Client.on_callback_query(filters.regex(r"^pickback#"))
+async def pick_back_callback(client: Client, query: CallbackQuery):
+    try:
+        _, cache_key, req_user = query.data.split("#", 2)
+        req_user_id = int(req_user)
+    except Exception:
+        return await query.answer("Invalid action.", show_alert=True)
+
+    if req_user_id != 0 and query.from_user.id != req_user_id:
+        return await query.answer("This is not your search request.", show_alert=True)
+
+    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached:
+        return await query.answer("Search list expired. Please search again.", show_alert=True)
+
+    await query.message.edit_text(
+        text=f"<b>Multiple results found for:</b> <code>{cached['query_text']}</code>",
+        reply_markup=build_entry_picker_markup(cached["entries"], cache_key, req_user_id),
+        parse_mode=enums.ParseMode.HTML,
+    )
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^pickqual#"))
+async def pick_quality_callback(client: Client, query: CallbackQuery):
+    try:
+        _, cache_key, idx_str, qual, req_user = query.data.split("#", 4)
+        idx = int(idx_str)
+        req_user_id = int(req_user)
+    except Exception:
+        return await query.answer("Invalid selection.", show_alert=True)
+
+    if req_user_id != 0 and query.from_user.id != req_user_id:
+        return await query.answer("This is not your search request.", show_alert=True)
+
+    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached or idx < 0 or idx >= len(cached["entries"]):
+        return await query.answer("Search list expired. Please search again.", show_alert=True)
+
+    entry = cached["entries"][idx]
+    final_query = entry["search_query"] if qual == "all" else f"{entry['search_query']} {qual}"
+
+    await query.answer(f"Searching: {final_query}")
+    target_msg = query.message.reply_to_message or query.message
+    target_msg.text = final_query
+    try:
+        await query.message.delete()
+    except Exception:
+        pass
+    await auto_filter(client, target_msg, skip_picker=True)
 
 
 @Client.on_message(filters.group & filters.text & filters.incoming)
@@ -1727,7 +2010,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
     await query.answer(MSG_ALRT)
 
 
-async def auto_filter(client, msg, spoll=False):
+async def auto_filter(client, msg, spoll=False, skip_picker=False):
     """
     Core auto_filter logic with timing/debug logging removed.
     """
@@ -1784,6 +2067,11 @@ async def auto_filter(client, msg, spoll=False):
                         return await advantage_spell_chok(client, message)
                     else:
                         return await advantage_spell_chok(client, message)
+
+                if not skip_picker:
+                    shown_picker = await maybe_show_simplified_picker(client, message, search, files)
+                    if shown_picker:
+                        return
             else:
                 return
         else:
