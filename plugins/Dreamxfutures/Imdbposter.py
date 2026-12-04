@@ -1,7 +1,10 @@
+
 import re
+import difflib
 import aiohttp
 import warnings
 import logging
+
 from io import BytesIO
 from PIL import Image
 from info import DREAMXBOTZ_IMAGE_FETCH, TMDB_API_KEY
@@ -12,18 +15,18 @@ logger = logging.getLogger(__name__)
 ia = Cinemagoer()
 LONG_IMDB_DESCRIPTION = False
 
+
 def list_to_str(lst):
     if lst:
         return ", ".join(map(str, lst))
     return ""
 
 
-
-
-
 Image.MAX_IMAGE_PIXELS = None
 warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-async def fetch_image(url, size=(860, 1200)):
+
+
+async def fetch_image(url, size=(1280, 720)):
     if not DREAMXBOTZ_IMAGE_FETCH:
         logger.info("Image fetching is disabled.")
         return None
@@ -32,25 +35,31 @@ async def fetch_image(url, size=(860, 1200)):
         async with aiohttp.ClientSession() as session:
             async with session.get(url) as response:
                 if response.status != 200:
-                    logger.error(f"Failed to fetch image: {response.status}")
+                    logger.error(
+                        "Failed to fetch image: %s",
+                        response.status
+                    )
                     return None
 
                 data = await response.read()
                 img = Image.open(BytesIO(data))
+                img = img.convert("RGB")
                 img = img.resize(size, Image.LANCZOS)
 
-
                 out = BytesIO()
-                img.save(out, format="JPEG")
+                img.save(out, format="JPEG", quality=90)
                 out.seek(0)
+
                 return out
 
     except aiohttp.ClientError as e:
-        logger.error(f"HTTP request error in fetch_image: {e}")
+        logger.error("HTTP request error in fetch_image: %s", e)
+
     except IOError as e:
-        logger.error(f"I/O error in fetch_image: {e}")
+        logger.error("I/O error in fetch_image: %s", e)
+
     except Exception as e:
-        logger.error(f"Unexpected error in fetch_image: {e}")
+        logger.exception("Unexpected error in fetch_image: %s", e)
 
     return None
 
@@ -60,47 +69,81 @@ async def get_movie_details(query, id=False, file=None):
         if not id:
             query = query.strip().lower()
             title = query
+
             year = re.findall(r'[1-2]\d{3}$', query, re.IGNORECASE)
+
             if year:
                 year = list_to_str(year[:1])
                 title = query.replace(year, "").strip()
+
             elif file is not None:
                 year = re.findall(r'[1-2]\d{3}', file, re.IGNORECASE)
+
                 if year:
                     year = list_to_str(year[:1])
+
             else:
                 year = None
+
             movieid = ia.search_movie(title.lower(), results=10)
+
             if not movieid:
                 return None
+
             if year:
-                filtered = list(filter(lambda k: str(k.get('year')) == str(year), movieid))
+                filtered = list(
+                    filter(
+                        lambda k: str(k.get('year')) == str(year),
+                        movieid
+                    )
+                )
+
                 if not filtered:
                     filtered = movieid
+
             else:
                 filtered = movieid
-            movieid = list(filter(lambda k: k.get('kind') in ['movie', 'tv series'], filtered))
+
+            movieid = list(
+                filter(
+                    lambda k: k.get('kind') in ['movie', 'tv series'],
+                    filtered
+                )
+            )
+
             if not movieid:
                 movieid = filtered
+
             movieid = movieid[0].movieID
+
         else:
             movieid = query
+
         movie = ia.get_movie(movieid)
         ia.update(movie, info=['main', 'vote details'])
+
         if movie.get("original air date"):
             date = movie["original air date"]
+
         elif movie.get("year"):
             date = movie.get("year")
+
         else:
             date = "N/A"
+
         plot = movie.get('plot')
+
         if plot and len(plot) > 0:
             plot = plot[0]
+
         else:
             plot = movie.get('plot outline')
+
         if plot and len(plot) > 800:
             plot = plot[:800] + "..."
+
         poster_url = movie.get('full-size cover url')
+
         return {
             'title': movie.get('title'),
             'votes': movie.get('votes'),
@@ -130,30 +173,29 @@ async def get_movie_details(query, id=False, file=None):
             'rating': str(movie.get("rating", "N/A")),
             'url': f'https://www.imdb.com/title/tt{movieid}'
         }
+
     except Exception as e:
-        logger.error(f"An error occurred in get_movie_details: {e}")
+        logger.error("An error occurred in get_movie_details: %s", e)
         return None
 
 
 async def get_movie_detailsx(query, id=False, file=None):
     """
     Direct TMDB API integration.
-    Supports Movies and TV Series.
-    No third-party poster API required.
-    """
 
-    import re
-    import difflib
-    import aiohttp
+    Supports movies and TV series.
+    Prefers landscape backdrops.
+    Falls back to portrait posters when no backdrop exists.
+    """
 
     if not TMDB_API_KEY:
         logger.error("TMDB_API_KEY is missing.")
         return {}
 
     try:
-        # Clean episode information from the filename.
         search_query = str(query).strip()
 
+        # Remove episode information.
         search_query = re.sub(
             r'\s+S\d{1,2}\s*E\d{1,3}.*$',
             '',
@@ -168,6 +210,7 @@ async def get_movie_detailsx(query, id=False, file=None):
             flags=re.IGNORECASE
         )
 
+        # Remove video extensions.
         search_query = re.sub(
             r'\.(mkv|mp4|avi|mov|webm)$',
             '',
@@ -175,6 +218,7 @@ async def get_movie_detailsx(query, id=False, file=None):
             flags=re.IGNORECASE
         )
 
+        # Remove common filename prefixes.
         search_query = re.sub(
             r'^(?:ofcl|official)\s*[-:|]+\s*',
             '',
@@ -185,13 +229,17 @@ async def get_movie_detailsx(query, id=False, file=None):
         if not search_query:
             return {}
 
-        # Detect episodic filenames.
+        # Detect TV episode filenames.
         is_episode = bool(
-            re.search(r'\bS\d{1,2}\s*E\d{1,3}\b', str(query), re.I)
+            re.search(
+                r'\bS\d{1,2}\s*E\d{1,3}\b',
+                str(query),
+                re.IGNORECASE
+            )
             or re.search(
                 r'\bSeason\s*\d+\s*Episode\s*\d+',
                 str(query),
-                re.I
+                re.IGNORECASE
             )
         )
 
@@ -200,16 +248,17 @@ async def get_movie_detailsx(query, id=False, file=None):
 
         timeout = aiohttp.ClientTimeout(total=20)
 
- 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(
+            timeout=timeout
+        ) as session:
 
-            # Search both movies and television.
+            # Search TV first for episodes, otherwise movies first.
             endpoints = (
                 ["tv", "movie"] if is_episode
                 else ["movie", "tv"]
             )
 
-            # Try multiple title variations.
+            # Try the original title and title without year.
             search_queries = [
                 search_query,
                 re.sub(
@@ -219,9 +268,11 @@ async def get_movie_detailsx(query, id=False, file=None):
                 ).strip()
             ]
 
-            search_queries = list(dict.fromkeys(
-                q for q in search_queries if q
-            ))
+            search_queries = list(
+                dict.fromkeys(
+                    q for q in search_queries if q
+                )
+            )
 
             candidates = []
 
@@ -274,9 +325,10 @@ async def get_movie_detailsx(query, id=False, file=None):
                         if not title:
                             continue
 
+                        # Ignore results without usable images.
                         if not (
-                            item.get("poster_path")
-                            or item.get("backdrop_path")
+                            item.get("backdrop_path")
+                            or item.get("poster_path")
                         ):
                             continue
 
@@ -292,8 +344,6 @@ async def get_movie_detailsx(query, id=False, file=None):
                             "similarity": similarity
                         })
 
-
-
             if not candidates:
                 logger.warning(
                     "TMDB found no poster for: %s",
@@ -302,10 +352,11 @@ async def get_movie_detailsx(query, id=False, file=None):
                 return {}
 
             # Prefer the closest title match.
+            # When matches are equally close, prefer landscape backdrop.
             candidates.sort(
                 key=lambda x: (
                     x["similarity"],
-                    bool(x["item"].get("poster_path")),
+                    bool(x["item"].get("backdrop_path")),
                     x["item"].get("popularity", 0)
                 ),
                 reverse=True
@@ -325,14 +376,21 @@ async def get_movie_detailsx(query, id=False, file=None):
             poster_path = item.get("poster_path")
             backdrop_path = item.get("backdrop_path")
 
-            poster = (
-                f"{image_url}/w500{poster_path}"
-                if poster_path else None
-            )
+            # Prefer landscape backdrop as the main announcement image.
+            if backdrop_path:
+                poster = f"{image_url}/w1280{backdrop_path}"
 
+            elif poster_path:
+                poster = f"{image_url}/w780{poster_path}"
+
+            else:
+                poster = None
+
+            # Keep the original backdrop separately available.
             backdrop = (
                 f"{image_url}/w1280{backdrop_path}"
-                if backdrop_path else None
+                if backdrop_path
+                else None
             )
 
             release_date = (
@@ -350,9 +408,14 @@ async def get_movie_detailsx(query, id=False, file=None):
             tmdb_id = item.get("id")
 
             if media_type == "tv":
-                tmdb_url = f"https://www.themoviedb.org/tv/{tmdb_id}"
+                tmdb_url = (
+                    f"https://www.themoviedb.org/tv/{tmdb_id}"
+                )
+
             else:
-                tmdb_url = f"https://www.themoviedb.org/movie/{tmdb_id}"
+                tmdb_url = (
+                    f"https://www.themoviedb.org/movie/{tmdb_id}"
+                )
 
             details = {
                 "title": title,
@@ -362,16 +425,23 @@ async def get_movie_detailsx(query, id=False, file=None):
                 "rating": item.get("vote_average", 0),
                 "votes": item.get("vote_count", 0),
                 "plot": item.get("overview"),
+
+                # Main image: landscape preferred.
                 "poster_url": poster,
+
+                # Separate landscape backdrop field.
                 "backdrop_url": backdrop,
+
                 "tmdb_id": tmdb_id,
                 "tmdb_url": tmdb_url,
                 "url": tmdb_url,
+
                 "kind": (
                     "tv series"
                     if media_type == "tv"
                     else "movie"
                 ),
+
                 "genres": [],
                 "languages": [],
                 "countries": [],
@@ -386,10 +456,11 @@ async def get_movie_detailsx(query, id=False, file=None):
             }
 
             logger.info(
-                "TMDB poster found: %s (%s) - %s",
+                "TMDB poster found: %s (%s) - %s | Backdrop: %s",
                 title,
                 year,
-                media_type
+                media_type,
+                bool(backdrop_path)
             )
 
             return details
