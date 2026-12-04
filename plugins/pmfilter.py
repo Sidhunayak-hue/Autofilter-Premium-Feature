@@ -50,6 +50,17 @@ NO_RESULTS_TEXT = (
 )
 
 
+def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
+    google = quote_plus((query_text or "").strip())
+    buttons = [[
+        InlineKeyboardButton("Google Search", url=f"https://www.google.com/search?q={google}")
+    ]]
+    admin_url = globals().get("OWNER_LNK") or globals().get("SUPPORT_CHAT_LNK") or globals().get("GRP_LNK")
+    if admin_url:
+        buttons[0].append(InlineKeyboardButton("Contact Admin", url=admin_url))
+    return InlineKeyboardMarkup(buttons)
+
+
 async def send_no_files_log(client, message, query_text: str):
     log_chat = globals().get("LOG_CHANNEL") or globals().get("BIN_CHANNEL")
     if not log_chat:
@@ -1788,7 +1799,11 @@ async def advantage_spell_chok(client, message):
     try:
         movies = await get_poster(search, bulk=True)
     except Exception:
-        k = await message.reply(NO_RESULTS_TEXT, parse_mode=enums.ParseMode.HTML)
+        k = await message.reply(
+            NO_RESULTS_TEXT,
+            reply_markup=build_no_results_keyboard(search),
+            parse_mode=enums.ParseMode.HTML,
+        )
         await asyncio.sleep(60)
         await k.delete()
         try:
@@ -1797,12 +1812,9 @@ async def advantage_spell_chok(client, message):
             pass
         return
     if not movies:
-        google = search.replace(" ", "+")
-        button = [[InlineKeyboardButton(
-            "🔍 ᴄʜᴇᴄᴋ sᴘᴇʟʟɪɴɢ ᴏɴ ɢᴏᴏɢʟᴇ 🔍", url=f"https://www.google.com/search?q={google}")]]
         k = await message.reply_text(
             text=NO_RESULTS_TEXT,
-            reply_markup=InlineKeyboardMarkup(button),
+            reply_markup=build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
         await asyncio.sleep(60)
