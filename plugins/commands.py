@@ -14,7 +14,7 @@ from database.refer import referdb
 from database.config_db import mdb
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 from pyrogram import Client, filters, enums
-from pyrogram.errors import FloodWait, ChatAdminRequired, UserNotParticipant
+from pyrogram.errors import FloodWait, ChatAdminRequired, UserNotParticipant, MessageNotModified
 from database.ia_filterdb import Media, Media2, get_file_details, unpack_new_file_id, get_bad_files
 from database.users_chats_db import db
 from info import *
@@ -28,6 +28,42 @@ logger = logging.getLogger(__name__)
 
 TIMEZONE = "Asia/Kolkata"
 BATCH_FILES = {}
+AUTO_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90)) or 90
+
+
+async def _countdown_delete_notice(notice_msg, target_msgs, total_seconds: int = AUTO_DELETE_SECONDS, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+    remaining = int(total_seconds)
+    while remaining > 0:
+        try:
+            await notice_msg.edit_text(
+                f"<b>‼️ Deleting in {remaining}s, forward quickly...</b>",
+                parse_mode=enums.ParseMode.HTML,
+            )
+        except MessageNotModified:
+            pass
+        except FloodWait as e:
+            await asyncio.sleep(e.value)
+        except Exception:
+            break
+
+        next_val = ((remaining - 1) // step) * step
+        wait_for = max(1, remaining - next_val)
+        await asyncio.sleep(wait_for)
+        remaining = next_val
+
+    for m in target_msgs:
+        try:
+            await m.delete()
+        except Exception:
+            pass
+
+    try:
+        await notice_msg.edit_text(done_text, parse_mode=enums.ParseMode.HTML)
+        await asyncio.sleep(5)
+        await notice_msg.delete()
+    except Exception:
+        pass
+
 
 @Client.on_message(filters.command("start") & filters.incoming)
 async def start(client, message):
@@ -331,11 +367,20 @@ async def start(client, message):
                     reply_markup=None
                 )
                 filesarr.append(msg)
-            k = await client.send_message(chat_id=message.from_user.id, text=script.DEL_MSG.format(get_time(DELETE_TIME)), parse_mode=enums.ParseMode.HTML)
-            await asyncio.sleep(DELETE_TIME)
-            for x in filesarr:
-                await x.delete()
-            await k.edit_text("<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>")
+            k = await client.send_message(
+                chat_id=message.from_user.id,
+                text=f"<b>‼️ Deleting in {AUTO_DELETE_SECONDS}s, forward quickly...</b>",
+                parse_mode=enums.ParseMode.HTML,
+            )
+            asyncio.create_task(
+                _countdown_delete_notice(
+                    k,
+                    filesarr,
+                    total_seconds=AUTO_DELETE_SECONDS,
+                    step=10,
+                    done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
+                )
+            )
             return
         except Exception as e:
             logger.exception(e)
@@ -363,13 +408,18 @@ async def start(client, message):
                 reply_markup=None
             )
             k = await msg.reply(
-                script.DEL_MSG.format(get_time(DELETE_TIME)),
+                f"<b>‼️ Deleting in {AUTO_DELETE_SECONDS}s, forward quickly...</b>",
                 quote=True,
-                parse_mode=enums.ParseMode.HTML
+                parse_mode=enums.ParseMode.HTML,
             )
-            await asyncio.sleep(DELETE_TIME)
-            await msg.delete()
-            await k.edit_text("<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>")
+            asyncio.create_task(
+                _countdown_delete_notice(
+                    k,
+                    [msg],
+                    total_seconds=AUTO_DELETE_SECONDS,
+                    step=10,
+                )
+            )
             return
 
         except Exception as e:
@@ -388,12 +438,19 @@ async def start(client, message):
         protect_content=settings.get('file_secure', PROTECT_CONTENT),
         reply_markup=None
     )
-    k = await msg.reply(script.DEL_MSG.format(get_time(DELETE_TIME)),
-        quote=True, parse_mode=enums.ParseMode.HTML
-    )     
-    await asyncio.sleep(DELETE_TIME)
-    await msg.delete()
-    await k.edit_text("<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>")
+    k = await msg.reply(
+        f"<b>‼️ Deleting in {AUTO_DELETE_SECONDS}s, forward quickly...</b>",
+        quote=True,
+        parse_mode=enums.ParseMode.HTML,
+    )
+    asyncio.create_task(
+        _countdown_delete_notice(
+            k,
+            [msg],
+            total_seconds=AUTO_DELETE_SECONDS,
+            step=10,
+        )
+    )
     return
 
 @Client.on_message(filters.command('logs') & filters.user(ADMINS))
