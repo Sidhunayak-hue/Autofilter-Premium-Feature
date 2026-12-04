@@ -1446,7 +1446,10 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data == "sinfo":
         await query.answer(text=script.SINFO, show_alert=True)
 
-        elif query.data == "start":
+            elif query.data == "sinfo":
+        await query.answer(text=script.SINFO, show_alert=True)
+
+    elif query.data == "start":
         buttons = []
         if START_EXTRA_BTNS:
             buttons.append([
