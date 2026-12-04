@@ -134,75 +134,247 @@ async def get_movie_details(query, id=False, file=None):
         logger.error(f"An error occurred in get_movie_details: {e}")
         return None
 
+
 async def get_movie_detailsx(query, id=False, file=None):
-    base_url = "https://bharath-boy-api.vercel.app/api/movie-posters"
-    q = str(query).strip()
+    """
+    Direct TMDB API integration.
+    Supports Movies and TV Series.
+    No third-party poster API required.
+    """
+
+    import re
+    import difflib
+    import aiohttp
+
+    if not TMDB_API_KEY:
+        logger.error("TMDB_API_KEY is missing.")
+        return {}
+
     try:
-        async with aiohttp.ClientSession() as session:
-            params = {"query": q, "api_key": TMDB_API_KEY}
-            async with session.get(base_url, params=params) as resp:
-                if resp.status != 200:
-                    text = await resp.text()
-                    logger.error(f"API request failed [{resp.status}] for query={q}\n {text}")
-                    try:
-                        error_data = await resp.json()
-                        return error_data if isinstance(error_data, dict) else {}
-                    except Exception:
-                        return {}
+        # Clean episode information from the filename.
+        search_query = str(query).strip()
 
-                data = await resp.json()
+        search_query = re.sub(
+            r'\s+S\d{1,2}\s*E\d{1,3}.*$',
+            '',
+            search_query,
+            flags=re.IGNORECASE
+        )
+
+        search_query = re.sub(
+            r'\s+Season\s*\d+\s*Episode\s*\d+.*$',
+            '',
+            search_query,
+            flags=re.IGNORECASE
+        )
+
+        search_query = re.sub(
+            r'\.(mkv|mp4|avi|mov|webm)$',
+            '',
+            search_query,
+            flags=re.IGNORECASE
+        )
+
+        search_query = re.sub(
+            r'^(?:ofcl|official)\s*[-:|]+\s*',
+            '',
+            search_query,
+            flags=re.IGNORECASE
+        ).strip()
+
+        if not search_query:
+            return {}
+
+        # Detect episodic filenames.
+        is_episode = bool(
+            re.search(r'\bS\d{1,2}\s*E\d{1,3}\b', str(query), re.I)
+            or re.search(
+                r'\bSeason\s*\d+\s*Episode\s*\d+',
+                str(query),
+                re.I
+            )
+        )
+
+        base_url = "https://api.themoviedb.org/3"
+        image_url = "https://image.tmdb.org/t/p"
+
+        timeout = aiohttp.ClientTimeout(total=20)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+
+            # Search both movies and television.
+            endpoints = (
+                ["tv", "movie"] if is_episode
+                else ["movie", "tv"]
+            )
+
+            candidates = []
+
+            for media_type in endpoints:
+
+                url = f"{base_url}/search/{media_type}"
+
+                params = {
+                    "api_key": TMDB_API_KEY,
+                    "query": search_query,
+                    "language": "en-US",
+                    "include_adult": "false",
+                    "page": 1
+                }
+
+                async with session.get(
+                    url,
+                    params=params
+                ) as response:
+
+                    if response.status != 200:
+                        error = await response.text()
+                        logger.error(
+                            "TMDB %s search failed [%s]: %s",
+                            media_type,
+                            response.status,
+                            error[:300]
+                        )
+                        continue
+
+                    data = await response.json()
+
+                results = data.get("results", [])
+
+                for item in results:
+
+                    title = (
+                        item.get("name")
+                        if media_type == "tv"
+                        else item.get("title")
+                    )
+
+                    if not title:
+                        continue
+
+                    if not item.get("poster_path") and not item.get("backdrop_path"):
+                        continue
+
+                    normalized_query = search_query.lower()
+                    normalized_title = title.lower()
+
+                    similarity = difflib.SequenceMatcher(
+                        None,
+                        normalized_query,
+                        normalized_title
+                    ).ratio()
+
+                    candidates.append({
+                        "item": item,
+                        "media_type": media_type,
+                        "similarity": similarity
+                    })
+
+            if not candidates:
+                logger.warning(
+                    "TMDB found no poster for: %s",
+                    search_query
+                )
+                return {}
+
+            # Prefer the closest title match.
+            candidates.sort(
+                key=lambda x: (
+                    x["similarity"],
+                    bool(x["item"].get("poster_path")),
+                    x["item"].get("popularity", 0)
+                ),
+                reverse=True
+            )
+
+            selected = candidates[0]
+
+            item = selected["item"]
+            media_type = selected["media_type"]
+
+            title = (
+                item.get("name")
+                if media_type == "tv"
+                else item.get("title")
+            )
+
+            poster_path = item.get("poster_path")
+            backdrop_path = item.get("backdrop_path")
+
+            poster = (
+                f"{image_url}/w500{poster_path}"
+                if poster_path else None
+            )
+
+            backdrop = (
+                f"{image_url}/w1280{backdrop_path}"
+                if backdrop_path else None
+            )
+
+            release_date = (
+                item.get("first_air_date")
+                if media_type == "tv"
+                else item.get("release_date")
+            )
+
+            year = (
+                release_date[:4]
+                if release_date and len(release_date) >= 4
+                else None
+            )
+
+            tmdb_id = item.get("id")
+
+            if media_type == "tv":
+                tmdb_url = f"https://www.themoviedb.org/tv/{tmdb_id}"
+            else:
+                tmdb_url = f"https://www.themoviedb.org/movie/{tmdb_id}"
+
+            details = {
+                "title": title,
+                "localized_title": title,
+                "year": year,
+                "release_date": release_date,
+                "rating": item.get("vote_average", 0),
+                "votes": item.get("vote_count", 0),
+                "plot": item.get("overview"),
+                "poster_url": poster,
+                "backdrop_url": backdrop,
+                "tmdb_id": tmdb_id,
+                "tmdb_url": tmdb_url,
+                "url": tmdb_url,
+                "kind": (
+                    "tv series"
+                    if media_type == "tv"
+                    else "movie"
+                ),
+                "genres": [],
+                "languages": [],
+                "countries": [],
+                "cast": [],
+                "director": [],
+                "writer": [],
+                "runtime": None,
+                "certificates": None,
+                "box_office": None,
+                "imdb_id": None,
+                "tagline": None
+            }
+
+            logger.info(
+                "TMDB poster found: %s (%s) - %s",
+                title,
+                year,
+                media_type
+            )
+
+            return details
+
     except Exception as e:
-        logger.error(f"An error occurred in get_movie_detailsx: {e}")
+        logger.exception(
+            "Direct TMDB lookup failed for %s: %s",
+            query,
+            e
+        )
+
         return {}
-
-    if not isinstance(data, dict) or data.get("error"):
-        logger.error("TMDB poster service returned invalid data for query=%r: %r", q, data)
-        return {}
-
-    # Normalize fields
-    details = {}
-    details['title'] = data.get('title') or data.get('localized_title')
-    details['year'] = (data.get('year', 0)) if data.get('year') else None
-    details['release_date'] = data.get('release_date')
-    details['rating'] = round(float(data.get('rating', 0)), 1) if data.get('rating') is not None else None
-    details['votes'] = int(data.get('votes', 0))
-    details['runtime'] = data.get('runtime')
-    details['certificates'] = data.get('certificates')
-    details['tmdb_url'] = data.get('url')
-    
-    for key in ('genres', 'languages', 'countries'):
-        raw = data.get(key)
-        details[key] = [s.strip() for s in raw.split(',')] if raw else []
-    for role in ('director', 'writer', 'producer', 'composer', 'cinematographer', 'cast'):
-        raw = data.get(role)
-        details[role] = [s.strip() for s in raw.split(',')] if raw else []
-        
-    details['plot'] = data.get('plot')
-    details['tagline'] = data.get('tagline')
-    details['box_office'] = (data.get('box_office', 0)) if data.get('box_office') else None
-    raw_dist = data.get('distributors')
-    details['distributors'] = [d.strip() for d in raw_dist.split(',')] if raw_dist else []
-    details['imdb_id'] = data.get('imdb_id')
-    details['tmdb_id'] = data.get('tmdb_id')
-    
-    posters = data.get('images', {}).get('posters', {})
-    original_language = data.get('images', {}).get('original_language')
-    poster_url = data.get('poster_url')
-    if not poster_url:
-        for key in ('en', original_language, 'xx'):
-            if key and posters.get(key):
-                poster_url = posters[key][0]
-                break
-    details['poster_url'] = poster_url
-
-    backdrops = data.get('images', {}).get('backdrops', {})
-    original_language = data.get('images', {}).get('original_language')
-    backdrop_url = None
-    for key in ('en', original_language, 'xx'):
-        if key and backdrops.get(key):
-            backdrop_url = backdrops[key][0]
-            break
-    details['backdrop_url'] = backdrop_url
-
-    return details
-
