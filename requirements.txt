@@ -1,5 +1,4 @@
-pyrofork==2.3.70
-tgcrypto-pyrofork
+kurigram
 pymongo==4.13.2
 motor==3.7.1
 marshmallow<4.0.0
@@ -10,8 +9,6 @@ shortzy
 datetime
 pytz
 aiohttp
-
-
 
 # Other tools
 opencv-python-headless==4.8.1.78
@@ -35,7 +32,6 @@ pyromod
 colorama
 fuzzywuzzy
 Levenshtein==0.24.0
-
 
 # Git-based Packages
 git+https://github.com/Joelkb/cinemagoer
