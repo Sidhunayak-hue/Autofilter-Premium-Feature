@@ -582,8 +582,8 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     if not entries:
         return False
 
-    if len(entries) == 1 and entries[0]["type"] == "movie":
-        return False
+        if len(entries) <= 1:
+            return False
 
     user_id = message.from_user.id if message.from_user else 0
     cache_key = f"{message.chat.id}:{message.id}:{user_id}"
