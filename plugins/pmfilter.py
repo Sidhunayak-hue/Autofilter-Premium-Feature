@@ -567,6 +567,29 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     return entries[:limit]
 
 
+def _build_series_quality_markup(
+    entry: dict,
+    cache_key: str,
+    idx: int,
+    user_id: int,
+    *,
+    include_back: bool = True,
+) -> InlineKeyboardMarkup:
+    available_quals = collect_entry_qualities(entry)
+    entry["qualities"] = set(available_quals)
+    buttons = [
+        [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{user_id}")]
+    ]
+    for q in available_quals:
+        buttons.append([
+            InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{user_id}")
+        ])
+    if include_back:
+        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{user_id}")])
+    buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
+    return InlineKeyboardMarkup(buttons)
+
+
 def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int) -> InlineKeyboardMarkup:
     buttons = [
         [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{cache_key}#{idx}#{user_id}")]
@@ -593,8 +616,29 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     if not entries:
         return False
 
-    if len(entries) == 1 and entries[0]["type"] == "movie":
-        return False
+    if len(entries) == 1:
+        if entries[0]["type"] == "movie":
+            return False
+        if entries[0]["type"] == "series":
+            user_id = message.from_user.id if message.from_user else 0
+            cache_key = f"{message.chat.id}:{message.id}:{user_id}"
+            _cache_set(
+                SIMPLIFIED_SEARCH_CACHE,
+                cache_key,
+                {
+                    "query_text": query_text,
+                    "entries": entries,
+                    "orig_message": message,
+                },
+            )
+            await message.reply_text(
+                text=f"<b>{_esc(entries[0]['label'])} — choose quality</b>",
+                reply_markup=_build_series_quality_markup(
+                    entries[0], cache_key, 0, user_id, include_back=False
+                ),
+                parse_mode=enums.ParseMode.HTML,
+            )
+            return True
 
     user_id = message.from_user.id if message.from_user else 0
     cache_key = f"{message.chat.id}:{message.id}:{user_id}"
@@ -1174,21 +1218,11 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     entry = cached["entries"][idx]
 
     if entry["type"] == "series":
-        available_quals = collect_entry_qualities(entry)
-        entry["qualities"] = set(available_quals)
-        buttons = [
-            [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{req_user_id}")]
-        ]
-        for q in available_quals:
-            buttons.append([
-                InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{req_user_id}")
-            ])
-        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{req_user_id}")])
-        buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
-
         await query.message.edit_text(
             text=f"<b>{_esc(entry['label'])} — choose quality</b>",
-            reply_markup=InlineKeyboardMarkup(buttons),
+            reply_markup=_build_series_quality_markup(
+                entry, cache_key, idx, req_user_id, include_back=True
+            ),
             parse_mode=enums.ParseMode.HTML,
         )
         return await query.answer()
