@@ -579,7 +579,10 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     pool = all_files or files
     entries = build_search_entries(query_text, pool, limit=15)
-    if len(entries) <= 1:
+    if not entries:
+        return False
+
+    if len(entries) == 1 and entries[0]["type"] == "movie":
         return False
 
     user_id = message.from_user.id if message.from_user else 0
@@ -593,13 +596,6 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
             "orig_message": message,
         },
     )
-
-    await message.reply_text(
-        text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
-        reply_markup=build_entry_picker_markup(entries, cache_key, user_id),
-        parse_mode=enums.ParseMode.HTML,
-    )
-    return True
 
     await message.reply_text(
         text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
