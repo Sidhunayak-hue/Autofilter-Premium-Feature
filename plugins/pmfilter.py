@@ -57,7 +57,7 @@ EPISODE_PATTERN = re.compile(
 )
 
 QUALITY_ORDER = ["360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k"]
-QUALITY_EXTRACT_RE = re.compile(r"(?<!\d)(360p|480p|540p|720p|1080p|1440p|2160p|4k)(?!\w)", re.IGNORECASE)
+QUALITY_EXTRACT_RE = re.compile(r"\b(360p|480p|540p|720p|1080p|1440p|2160p|4k)\b", re.IGNORECASE)
 SEASON_EXTRACT_RE = re.compile(
     r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E\d{1,3}|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
     re.IGNORECASE,
@@ -319,19 +319,12 @@ def simplify_search_query(raw_text: str) -> str:
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
 
-def _meta_source_text(file) -> str:
-    caption = (getattr(file, "caption", None) or "").strip()
-    if caption:
-        return caption
-    return (getattr(file, "file_name", None) or "").strip()
-
-
 def _extract_quality_from_file(file) -> str | None:
-    text = _meta_source_text(file)
+    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
     qm = QUALITY_EXTRACT_RE.search(text)
     if qm:
         return qm.group(1).lower()
-    if re.search(r"(?<!\w)(?:4k|uhd|2160p)(?!\w)", text, re.IGNORECASE):
+    if re.search(r"\b(?:4k|uhd|2160p)\b", text, re.IGNORECASE):
         return "4k"
     return None
 
@@ -356,7 +349,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
     lang_tokens = _get_language_tokens(lang_code)
     if not lang_tokens:
         return True
-    raw_text = _meta_source_text(file).lower()
+    raw_text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}".lower()
     tokenized = re.sub(r"[^a-z0-9]+", " ", raw_text)
     words = set(tokenized.split())
     if words & lang_tokens:
@@ -368,7 +361,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
 
 
 def parse_file_entry(file) -> dict:
-    raw = _meta_source_text(file)
+    raw = getattr(file, "file_name", None) or getattr(file, "caption", None) or ""
     raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
     raw = re.sub(r"\.(mkv|mp4|avi|mov|webm)$", "", raw, flags=re.IGNORECASE)
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
@@ -590,7 +583,7 @@ async def send_no_files_log(client, message, query_text: str):
 
 
 def extract_season_episode(file) -> tuple[int, int] | None:
-    text = _meta_source_text(file)
+    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
     match = EPISODE_PATTERN.search(text)
     if not match:
         return None
@@ -675,7 +668,7 @@ async def get_language_filtered_page_files(chat_id, base_search: str, lang_code:
     offset = max(0, int(offset or 0))
 
     matched_files = []
-    for candidate in (base_search, f"{base_search} {lang_code}".strip()):
+    for candidate in (f"{base_search} {lang_code}".strip(), base_search):
         if not candidate:
             continue
         try:
@@ -960,8 +953,8 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
             f for f in season_files
             if (_extract_quality_from_file(f) or "").lower() == qual.lower()
             or re.search(
-                rf"(?<!\w){re.escape(qual)}(?!\w)",
-                _meta_source_text(f),
+                rf"\b{re.escape(qual)}\b",
+                f"{getattr(f, 'file_name', '') or ''} {getattr(f, 'caption', '') or ''}",
                 re.IGNORECASE,
             )
         ]
