@@ -646,6 +646,8 @@ def sort_episode_files(files):
     )
     return [item[1] for item in sorted_movies]
 
+ACTIVE_RESULT_FILTERS = {}
+
 
 async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, cache_key: str | None = None):
     settings = settings or {}
@@ -678,35 +680,38 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, c
     return page_files, next_offset, total
 
 
-async def get_language_filtered_page_files(chat_id, base_search: str, lang_code: str, offset: int, settings: dict):
+
+async def get_language_filtered_page_files(
+    chat_id,
+    base_search: str,
+    lang_code: str,
+    offset: int,
+    settings: dict
+):
     settings = settings or {}
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
     offset = max(0, int(offset or 0))
 
-    matched_files = []
-    for candidate in (f"{base_search} {lang_code}".strip(), base_search):
-        if not candidate:
-            continue
-        try:
-            fetched, _, _ = await get_search_results(
-                chat_id,
-                candidate,
-                offset=0,
-                max_results=500,
-                filter=True,
-            )
-        except TypeError:
-            fetched, _, _ = await get_search_results(
-                chat_id,
-                candidate,
-                offset=0,
-                filter=True,
-            )
-        if fetched:
-            filtered = [f for f in fetched if _file_matches_language(f, lang_code)]
-            if filtered:
-                matched_files = filtered
-                break
+    try:
+        all_files, _, _ = await get_search_results(
+            chat_id,
+            base_search,
+            offset=0,
+            max_results=500,
+            filter=True,
+        )
+    except TypeError:
+        all_files, _, _ = await get_search_results(
+            chat_id,
+            base_search,
+            offset=0,
+            filter=True,
+        )
+
+    matched_files = [
+        f for f in (all_files or [])
+        if _file_matches_language(f, lang_code)
+    ]
 
     if not matched_files:
         return [], "", 0
@@ -714,7 +719,59 @@ async def get_language_filtered_page_files(chat_id, base_search: str, lang_code:
     ordered_files = sort_episode_files(matched_files)
     total = len(ordered_files)
     page_files = ordered_files[offset:offset + page_size]
-    next_offset = (offset + page_size) if (offset + page_size) < total else ""
+    next_offset = (
+        offset + page_size
+        if offset + page_size < total else ""
+    )
+
+    return page_files, next_offset, total
+
+
+async def get_quality_filtered_page_files(
+    chat_id,
+    base_search: str,
+    quality: str,
+    offset: int,
+    settings: dict
+):
+    settings = settings or {}
+    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+    offset = max(0, int(offset or 0))
+
+    try:
+        all_files, _, _ = await get_search_results(
+            chat_id,
+            base_search,
+            offset=0,
+            max_results=500,
+            filter=True,
+        )
+    except TypeError:
+        all_files, _, _ = await get_search_results(
+            chat_id,
+            base_search,
+            offset=0,
+            filter=True,
+        )
+
+    quality = (quality or "").lower().strip()
+
+    matched_files = [
+        f for f in (all_files or [])
+        if _extract_quality_from_file(f) == quality
+    ]
+
+    if not matched_files:
+        return [], "", 0
+
+    ordered_files = sort_episode_files(matched_files)
+    total = len(ordered_files)
+    page_files = ordered_files[offset:offset + page_size]
+    next_offset = (
+        offset + page_size
+        if offset + page_size < total else ""
+    )
+
     return page_files, next_offset, total
 
 
@@ -1111,6 +1168,37 @@ async def next_page(bot, query):
         return
 
     settings = await get_settings(query.message.chat.id) or {}
+    
+active_filter = ACTIVE_RESULT_FILTERS.get(key)
+
+if active_filter:
+    filter_type, filter_value = active_filter
+
+    if filter_type == "quality":
+        files, n_offset, total = await get_quality_filtered_page_files(
+            query.message.chat.id,
+            search,
+            filter_value,
+            offset,
+            settings,
+        )
+    elif filter_type == "language":
+        files, n_offset, total = await get_language_filtered_page_files(
+            query.message.chat.id,
+            search,
+            filter_value,
+            offset,
+            settings,
+        )
+    else:
+        files, n_offset, total = await get_ordered_page_files(
+            query.message.chat.id,
+            search,
+            offset=offset,
+            settings=settings,
+            cache_key=f"{key}:{search}",
+        )
+else:
     files, n_offset, total = await get_ordered_page_files(
         query.message.chat.id,
         search,
@@ -1118,6 +1206,7 @@ async def next_page(bot, query):
         settings=settings,
         cache_key=f"{key}:{search}",
     )
+
     if not files:
         return
 
@@ -1235,34 +1324,59 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
     await query.answer()
 
 
+
 @Client.on_callback_query(filters.regex(r"^fq#"))
 async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     _, qual, key = query.data.split("#")
+
     base_search = (FRESH.get(key) or "").replace("_", " ").strip()
     if not base_search:
-        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        return await query.answer(
+            script.OLD_ALRT_TXT.format(query.from_user.first_name),
+            show_alert=True
+        )
+
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
+
     try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇǫᴜᴇꜱᴛ,\nʀᴇǫᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...", show_alert=True,)
+        if int(query.from_user.id) not in [
+            query.message.reply_to_message.from_user.id, 0
+        ]:
+            return await query.answer(
+                f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\n"
+                "ᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇǫᴜᴇꜱᴛ,\n"
+                "ʀᴇǫᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+                show_alert=True
+            )
     except Exception:
         pass
-    search = f"{base_search} {qual}".strip() if qual != "homepage" else base_search
-    _cache_set(BUTTONS, key, search)
-    settings = await get_settings(message.chat.id) or {}
-    files, n_offset, total_results = await get_ordered_page_files(
-        chat_id,
-        search,
-        offset=0,
-        settings=settings,
-        cache_key=f"{key}:{search}",
-    )
+
+    settings = await get_settings(chat_id) or {}
+
+    if qual == "homepage":
+        ACTIVE_RESULT_FILTERS.pop(key, None)
+        search = base_search
+        files, n_offset, total_results = await get_ordered_page_files(
+            chat_id, search, 0, settings
+        )
+    else:
+        ACTIVE_RESULT_FILTERS[key] = ("quality", qual)
+        search = base_search
+        files, n_offset, total_results = await get_quality_filtered_page_files(
+            chat_id, base_search, qual, 0, settings
+        )
+
     if not files:
-        await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
-        return
+        return await query.answer(
+            "🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫",
+            show_alert=True
+        )
+
+    _cache_set(BUTTONS, key, search)
     temp.GETALL[key] = files
+
     btn = build_result_buttons(
         page_files=files,
         key=key,
@@ -1272,6 +1386,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
         req=req,
         settings=settings,
     )
+
     if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
@@ -1284,17 +1399,30 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
         )
         try:
             if query.message.photo and len(cap) <= 1024:
-                await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_caption(
+                    caption=cap,
+                    reply_markup=InlineKeyboardMarkup(btn),
+                    parse_mode=enums.ParseMode.HTML
+                )
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(
+                    text=cap,
+                    reply_markup=InlineKeyboardMarkup(btn),
+                    disable_web_page_preview=True,
+                    parse_mode=enums.ParseMode.HTML
+                )
         except MessageNotModified:
             pass
     else:
         try:
-            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
+            await query.edit_message_reply_markup(
+                reply_markup=InlineKeyboardMarkup(btn)
+            )
         except MessageNotModified:
             pass
+
     await query.answer()
+
 
 
 @Client.on_callback_query(filters.regex(r"^languages#"))
@@ -1336,48 +1464,59 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
     await query.answer()
 
 
+
 @Client.on_callback_query(filters.regex(r"^fl#"))
 async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     _, lang, key = query.data.split("#")
+
     base_search = (FRESH.get(key) or "").replace("_", " ").strip()
     if not base_search:
-        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        return await query.answer(
+            script.OLD_ALRT_TXT.format(query.from_user.first_name),
+            show_alert=True
+        )
 
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
+
     try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇǫᴜᴇꜱᴛ,\nʀᴇǫᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...", show_alert=True,)
+        if int(query.from_user.id) not in [
+            query.message.reply_to_message.from_user.id, 0
+        ]:
+            return await query.answer(
+                f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\n"
+                "ᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇǫᴜᴇꜱᴛ,\n"
+                "ʀᴇǫᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+                show_alert=True
+            )
     except Exception:
         pass
 
-    settings = await get_settings(message.chat.id) or {}
+    settings = await get_settings(chat_id) or {}
+
     if lang == "homepage":
+        ACTIVE_RESULT_FILTERS.pop(key, None)
         search = base_search
         files, n_offset, total_results = await get_ordered_page_files(
-            chat_id,
-            search,
-            offset=0,
-            settings=settings,
-            cache_key=f"{key}:{search}",
+            chat_id, search, 0, settings
         )
     else:
-        search = f"{base_search} {lang}".strip()
+        ACTIVE_RESULT_FILTERS[key] = ("language", lang)
+        search = base_search
         files, n_offset, total_results = await get_language_filtered_page_files(
-            chat_id,
-            base_search=base_search,
-            lang_code=lang,
-            offset=0,
-            settings=settings,
+            chat_id, base_search, lang, 0, settings
         )
 
     if not files:
-        await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
-        return
+        return await query.answer(
+            "🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ɴᴏᴛ ꜰᴏᴜɴᴅ 🚫",
+            show_alert=True
+        )
 
     _cache_set(BUTTONS, key, search)
     temp.GETALL[key] = files
+
     btn = build_result_buttons(
         page_files=files,
         key=key,
@@ -1387,6 +1526,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         req=req,
         settings=settings,
     )
+
     if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
@@ -1399,17 +1539,30 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         )
         try:
             if query.message.photo and len(cap) <= 1024:
-                await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_caption(
+                    caption=cap,
+                    reply_markup=InlineKeyboardMarkup(btn),
+                    parse_mode=enums.ParseMode.HTML
+                )
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(
+                    text=cap,
+                    reply_markup=InlineKeyboardMarkup(btn),
+                    disable_web_page_preview=True,
+                    parse_mode=enums.ParseMode.HTML
+                )
         except MessageNotModified:
             pass
     else:
         try:
-            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
+            await query.edit_message_reply_markup(
+                reply_markup=InlineKeyboardMarkup(btn)
+            )
         except MessageNotModified:
             pass
+
     await query.answer()
+
 
 
 @Client.on_callback_query(filters.regex(r"^seasons#"))
