@@ -60,7 +60,7 @@ EPISODE_PATTERN = re.compile(
 QUALITY_ORDER = ["360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k"]
 QUALITY_EXTRACT_RE = re.compile(r"\b(360p|480p|540p|720p|1080p|1440p|2160p|4k)\b", re.IGNORECASE)
 SEASON_EXTRACT_RE = re.compile(
-    r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E\d{1,3}|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
+    r"(?:\bS0*(\d{1,2})\s*[-._ ]*(?:Ep(?:isode)?|E)\s*\d{1,3}\b|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
     re.IGNORECASE,
 )
 
@@ -465,7 +465,8 @@ def parse_file_entry(file) -> dict:
         year = ym.group(1)
 
     cut_pattern = re.compile(
-        r"\b(?:s\d{1,2}\s*e\d{1,3}|s\d{1,2}\b|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"\b(?:s\d{1,2}\s*(?:ep(?:isode)?|e)?\s*\d{0,3}\b|season\s*\d+|ep(?:isode)?\s*\d+|"
+        r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
         r"web\s*dl|webrip|bluray|brrip|hdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
         r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
         re.IGNORECASE,
@@ -475,7 +476,15 @@ def parse_file_entry(file) -> dict:
     if year and head.strip().endswith(year):
         head = head.strip()[: -len(year)]
 
-    words = [w for w in head.split() if w.lower() not in SEARCH_NOISE_TOKENS]
+    extra_noise = SEARCH_NOISE_TOKENS | {
+        "ep", "episode",
+        "s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08", "s09", "s10",
+    }
+    words = [
+        w for w in head.split()
+        if w.lower() not in extra_noise
+        and not re.fullmatch(r"(?:s\d{1,2}|e\d{1,3}|ep\d{1,3})", w, re.IGNORECASE)
+    ]
     clean_title = re.sub(r"\s+", " ", " ".join(words)).strip().title()
 
     return {
@@ -531,12 +540,12 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
 
         if info["season"] is not None:
-            key = ("series", title.lower(), info["season"])
+            key = ("series", norm_title, info["season"])
             label = f"{title} Season {info['season']}"
             search_query = f"{title} S{info['season']:02d}"
         else:
             year_part = f" {info['year']}" if info["year"] else ""
-            key = ("movie", title.lower(), info["year"])
+            key = ("movie", norm_title, info["year"])
             label = f"{title}{year_part}".strip()
             search_query = label
 
@@ -573,6 +582,29 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     return entries[:limit]
 
 
+def _build_series_quality_markup(
+    entry: dict,
+    cache_key: str,
+    idx: int,
+    user_id: int,
+    *,
+    show_back: bool = True,
+) -> InlineKeyboardMarkup:
+    available_quals = collect_entry_qualities(entry)
+    entry["qualities"] = set(available_quals)
+    buttons = [
+        [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{user_id}")]
+    ]
+    for q in available_quals:
+        buttons.append([
+            InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{user_id}")
+        ])
+    if show_back:
+        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{user_id}")])
+    buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
+    return InlineKeyboardMarkup(buttons)
+
+
 def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int) -> InlineKeyboardMarkup:
     buttons = [
         [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{cache_key}#{idx}#{user_id}")]
@@ -596,11 +628,34 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     pool = all_files or files
     entries = build_search_entries(query_text, pool, limit=15)
-    if len(entries) <= 1:
+    if not entries:
         return False
 
     user_id = message.from_user.id if message.from_user else 0
     cache_key = f"{message.chat.id}:{message.id}:{user_id}"
+
+    if len(entries) == 1:
+        only_entry = entries[0]
+        if only_entry["type"] == "movie":
+            return False
+
+        _cache_set(
+            SIMPLIFIED_SEARCH_CACHE,
+            cache_key,
+            {
+                "query_text": query_text,
+                "entries": entries,
+                "orig_message": message,
+                "single_series": True,
+            },
+        )
+        await message.reply_text(
+            text=f"<b>{only_entry['label']} — choose quality</b>",
+            reply_markup=_build_series_quality_markup(only_entry, cache_key, 0, user_id, show_back=False),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        return True
+
     _cache_set(
         SIMPLIFIED_SEARCH_CACHE,
         cache_key,
@@ -608,6 +663,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
             "query_text": query_text,
             "entries": entries,
             "orig_message": message,
+            "single_series": False,
         },
     )
 
@@ -1063,21 +1119,10 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     entry = cached["entries"][idx]
 
     if entry["type"] == "series":
-        available_quals = collect_entry_qualities(entry)
-        entry["qualities"] = set(available_quals)
-        buttons = [
-            [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{req_user_id}")]
-        ]
-        for q in available_quals:
-            buttons.append([
-                InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{req_user_id}")
-            ])
-        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{req_user_id}")])
-        buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
-
+        show_back = not bool(cached.get("single_series"))
         await query.message.edit_text(
             text=f"<b>{entry['label']} — choose quality</b>",
-            reply_markup=InlineKeyboardMarkup(buttons),
+            reply_markup=_build_series_quality_markup(entry, cache_key, idx, req_user_id, show_back=show_back),
             parse_mode=enums.ParseMode.HTML,
         )
         return await query.answer()
@@ -2084,7 +2129,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 print(f"Error In killfiledq -{e}")
                 await query.message.edit_text(f'Error: {e}')
             else:
-                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
+                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰʀᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
 
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
@@ -2647,7 +2692,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     photo="https://i.ibb.co/0jC8MSDZ/photo-2025-07-26-10-42-36-7531339283701956616.jpg",
                     caption=(
                         "<b>🥳 ᴄᴏɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ\n\n"
-                        "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀᴀɪʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰʀᴏᴍ ɴᴏᴡ !\n\n"
+                        "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀɪᴀʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰʀᴏᴍ ɴᴏᴡ !\n\n"
                         "ɴᴇᴇᴅ ᴘʀᴇᴍɪᴜᴍ 👉🏻 /plan</b>"
                     ),
                     parse_mode=enums.ParseMode.HTML,
