@@ -684,6 +684,22 @@ def sort_episode_files(files):
 ACTIVE_RESULT_FILTERS = {}
 
 
+def _get_active_filter_state(key: str) -> dict:
+    raw = ACTIVE_RESULT_FILTERS.get(key)
+    if isinstance(raw, dict):
+        return {
+            "quality": raw.get("quality"),
+            "language": raw.get("language"),
+        }
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        ftype, fval = raw
+        if ftype == "quality":
+            return {"quality": fval, "language": None}
+        if ftype == "language":
+            return {"quality": None, "language": fval}
+    return {"quality": None, "language": None}
+
+
 def _paginate_files(files: list, offset: int, settings: dict):
     settings = settings or {}
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
@@ -744,6 +760,32 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, c
     return _paginate_files(all_files, offset, settings)
 
 
+async def get_combined_filtered_page_files(
+    chat_id,
+    base_search: str,
+    quality: str | None,
+    lang_code: str | None,
+    offset: int,
+    settings: dict,
+    key: str | None = None,
+):
+    clean_query = _strip_quality_tokens(base_search) or base_search
+    all_files = await _fetch_candidate_files(chat_id, clean_query, key=key)
+    matched = list(all_files or [])
+
+    q_norm = (quality or "").lower().strip()
+    if q_norm and q_norm != "all":
+        matched = [f for f in matched if _extract_quality_from_file(f) == q_norm]
+
+    if lang_code and lang_code != "all":
+        matched = [f for f in matched if _file_matches_language(f, lang_code)]
+
+    if not matched:
+        return [], "", 0
+
+    return _paginate_files(matched, offset, settings)
+
+
 async def get_language_filtered_page_files(
     chat_id,
     base_search: str,
@@ -752,15 +794,16 @@ async def get_language_filtered_page_files(
     settings: dict,
     key: str | None = None,
 ):
-    lang_query = _strip_quality_tokens(base_search) or base_search
-    all_files = await _fetch_candidate_files(chat_id, lang_query, key=key)
-    matched_files = [
-        f for f in (all_files or [])
-        if _file_matches_language(f, lang_code)
-    ]
-    if not matched_files:
-        return [], "", 0
-    return _paginate_files(matched_files, offset, settings)
+    selected_quality = _get_active_filter_state(key).get("quality") if key else None
+    return await get_combined_filtered_page_files(
+        chat_id,
+        base_search,
+        quality=selected_quality,
+        lang_code=lang_code,
+        offset=offset,
+        settings=settings,
+        key=key,
+    )
 
 
 async def get_quality_filtered_page_files(
@@ -771,16 +814,27 @@ async def get_quality_filtered_page_files(
     settings: dict,
     key: str | None = None,
 ):
-    qual_query = _strip_quality_tokens(base_search) or base_search
-    all_files = await _fetch_candidate_files(chat_id, qual_query, key=key)
-    quality = (quality or "").lower().strip()
-    matched_files = [
-        f for f in (all_files or [])
-        if _extract_quality_from_file(f) == quality
-    ]
-    if not matched_files:
-        return [], "", 0
-    return _paginate_files(matched_files, offset, settings)
+    selected_lang = _get_active_filter_state(key).get("language") if key else None
+    return await get_combined_filtered_page_files(
+        chat_id,
+        base_search,
+        quality=quality,
+        lang_code=selected_lang,
+        offset=offset,
+        settings=settings,
+        key=key,
+    )
+
+
+def _get_available_language_codes(files: list) -> set[str]:
+    available = set()
+    if not files:
+        return available
+    for _, code in (LANGUAGES or {}).items():
+        code_str = str(code)
+        if any(_file_matches_language(f, code_str) for f in files):
+            available.add(code_str.lower())
+    return available
 
 
 def format_bracket_size(size_bytes: int) -> str:
@@ -1176,37 +1230,18 @@ async def next_page(bot, query):
         return
 
     settings = await get_settings(query.message.chat.id) or {}
-    active_filter = ACTIVE_RESULT_FILTERS.get(key)
+    state = _get_active_filter_state(key)
 
-    if active_filter:
-        filter_type, filter_value = active_filter
-
-        if filter_type == "quality":
-            files, n_offset, total = await get_quality_filtered_page_files(
-                query.message.chat.id,
-                search,
-                filter_value,
-                offset,
-                settings,
-                key=key,
-            )
-        elif filter_type == "language":
-            files, n_offset, total = await get_language_filtered_page_files(
-                query.message.chat.id,
-                search,
-                filter_value,
-                offset,
-                settings,
-                key=key,
-            )
-        else:
-            files, n_offset, total = await get_ordered_page_files(
-                query.message.chat.id,
-                search,
-                offset=offset,
-                settings=settings,
-                cache_key=f"{key}:{search}",
-            )
+    if state.get("quality") or state.get("language"):
+        files, n_offset, total = await get_combined_filtered_page_files(
+            query.message.chat.id,
+            search,
+            quality=state.get("quality"),
+            lang_code=state.get("language"),
+            offset=offset,
+            settings=settings,
+            key=key,
+        )
     else:
         files, n_offset, total = await get_ordered_page_files(
             query.message.chat.id,
@@ -1361,6 +1396,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
         pass
 
     settings = await get_settings(chat_id) or {}
+    state = _get_active_filter_state(key)
 
     if qual == "homepage":
         ACTIVE_RESULT_FILTERS.pop(key, None)
@@ -1371,10 +1407,17 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
-        ACTIVE_RESULT_FILTERS[key] = ("quality", qual)
-        search = base_search
-        files, n_offset, total_results = await get_quality_filtered_page_files(
-            chat_id, base_search, qual, 0, settings, key=key
+        state["quality"] = qual
+        ACTIVE_RESULT_FILTERS[key] = state
+        search = f"{_strip_quality_tokens(base_search)} {qual}".strip()
+        files, n_offset, total_results = await get_combined_filtered_page_files(
+            chat_id,
+            base_search,
+            quality=qual,
+            lang_code=state.get("language"),
+            offset=0,
+            settings=settings,
+            key=key,
         )
 
     if not files:
@@ -1447,20 +1490,35 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
 
     _, key = query.data.split("#")
     base_search = (FRESH.get(key) or "").replace(" ", "_")
-    if not base_search and not temp.GETALL.get(key):
+    pool_files = list(temp.GETALL.get(key) or [])
+    if not base_search and not pool_files:
         return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
 
+    chat_id = query.message.chat.id
+    search_txt = (BUTTONS.get(key) or FRESH.get(key) or "").replace("_", " ").strip()
+    state = _get_active_filter_state(key)
+    selected_quality = (state.get("quality") or "").lower().strip()
+
+    if selected_quality:
+        all_for_query = await _fetch_candidate_files(chat_id, _strip_quality_tokens(search_txt) or search_txt, key=key)
+        qual_matched = [f for f in (all_for_query or pool_files) if _extract_quality_from_file(f) == selected_quality]
+        if qual_matched:
+            pool_files = qual_matched
+    elif not pool_files and search_txt:
+        pool_files = await _fetch_candidate_files(chat_id, search_txt, key=key)
+
+    avail_codes = _get_available_language_codes(pool_files)
     items = list(LANGUAGES.items())
     btn = []
 
     for i in range(0, len(items), 2):
-        name1, code1 = items[i]
-        row = [InlineKeyboardButton(
-            text=name1, callback_data=f"fl#{code1}#{key}")]
-        if i + 1 < len(items):
-            name2, code2 = items[i + 1]
-            row.append(InlineKeyboardButton(
-                text=name2, callback_data=f"fl#{code2}#{key}"))
+        row = []
+        for name, code in items[i:i + 2]:
+            is_avail = str(code).lower() in avail_codes
+            match_count = sum(1 for f in pool_files if _file_matches_language(f, str(code))) if is_avail else 0
+            label = f"✅ {name} ({match_count})" if is_avail else f"❌ {name}"
+            cb = f"fl#{code}#{key}" if is_avail else f"fl_unavail#{code}#{key}"
+            row.append(InlineKeyboardButton(text=label, callback_data=cb))
         btn.append(row)
 
     btn.insert(0, [InlineKeyboardButton(
@@ -1470,6 +1528,13 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
 
     await query.edit_message_reply_markup(InlineKeyboardMarkup(btn))
     await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^fl_unavail#"))
+async def unavailable_language_cb_handler(client: Client, query: CallbackQuery):
+    _, lang_code, _ = query.data.split("#", 2)
+    lang_name = next((k for k, v in (LANGUAGES or {}).items() if str(v) == lang_code), lang_code.upper())
+    await query.answer(f"❌ {lang_name} is not available for this selection.", show_alert=True)
 
 
 @Client.on_callback_query(filters.regex(r"^fl#"))
@@ -1500,6 +1565,8 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         pass
 
     settings = await get_settings(chat_id) or {}
+    state = _get_active_filter_state(key)
+    selected_quality = state.get("quality")
 
     if lang == "homepage":
         ACTIVE_RESULT_FILTERS.pop(key, None)
@@ -1510,10 +1577,17 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
-        ACTIVE_RESULT_FILTERS[key] = ("language", lang)
-        search = base_search
-        files, n_offset, total_results = await get_language_filtered_page_files(
-            chat_id, base_search, lang, 0, settings, key=key
+        state["language"] = lang
+        ACTIVE_RESULT_FILTERS[key] = state
+        search = f"{_strip_quality_tokens(base_search)} {selected_quality}".strip() if selected_quality else base_search
+        files, n_offset, total_results = await get_combined_filtered_page_files(
+            chat_id,
+            base_search,
+            quality=selected_quality,
+            lang_code=lang,
+            offset=0,
+            settings=settings,
+            key=key,
         )
 
     if not files:
@@ -1638,6 +1712,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
+        ACTIVE_RESULT_FILTERS.pop(key, None)
         season_number = int(re.sub(r"\D+", "", season_tag) or "1")
         search_final = _resolve_season_query(_strip_quality_tokens(base_search), season_number)
         files, n_offset, total_results = await get_ordered_page_files(
