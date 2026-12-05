@@ -1,3 +1,5 @@
+import inspect
+import pyrogram
 import os
 import re, sys
 import json
@@ -617,4 +619,13 @@ async def save_template(client, message):
     await save_group_settings(group_id, 'template', template)
     await message.reply(
         f"✅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴜᴘᴅᴀᴛᴇᴅ ᴛᴇᴍᴘʟᴀᴛᴇ ꜰᴏʀ <code>{title}</code> ᴛᴏ:\n\n{template}"
+    )
+    @Client.on_message(filters.command("btncheck") & filters.user(ADMINS))
+async def btn_check(client, message):
+    sig = str(inspect.signature(InlineKeyboardButton.__init__))
+    has_style_tl = hasattr(pyrogram.raw.types, "KeyboardButtonStyle")
+    await message.reply_text(
+        f"<b>Version:</b> <code>{pyrogram.__version__}</code>\n"
+        f"<b>InlineKeyboardButton.__init__:</b> <code>{sig}</code>\n"
+        f"<b>Raw KeyboardButtonStyle exists:</b> <code>{has_style_tl}</code>"
     )
