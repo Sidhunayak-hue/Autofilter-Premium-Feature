@@ -29,13 +29,21 @@ logger = logging.getLogger(__name__)
 
 TIMEZONE = "Asia/Kolkata"
 BATCH_FILES = {}
-AUTO_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90)) or 90
+DEFAULT_AUTO_DELETE_SECONDS = 90
 
 _STYLE_MAP = {
     "primary": ButtonStyle.PRIMARY,
     "success": ButtonStyle.SUCCESS,
     "danger": ButtonStyle.DANGER,
 }
+
+
+def _get_auto_delete_seconds() -> int:
+    try:
+        val = int(globals().get("DELETE_TIME", DEFAULT_AUTO_DELETE_SECONDS))
+        return val if val > 0 else DEFAULT_AUTO_DELETE_SECONDS
+    except Exception:
+        return DEFAULT_AUTO_DELETE_SECONDS
 
 
 def _colored_button(
@@ -72,8 +80,10 @@ def _build_welcome_caption(mention: str) -> str:
     )
 
 
-async def _countdown_delete_notice(notice_msg, target_msgs, total_seconds: int = AUTO_DELETE_SECONDS, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
-    remaining = int(total_seconds)
+async def _countdown_delete_notice(notice_msg, target_msgs, total_seconds: int | None = None, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+    remaining = int(total_seconds if total_seconds is not None else _get_auto_delete_seconds())
+    if remaining <= 0:
+        remaining = DEFAULT_AUTO_DELETE_SECONDS
     while remaining > 0:
         try:
             await notice_msg.edit_text(
@@ -84,7 +94,8 @@ async def _countdown_delete_notice(notice_msg, target_msgs, total_seconds: int =
             pass
         except FloodWait as e:
             await asyncio.sleep(e.value)
-        except Exception:
+        except Exception as e:
+            logger.warning("Countdown edit failed: %s", e)
             break
 
         next_val = ((remaining - 1) // step) * step
@@ -95,15 +106,15 @@ async def _countdown_delete_notice(notice_msg, target_msgs, total_seconds: int =
     for m in target_msgs:
         try:
             await m.delete()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to delete sent file message: %s", e)
 
     try:
         await notice_msg.edit_text(done_text, parse_mode=enums.ParseMode.HTML)
         await asyncio.sleep(5)
         await notice_msg.delete()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("Failed to clean up delete notice: %s", e)
 
 
 @Client.on_message(filters.command("start") & filters.incoming)
@@ -359,6 +370,7 @@ async def start(client, message):
             pass
 
     files_ = await file_details_task
+    del_seconds = _get_auto_delete_seconds()
 
     if data.startswith("allfiles"):
         try:
@@ -382,14 +394,14 @@ async def start(client, message):
                 filesarr.append(msg)
             k = await client.send_message(
                 chat_id=message.from_user.id,
-                text=f"<b>‼️ Deleting in {AUTO_DELETE_SECONDS}s, forward quickly...</b>",
+                text=f"<b>‼️ Deleting in {del_seconds}s, forward quickly...</b>",
                 parse_mode=enums.ParseMode.HTML,
             )
             asyncio.create_task(
                 _countdown_delete_notice(
                     k,
                     filesarr,
-                    total_seconds=AUTO_DELETE_SECONDS,
+                    total_seconds=del_seconds,
                     step=10,
                     done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
                 )
@@ -421,7 +433,7 @@ async def start(client, message):
                 reply_markup=None
             )
             k = await msg.reply(
-                f"<b>‼️ Deleting in {AUTO_DELETE_SECONDS}s, forward quickly...</b>",
+                f"<b>‼️ Deleting in {del_seconds}s, forward quickly...</b>",
                 quote=True,
                 parse_mode=enums.ParseMode.HTML,
             )
@@ -429,7 +441,7 @@ async def start(client, message):
                 _countdown_delete_notice(
                     k,
                     [msg],
-                    total_seconds=AUTO_DELETE_SECONDS,
+                    total_seconds=del_seconds,
                     step=10,
                 )
             )
@@ -452,7 +464,7 @@ async def start(client, message):
         reply_markup=None
     )
     k = await msg.reply(
-        f"<b>‼️ Deleting in {AUTO_DELETE_SECONDS}s, forward quickly...</b>",
+        f"<b>‼️ Deleting in {del_seconds}s, forward quickly...</b>",
         quote=True,
         parse_mode=enums.ParseMode.HTML,
     )
@@ -460,7 +472,7 @@ async def start(client, message):
         _countdown_delete_notice(
             k,
             [msg],
-            total_seconds=AUTO_DELETE_SECONDS,
+            total_seconds=del_seconds,
             step=10,
         )
     )
