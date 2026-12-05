@@ -14,7 +14,6 @@ from database.ia_filterdb import Media, Media2, get_file_details, get_search_res
 from database.config_db import mdb
 from pyrogram.errors import FloodWait, UserIsBlocked, MessageNotModified, PeerIdInvalid, ChatAdminRequired, UserNotParticipant
 from pyrogram import Client, filters, enums
-from pyrogram.enums import ButtonStyle
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, InputMediaPhoto, WebAppInfo
 from info import *
 from Script import script
@@ -105,31 +104,25 @@ SERIES_AUTOPOST_TEXT = (
     "👇<b>Get The F!les</b>"
 )
 
-_STYLE_MAP = {
-    "primary": ButtonStyle.PRIMARY,
-    "success": ButtonStyle.SUCCESS,
-    "danger": ButtonStyle.DANGER,
-}
-
 
 def _colored_button(
     text: str,
     *,
-    style: str,
+    style: str | None = None,
     callback_data: str | None = None,
     url: str | None = None,
 ) -> InlineKeyboardButton:
-    if style not in _STYLE_MAP:
-        raise ValueError(f"Invalid button style: {style!r}")
-
-    kwargs = {"text": text, "style": _STYLE_MAP[style]}
+    kwargs = {"text": text}
     if url is not None:
         kwargs["url"] = url
     elif callback_data is not None:
         kwargs["callback_data"] = callback_data
-    else:
-        raise ValueError("Button requires either callback_data or url")
 
+    if style:
+        try:
+            return InlineKeyboardButton(**kwargs, style=style)
+        except TypeError:
+            pass
     return InlineKeyboardButton(**kwargs)
 
 
@@ -511,6 +504,7 @@ def sort_episode_files(files):
     episode_matches = [(extract_season_episode(f), idx, f) for idx, f in enumerate(files_list)]
     ep_count = sum(1 for se, _, _ in episode_matches if se is not None)
 
+    # Keep multi-episode series order unchanged
     if ep_count >= 2:
         sorted_items = sorted(
             episode_matches,
@@ -523,6 +517,7 @@ def sort_episode_files(files):
         )
         return [item[2] for item in sorted_items]
 
+    # Sort movie / non-episode files from highest MB/GB to lowest MB/GB
     sorted_movies = sorted(
         enumerate(files_list),
         key=lambda item: (-_file_size_bytes(item[1]), item[0]),
@@ -1023,6 +1018,7 @@ async def advantage_spoll_choker(bot, query):
         await k.delete()
 
 
+# Qualities
 @Client.on_callback_query(filters.regex(r"^qualities#"))
 async def qualities_cb_handler(client: Client, query: CallbackQuery):
     try:
@@ -1120,6 +1116,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     await query.answer()
 
 
+# languages
 @Client.on_callback_query(filters.regex(r"^languages#"))
 async def languages_cb_handler(client: Client, query: CallbackQuery):
     try:
@@ -2191,6 +2188,9 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
 
 async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search=None, direct_files=None):
+    """
+    Core auto_filter logic with timing/debug logging removed.
+    """
     async def _schedule_delete(sent_obj, orig_msg, delay):
         try:
             await asyncio.sleep(delay)
