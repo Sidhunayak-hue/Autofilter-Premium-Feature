@@ -430,25 +430,39 @@ def extract_season_episode(file) -> tuple[int, int] | None:
     return None
 
 
+def _file_size_bytes(file) -> int:
+    try:
+        return int(getattr(file, "file_size", 0) or 0)
+    except Exception:
+        return 0
+
+
 def sort_episode_files(files):
     if not files:
         return []
     files_list = list(files)
     episode_matches = [(extract_season_episode(f), idx, f) for idx, f in enumerate(files_list)]
     ep_count = sum(1 for se, _, _ in episode_matches if se is not None)
-    if ep_count < 2:
-        return files_list
 
-    sorted_items = sorted(
-        episode_matches,
-        key=lambda item: (
-            0 if item[0] is not None else 1,
-            item[0][0] if item[0] is not None else 999999,
-            item[0][1] if item[0] is not None else 999999,
-            item[1],
-        ),
+    # Keep multi-episode series order unchanged
+    if ep_count >= 2:
+        sorted_items = sorted(
+            episode_matches,
+            key=lambda item: (
+                0 if item[0] is not None else 1,
+                item[0][0] if item[0] is not None else 999999,
+                item[0][1] if item[0] is not None else 999999,
+                item[1],
+            ),
+        )
+        return [item[2] for item in sorted_items]
+
+    # Sort movie / non-episode files from highest MB/GB to lowest MB/GB
+    sorted_movies = sorted(
+        enumerate(files_list),
+        key=lambda item: (-_file_size_bytes(item[1]), item[0]),
     )
-    return [item[2] for item in sorted_items]
+    return [item[1] for item in sorted_movies]
 
 
 async def get_ordered_page_files(chat_id, search, offset: int, settings: dict):
