@@ -60,11 +60,7 @@ EPISODE_PATTERN = re.compile(
 QUALITY_ORDER = ["360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k"]
 QUALITY_EXTRACT_RE = re.compile(r"\b(360p|480p|540p|720p|1080p|1440p|2160p|4k)\b", re.IGNORECASE)
 SEASON_EXTRACT_RE = re.compile(
-    r"(?:\bS0*(\d{1,2})\s*[-._ ]*(?:Ep(?:isode)?|E)\s*\d{1,3}\b|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
-    re.IGNORECASE,
-)
-EPISODE_TAG_STRIP_RE = re.compile(
-    r"(?:\bS\d{1,2}\s*[-._ ]*(?:Ep(?:isode)?|E)\s*\d{1,3}\b|\b(?:Ep(?:isode)?|E)\s*\d{1,3}\b)",
+    r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E\d{1,3}|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
     re.IGNORECASE,
 )
 
@@ -166,106 +162,6 @@ def _cache_set(cache: dict, key, value):
         oldest_key = next(iter(cache))
         cache.pop(oldest_key, None)
     cache[key] = value
-
-
-def _picker_db_col():
-    return getattr(mdb, "db", mdb)["simplified_picker_cache"]
-
-
-async def _save_picker_record(cache_key: str, chat_id: int, query_text: str, entries: list[dict], single_series: bool):
-    serializable_entries = []
-    for e in entries:
-        serializable_entries.append({
-            "type": e.get("type"),
-            "title": e.get("title"),
-            "season": e.get("season"),
-            "year": e.get("year"),
-            "label": e.get("label"),
-            "search_query": e.get("search_query"),
-            "qualities": list(e.get("qualities") or []),
-            "score": e.get("score", 0),
-        })
-
-    _cache_set(
-        SIMPLIFIED_SEARCH_CACHE,
-        cache_key,
-        {
-            "chat_id": chat_id,
-            "query_text": query_text,
-            "entries": serializable_entries,
-            "single_series": single_series,
-        },
-    )
-
-    try:
-        col = _picker_db_col()
-        await col.update_one(
-            {"_id": cache_key},
-            {
-                "$set": {
-                    "_id": cache_key,
-                    "chat_id": chat_id,
-                    "query_text": query_text,
-                    "entries": serializable_entries,
-                    "single_series": single_series,
-                    "updated_at": datetime.utcnow(),
-                }
-            },
-            upsert=True,
-        )
-    except Exception as e:
-        logger.warning("Failed to persist picker cache '%s': %s", cache_key, e)
-
-
-async def _load_picker_record(cache_key: str, fallback_chat_id: int, fallback_text: str = "") -> dict | None:
-    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
-    if cached and cached.get("entries"):
-        return cached
-
-    try:
-        col = _picker_db_col()
-        doc = await col.find_one({"_id": cache_key})
-        if doc and doc.get("entries"):
-            record = {
-                "chat_id": doc.get("chat_id") or fallback_chat_id,
-                "query_text": doc.get("query_text") or "",
-                "entries": doc.get("entries") or [],
-                "single_series": bool(doc.get("single_series")),
-            }
-            _cache_set(SIMPLIFIED_SEARCH_CACHE, cache_key, record)
-            return record
-    except Exception as e:
-        logger.warning("Failed to load picker cache '%s' from DB: %s", cache_key, e)
-
-    # Last-resort reconstruction from message header if not in DB
-    msg_text = fallback_text or ""
-    raw_query = ""
-    if m := re.search(r"Multiple results found for:\s*(.+)", msg_text):
-        raw_query = m.group(1).strip()
-    elif m := re.match(r"^(.+?)\s+Season\s+(\d+)\s+—\s+choose quality", msg_text.strip(), re.IGNORECASE):
-        raw_query = f"{m.group(1).strip()} S{int(m.group(2)):02d}"
-
-    if not raw_query or raw_query.startswith("/"):
-        return None
-
-    try:
-        all_files, _, _ = await get_search_results(
-            fallback_chat_id,
-            raw_query,
-            offset=0,
-            max_results=500,
-            filter=True,
-        )
-    except Exception:
-        all_files = []
-
-    entries = build_search_entries(raw_query, all_files or [], limit=15)
-    if not entries:
-        return None
-
-    single_series = len(entries) == 1 and entries[0]["type"] == "series"
-    await _save_picker_record(cache_key, fallback_chat_id, raw_query, entries, single_series)
-    return SIMPLIFIED_SEARCH_CACHE.get(cache_key)
 
 
 def _strip_quality_tokens(text: str) -> str:
@@ -561,8 +457,6 @@ def parse_file_entry(file) -> dict:
         s_val = sm.group(1) or sm.group(2) or sm.group(3)
         if s_val:
             season = int(s_val)
-    elif extract_season_episode(file) is not None:
-        season = extract_season_episode(file)[0] or 1
 
     quality = _extract_quality_from_file(file)
 
@@ -570,29 +464,18 @@ def parse_file_entry(file) -> dict:
     if ym := re.search(r"\b((?:19|20)\d{2})\b", raw):
         year = ym.group(1)
 
-    no_ep_raw = EPISODE_TAG_STRIP_RE.sub(" ", raw)
-
     cut_pattern = re.compile(
-        r"\b(?:s\d{1,2}\b|season\s*\d+|"
-        r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"\b(?:s\d{1,2}\s*e\d{1,3}|s\d{1,2}\b|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
         r"web\s*dl|webrip|bluray|brrip|hdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
         r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
         re.IGNORECASE,
     )
-    m = cut_pattern.search(no_ep_raw)
-    head = no_ep_raw[:m.start()] if m else no_ep_raw
+    m = cut_pattern.search(raw)
+    head = raw[:m.start()] if m else raw
     if year and head.strip().endswith(year):
         head = head.strip()[: -len(year)]
 
-    extra_noise = SEARCH_NOISE_TOKENS | {
-        "ep", "episode",
-        "s01", "s02", "s03", "s04", "s05", "s06", "s07", "s08", "s09", "s10",
-    }
-    words = [
-        w for w in head.split()
-        if w.lower() not in extra_noise
-        and not re.fullmatch(r"(?:s\d{1,2}|e\d{1,3}|ep\d{1,3})", w, re.IGNORECASE)
-    ]
+    words = [w for w in head.split() if w.lower() not in SEARCH_NOISE_TOKENS]
     clean_title = re.sub(r"\s+", " ", " ".join(words)).strip().title()
 
     return {
@@ -604,9 +487,9 @@ def parse_file_entry(file) -> dict:
     }
 
 
-def collect_entry_qualities(entry: dict, files: list | None = None) -> list[str]:
+def collect_entry_qualities(entry: dict) -> list[str]:
     qualities = set(entry.get("qualities") or ())
-    for f in files or entry.get("files") or []:
+    for f in entry.get("files") or []:
         q = _extract_quality_from_file(f)
         if q:
             qualities.add(q)
@@ -648,12 +531,12 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
 
         if info["season"] is not None:
-            key = ("series", norm_title, info["season"])
+            key = ("series", title.lower(), info["season"])
             label = f"{title} Season {info['season']}"
             search_query = f"{title} S{info['season']:02d}"
         else:
             year_part = f" {info['year']}" if info["year"] else ""
-            key = ("movie", norm_title, info["year"])
+            key = ("movie", title.lower(), info["year"])
             label = f"{title}{year_part}".strip()
             search_query = label
 
@@ -690,30 +573,6 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     return entries[:limit]
 
 
-def _build_series_quality_markup(
-    entry: dict,
-    cache_key: str,
-    idx: int,
-    user_id: int,
-    *,
-    show_back: bool = True,
-    files: list | None = None,
-) -> InlineKeyboardMarkup:
-    available_quals = collect_entry_qualities(entry, files=files)
-    entry["qualities"] = available_quals
-    buttons = [
-        [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{user_id}")]
-    ]
-    for q in available_quals:
-        buttons.append([
-            InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{user_id}")
-        ])
-    if show_back:
-        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{user_id}")])
-    buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
-    return InlineKeyboardMarkup(buttons)
-
-
 def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int) -> InlineKeyboardMarkup:
     buttons = [
         [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{cache_key}#{idx}#{user_id}")]
@@ -737,28 +596,21 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     pool = all_files or files
     entries = build_search_entries(query_text, pool, limit=15)
-    if not entries:
+    if len(entries) <= 1:
         return False
 
     user_id = message.from_user.id if message.from_user else 0
     cache_key = f"{message.chat.id}:{message.id}:{user_id}"
+    _cache_set(
+        SIMPLIFIED_SEARCH_CACHE,
+        cache_key,
+        {
+            "query_text": query_text,
+            "entries": entries,
+            "orig_message": message,
+        },
+    )
 
-    if len(entries) == 1:
-        only_entry = entries[0]
-        if only_entry["type"] == "movie":
-            return False
-
-        await _save_picker_record(cache_key, message.chat.id, query_text, entries, True)
-        await message.reply_text(
-            text=f"<b>{only_entry['label']} — choose quality</b>",
-            reply_markup=_build_series_quality_markup(
-                only_entry, cache_key, 0, user_id, show_back=False, files=only_entry.get("files")
-            ),
-            parse_mode=enums.ParseMode.HTML,
-        )
-        return True
-
-    await _save_picker_record(cache_key, message.chat.id, query_text, entries, False)
     await message.reply_text(
         text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
         reply_markup=build_entry_picker_markup(entries, cache_key, user_id),
@@ -767,11 +619,428 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     return True
 
 
-def _get_picker_target_message(query: CallbackQuery):
-    orig = query.message.reply_to_message
-    if orig and orig.text and not orig.text.strip().startswith("/"):
-        return orig
-    return query.message
+def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
+    google = quote_plus((query_text or "").strip())
+    buttons = [[
+        _colored_button(
+            "Google Search",
+            style="success",
+            url=f"https://www.google.com/search?q={google}",
+        )
+    ]]
+    admin_url = (
+        globals().get("OWNER_LNK")
+        or globals().get("SUPPORT_CHAT_LNK")
+        or globals().get("GRP_LNK")
+    )
+    if admin_url:
+        buttons[0].append(
+            _colored_button(
+                "Contact Admin",
+                style="danger",
+                url=admin_url,
+            )
+        )
+    return InlineKeyboardMarkup(buttons)
+
+
+async def send_no_files_log(client, message, query_text: str):
+    log_chat = globals().get("LOG_CHANNEL") or globals().get("BIN_CHANNEL")
+    if not log_chat:
+        return
+    try:
+        user_id = message.from_user.id if message.from_user else 0
+        user_name = message.from_user.first_name if message.from_user else "Unknown"
+        safe_query = (query_text or message.text or "").strip()
+        text = (
+            f"#No Files Found for this request,\n\n"
+            f"id : {user_id}\n"
+            f"Name : {user_name}\n\n"
+            f"Message : {safe_query}\n\n"
+            f"ignore if spelling is wrong"
+        )
+        await client.send_message(chat_id=int(log_chat), text=text)
+    except Exception as e:
+        logger.exception("Failed to send no-files log: %s", e)
+
+
+def _file_size_bytes(file) -> int:
+    try:
+        return int(getattr(file, "file_size", 0) or 0)
+    except Exception:
+        return 0
+
+
+def sort_episode_files(files):
+    if not files:
+        return []
+    files_list = list(files)
+    episode_matches = [(extract_season_episode(f), idx, f) for idx, f in enumerate(files_list)]
+    ep_count = sum(1 for se, _, _ in episode_matches if se is not None)
+
+    if ep_count >= 2:
+        sorted_items = sorted(
+            episode_matches,
+            key=lambda item: (
+                0 if item[0] is not None else 1,
+                item[0][0] if item[0] is not None else 999999,
+                item[0][1] if item[0] is not None else 999999,
+                item[1],
+            ),
+        )
+        return [item[2] for item in sorted_items]
+
+    sorted_movies = sorted(
+        enumerate(files_list),
+        key=lambda item: (-_file_size_bytes(item[1]), item[0]),
+    )
+    return [item[1] for item in sorted_movies]
+
+
+ACTIVE_RESULT_FILTERS = {}
+BASE_SEARCH_POOL_CACHE = {}
+
+
+def _get_active_filter_state(key: str) -> dict:
+    raw = ACTIVE_RESULT_FILTERS.get(key)
+    if isinstance(raw, dict):
+        return {
+            "quality": raw.get("quality"),
+            "language": raw.get("language"),
+            "locked_quality": raw.get("locked_quality"),
+            "season": raw.get("season"),
+        }
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        ftype, fval = raw
+        if ftype == "quality":
+            return {"quality": fval, "language": None, "locked_quality": None, "season": None}
+        if ftype == "language":
+            return {"quality": None, "language": fval, "locked_quality": None, "season": None}
+    return {"quality": None, "language": None, "locked_quality": None, "season": None}
+
+
+def _paginate_files(files: list, offset: int, settings: dict):
+    settings = settings or {}
+    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+    offset = max(0, int(offset or 0))
+    if not files:
+        return [], "", 0
+    ordered_files = sort_episode_files(files)
+    total = len(ordered_files)
+    page_files = ordered_files[offset:offset + page_size]
+    next_offset = (offset + page_size) if (offset + page_size) < total else ""
+    return page_files, next_offset, total
+
+
+async def _fetch_candidate_files(
+    chat_id,
+    search_query: str,
+    key: str | None = None,
+    *,
+    strict_season: int | None = None,
+) -> list:
+    if strict_season is None and key and BASE_SEARCH_POOL_CACHE.get(key):
+        return list(BASE_SEARCH_POOL_CACHE[key])
+
+    queries_to_try = []
+    q_clean = (search_query or "").strip()
+    if q_clean:
+        queries_to_try.append(q_clean)
+        if strict_season is None:
+            q_no_qual = _strip_quality_tokens(q_clean)
+            if q_no_qual and q_no_qual not in queries_to_try:
+                queries_to_try.append(q_no_qual)
+            q_title = _clean_poster_title(q_clean)
+            if q_title and q_title not in queries_to_try:
+                queries_to_try.append(q_title)
+        else:
+            base_no_season = _strip_season_tokens(_strip_quality_tokens(q_clean))
+            if base_no_season:
+                s_alt = f"{base_no_season} S{int(strict_season):02d}"
+                if s_alt not in queries_to_try:
+                    queries_to_try.append(s_alt)
+
+    for q in queries_to_try:
+        try:
+            all_files, _, _ = await get_search_results(
+                chat_id,
+                q,
+                offset=0,
+                max_results=500,
+                filter=True,
+            )
+        except TypeError:
+            all_files, _, _ = await get_search_results(
+                chat_id,
+                q,
+                offset=0,
+                filter=True,
+            )
+        except Exception:
+            all_files = []
+
+        if all_files:
+            files_list = list(all_files)
+            if strict_season is not None:
+                files_list = [f for f in files_list if _file_matches_season(f, strict_season)]
+            if files_list:
+                if strict_season is None and key:
+                    _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
+                return files_list
+
+    if strict_season is None and key and temp.GETALL.get(key):
+        return list(temp.GETALL[key])
+    return []
+
+
+async def get_ordered_page_files(
+    chat_id,
+    search,
+    offset: int,
+    settings: dict,
+    cache_key: str | None = None,
+    *,
+    strict_season: int | None = None,
+):
+    key = cache_key
+    all_files = await _fetch_candidate_files(chat_id, search, key=key, strict_season=strict_season)
+    if not all_files:
+        return [], "", 0
+    return _paginate_files(all_files, offset, settings)
+
+
+def _filter_files_by_quality_and_language(
+    files: list,
+    quality: str | None = None,
+    lang_code: str | None = None,
+) -> list:
+    matched = list(files or [])
+    q_norm = (quality or "").lower().strip()
+    if q_norm and q_norm != "all":
+        matched = [f for f in matched if _extract_quality_from_file(f) == q_norm]
+    if lang_code and lang_code != "all":
+        matched = [f for f in matched if _file_matches_language(f, lang_code)]
+    return matched
+
+
+async def get_combined_filtered_page_files(
+    chat_id,
+    base_search: str,
+    quality: str | None,
+    lang_code: str | None,
+    offset: int,
+    settings: dict,
+    key: str | None = None,
+):
+    state = _get_active_filter_state(key) if key else {}
+    strict_season = state.get("season")
+    clean_query = _strip_quality_tokens(base_search) or base_search
+    all_files = await _fetch_candidate_files(
+        chat_id, clean_query, key=key, strict_season=strict_season
+    )
+    matched = _filter_files_by_quality_and_language(all_files, quality=quality, lang_code=lang_code)
+    if not matched:
+        return [], "", 0
+    return _paginate_files(matched, offset, settings)
+
+
+async def get_language_filtered_page_files(
+    chat_id,
+    base_search: str,
+    lang_code: str,
+    offset: int,
+    settings: dict,
+    key: str | None = None,
+):
+    selected_quality = _get_active_filter_state(key).get("quality") if key else None
+    return await get_combined_filtered_page_files(
+        chat_id,
+        base_search,
+        quality=selected_quality,
+        lang_code=lang_code,
+        offset=offset,
+        settings=settings,
+        key=key,
+    )
+
+
+async def get_quality_filtered_page_files(
+    chat_id,
+    base_search: str,
+    quality: str,
+    offset: int,
+    settings: dict,
+    key: str | None = None,
+):
+    selected_lang = _get_active_filter_state(key).get("language") if key else None
+    return await get_combined_filtered_page_files(
+        chat_id,
+        base_search,
+        quality=quality,
+        lang_code=selected_lang,
+        offset=offset,
+        settings=settings,
+        key=key,
+    )
+
+
+def _get_available_language_codes(files: list) -> set[str]:
+    available = set()
+    if not files:
+        return available
+    for _, code in (LANGUAGES or {}).items():
+        code_str = str(code)
+        if any(_file_matches_language(f, code_str) for f in files):
+            available.add(code_str.lower())
+    return available
+
+
+def format_bracket_size(size_bytes: int) -> str:
+    size_bytes = int(size_bytes or 0)
+    if size_bytes >= 1024 ** 3:
+        return f"[{size_bytes / (1024 ** 3):.2f}GB]"
+    return f"[{round(size_bytes / (1024 ** 2))}MB]"
+
+
+def format_file_button(file, index: int | None = None) -> InlineKeyboardButton:
+    raw_name = getattr(file, "file_name", None) or getattr(file, "caption", None) or "File"
+    title = clean_filename(raw_name)
+    title = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", title).strip()
+    title = re.sub(r"\s+", " ", title)
+    size_tag = format_bracket_size(getattr(file, "file_size", 0))
+    return InlineKeyboardButton(
+        text=f"{size_tag} {title}".strip(),
+        callback_data=f'file#{file.file_id}',
+    )
+
+
+def _filter_buttons_row(key: str) -> list[InlineKeyboardButton]:
+    return [
+        _colored_button("Qᴜᴀʟɪᴛʏ", style="success", callback_data=f"qualities#{key}"),
+        _colored_button("Lᴀɴɢᴜᴀɢᴇ", style="danger", callback_data=f"languages#{key}"),
+        _colored_button("Sᴇᴀsᴏɴ", style="primary", callback_data=f"seasons#{key}"),
+    ]
+
+
+def build_result_buttons(page_files, key: str, offset: int, next_offset, total: int, req: int, settings: dict):
+    settings = settings or {}
+    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+
+    if settings.get('button', True):
+        btn = [[format_file_button(file)] for file in page_files]
+        btn.insert(0, _filter_buttons_row(key))
+        btn.insert(0,
+                   [
+                       InlineKeyboardButton(
+                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
+                   ])
+    else:
+        btn = []
+        btn.insert(0, _filter_buttons_row(key))
+        btn.insert(0,
+                   [
+                       InlineKeyboardButton(
+                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
+                   ])
+
+    if next_offset != "":
+        if ULTRA_FAST_MODE:
+            if 0 < offset <= page_size:
+                off_set = 0
+            elif offset == 0:
+                off_set = None
+            else:
+                off_set = offset - page_size
+
+            if next_offset == 0:
+                btn.append([
+                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
+                    InlineKeyboardButton(f"{math.ceil(offset / page_size) + 1}", callback_data="pages"),
+                ])
+            elif off_set is None:
+                btn.append([
+                    InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"),
+                    InlineKeyboardButton(f"{math.ceil(offset / page_size) + 1}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+            else:
+                btn.append([
+                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
+                    InlineKeyboardButton(f"{math.ceil(offset / page_size) + 1}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+        else:
+            total_pages = max(1, math.ceil(int(total) / page_size))
+            current_page = (offset // page_size) + 1
+            if offset == 0:
+                btn.append([
+                    InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"),
+                    InlineKeyboardButton(f"{current_page}/{total_pages}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+            else:
+                prev_offset = max(0, offset - page_size)
+                btn.append([
+                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{prev_offset}"),
+                    InlineKeyboardButton(f"{current_page}/{total_pages}", callback_data="pages"),
+                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{next_offset}"),
+                ])
+    else:
+        if offset > 0:
+            total_pages = max(1, math.ceil(int(total) / page_size))
+            current_page = (offset // page_size) + 1
+            prev_offset = max(0, offset - page_size)
+            btn.append([
+                InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{prev_offset}"),
+                InlineKeyboardButton(f"{current_page}/{total_pages}", callback_data="pages"),
+            ])
+        else:
+            btn.append([InlineKeyboardButton(
+                text="↭ ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ ↭", callback_data="pages")])
+
+    return btn
+
+
+def build_result_caption(query: str, first_name: str, count: int, files=None, chat_id=None, button_mode: bool = True, start_index: int = 1) -> str:
+    safe_query = query
+    safe_name = first_name or "Member"
+    cap = (
+        f"<b>\n{safe_query}\n\n\n"
+        f"✅ All Done — Search Complete!\n\n"
+        f"🌟 Member: {safe_name}\n"
+        f"📕 Files: {count}\n"
+        f"🧩 Target File: {safe_query}</b>\n"
+        f"⬇️Select The Preferred Languages Form Below"
+    )
+    if not button_mode and files:
+        cap += "\n\n<b><u>Your Requested Files Are Here</u></b>\n\n"
+        for idx, file in enumerate(files, start=start_index):
+            cap += (
+                f"<b>\n{idx}. <a href='https://telegram.me/{temp.U_NAME}"
+                f"?start=file_{chat_id}_{file.file_id}'>"
+                f"[{get_size(file.file_size)}] {clean_filename(file.file_name)}\n</a></b>"
+            )
+    return cap
+
+
+async def _delete_pair(sent_obj, orig_msg, delay):
+    try:
+        delay = int(delay or 0)
+        if delay <= 0:
+            return
+        await asyncio.sleep(delay)
+        if sent_obj is not None:
+            try:
+                await sent_obj.delete()
+            except Exception as e:
+                logger.warning("Failed to delete sent message: %s", e)
+        if orig_msg is not None:
+            try:
+                await orig_msg.delete()
+            except Exception as e:
+                logger.warning("Failed to delete original message: %s", e)
+    except Exception as e:
+        logger.warning("Auto-delete task error: %s", e)
 
 
 @Client.on_callback_query(filters.regex(r"^pickentry#"))
@@ -787,37 +1056,34 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     if req_user_id != 0 and caller_id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
-    record = await _load_picker_record(
-        cache_key,
-        query.message.chat.id,
-        fallback_text=query.message.text or query.message.caption or "",
-    )
-    if not record or idx < 0 or idx >= len(record["entries"]):
-        return await query.answer("Could not load results. Please search again.", show_alert=True)
+    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached or idx < 0 or idx >= len(cached["entries"]):
+        return await query.answer("Search list expired. Please search again.", show_alert=True)
 
-    entry = record["entries"][idx]
-    chat_id = record.get("chat_id") or query.message.chat.id
-    season_num = entry.get("season")
+    entry = cached["entries"][idx]
 
-    season_files = await _fetch_candidate_files(
-        chat_id,
-        entry.get("search_query") or entry.get("label") or "",
-        strict_season=season_num,
-    )
+    if entry["type"] == "series":
+        available_quals = collect_entry_qualities(entry)
+        entry["qualities"] = set(available_quals)
+        buttons = [
+            [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{req_user_id}")]
+        ]
+        for q in available_quals:
+            buttons.append([
+                InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{req_user_id}")
+            ])
+        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{req_user_id}")])
+        buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
 
-    if entry.get("type") == "series":
-        show_back = not bool(record.get("single_series"))
         await query.message.edit_text(
             text=f"<b>{entry['label']} — choose quality</b>",
-            reply_markup=_build_series_quality_markup(
-                entry, cache_key, idx, req_user_id, show_back=show_back, files=season_files
-            ),
+            reply_markup=InlineKeyboardMarkup(buttons),
             parse_mode=enums.ParseMode.HTML,
         )
         return await query.answer()
 
     await query.answer(f"Searching: {entry['label']}")
-    target_msg = _get_picker_target_message(query)
+    target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
     try:
         await query.message.delete()
     except Exception:
@@ -827,8 +1093,7 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         target_msg,
         skip_picker=True,
         direct_search=entry["search_query"],
-        direct_files=season_files,
-        base_pool_files=season_files,
+        direct_files=entry.get("files") or [],
     )
 
 
@@ -844,17 +1109,13 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
     if req_user_id != 0 and caller_id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
-    record = await _load_picker_record(
-        cache_key,
-        query.message.chat.id,
-        fallback_text=query.message.text or query.message.caption or "",
-    )
-    if not record:
-        return await query.answer("Could not load results. Please search again.", show_alert=True)
+    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached:
+        return await query.answer("Search list expired. Please search again.", show_alert=True)
 
     await query.message.edit_text(
-        text=f"<b>Multiple results found for:</b> <code>{record['query_text']}</code>",
-        reply_markup=build_entry_picker_markup(record["entries"], cache_key, req_user_id),
+        text=f"<b>Multiple results found for:</b> <code>{cached['query_text']}</code>",
+        reply_markup=build_entry_picker_markup(cached["entries"], cache_key, req_user_id),
         parse_mode=enums.ParseMode.HTML,
     )
     await query.answer()
@@ -873,23 +1134,12 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     if req_user_id != 0 and caller_id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
-    record = await _load_picker_record(
-        cache_key,
-        query.message.chat.id,
-        fallback_text=query.message.text or query.message.caption or "",
-    )
-    if not record or idx < 0 or idx >= len(record["entries"]):
-        return await query.answer("Could not load results. Please search again.", show_alert=True)
+    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached or idx < 0 or idx >= len(cached["entries"]):
+        return await query.answer("Search list expired. Please search again.", show_alert=True)
 
-    entry = record["entries"][idx]
-    chat_id = record.get("chat_id") or query.message.chat.id
-    season_num = entry.get("season")
-
-    season_files = await _fetch_candidate_files(
-        chat_id,
-        entry.get("search_query") or entry.get("label") or "",
-        strict_season=season_num,
-    )
+    entry = cached["entries"][idx]
+    season_files = list(entry.get("files") or [])
 
     if qual == "all":
         filtered_files = season_files
@@ -909,7 +1159,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         final_query = f"{entry['search_query']} {selected_qual}"
 
     await query.answer(f"Searching: {final_query}")
-    target_msg = _get_picker_target_message(query)
+    target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
     try:
         await query.message.delete()
     except Exception:
@@ -1829,7 +2079,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                             f'ꜰɪʟᴇ ꜰᴏᴜɴᴅ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}! ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {file_name} ꜰʀᴏᴍ ᴅᴀᴛᴀʙᴀꜱᴇ.')
                     deleted += 1
                     if deleted % 20 == 0:
-                        await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ꜱᴛᴀʀᴛᴇᴅ ꜰᴏʀ ᴅᴇʟᴇᴛɪɴɢ ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ. ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword} !\n\nᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ...</b>")
+                        await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ꜱᴛᴀʀᴛᴇᴅ ꜰᴏʀ ᴅᴇʟᴇᴛɪɴɢ ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ. ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰʀᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword} !\n\nᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ...</b>")
             except Exception as e:
                 print(f"Error In killfiledq -{e}")
                 await query.message.edit_text(f'Error: {e}')
@@ -2397,7 +2647,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     photo="https://i.ibb.co/0jC8MSDZ/photo-2025-07-26-10-42-36-7531339283701956616.jpg",
                     caption=(
                         "<b>🥳 ᴄᴏɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ\n\n"
-                        "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀɪᴀʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰʀᴏᴍ ɴᴏᴡ !\n\n"
+                        "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀᴀɪʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰʀᴏᴍ ɴᴏᴡ !\n\n"
                         "ɴᴇᴇᴅ ᴘʀᴇᴍɪᴜᴍ 👉🏻 /plan</b>"
                     ),
                     parse_mode=enums.ParseMode.HTML,
