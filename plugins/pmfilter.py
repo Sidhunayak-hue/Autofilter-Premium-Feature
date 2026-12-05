@@ -682,6 +682,7 @@ def sort_episode_files(files):
 
 
 ACTIVE_RESULT_FILTERS = {}
+BASE_SEARCH_POOL_CACHE = {}
 
 
 def _get_active_filter_state(key: str) -> dict:
@@ -714,6 +715,9 @@ def _paginate_files(files: list, offset: int, settings: dict):
 
 
 async def _fetch_candidate_files(chat_id, search_query: str, key: str | None = None) -> list:
+    if key and BASE_SEARCH_POOL_CACHE.get(key):
+        return list(BASE_SEARCH_POOL_CACHE[key])
+
     queries_to_try = []
     q_clean = (search_query or "").strip()
     if q_clean:
@@ -745,7 +749,10 @@ async def _fetch_candidate_files(chat_id, search_query: str, key: str | None = N
             all_files = []
 
         if all_files:
-            return list(all_files)
+            files_list = list(all_files)
+            if key:
+                _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
+            return files_list
 
     if key and temp.GETALL.get(key):
         return list(temp.GETALL[key])
@@ -760,6 +767,20 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, c
     return _paginate_files(all_files, offset, settings)
 
 
+def _filter_files_by_quality_and_language(
+    files: list,
+    quality: str | None = None,
+    lang_code: str | None = None,
+) -> list:
+    matched = list(files or [])
+    q_norm = (quality or "").lower().strip()
+    if q_norm and q_norm != "all":
+        matched = [f for f in matched if _extract_quality_from_file(f) == q_norm]
+    if lang_code and lang_code != "all":
+        matched = [f for f in matched if _file_matches_language(f, lang_code)]
+    return matched
+
+
 async def get_combined_filtered_page_files(
     chat_id,
     base_search: str,
@@ -771,18 +792,9 @@ async def get_combined_filtered_page_files(
 ):
     clean_query = _strip_quality_tokens(base_search) or base_search
     all_files = await _fetch_candidate_files(chat_id, clean_query, key=key)
-    matched = list(all_files or [])
-
-    q_norm = (quality or "").lower().strip()
-    if q_norm and q_norm != "all":
-        matched = [f for f in matched if _extract_quality_from_file(f) == q_norm]
-
-    if lang_code and lang_code != "all":
-        matched = [f for f in matched if _file_matches_language(f, lang_code)]
-
+    matched = _filter_files_by_quality_and_language(all_files, quality=quality, lang_code=lang_code)
     if not matched:
         return [], "", 0
-
     return _paginate_files(matched, offset, settings)
 
 
@@ -1078,22 +1090,24 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
     entry = cached["entries"][idx]
-    season_files = entry.get("files") or []
+    season_files = list(entry.get("files") or [])
 
     if qual == "all":
         filtered_files = season_files
         final_query = entry["search_query"]
+        selected_qual = None
     else:
+        selected_qual = qual.lower().strip()
         filtered_files = [
             f for f in season_files
-            if (_extract_quality_from_file(f) or "").lower() == qual.lower()
+            if (_extract_quality_from_file(f) or "").lower() == selected_qual
             or re.search(
                 rf"\b{re.escape(qual)}\b",
                 f"{getattr(f, 'file_name', '') or ''} {getattr(f, 'caption', '') or ''}",
                 re.IGNORECASE,
             )
         ]
-        final_query = f"{entry['search_query']} {qual}"
+        final_query = f"{entry['search_query']} {selected_qual}"
 
     await query.answer(f"Searching: {final_query}")
     target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
@@ -1107,6 +1121,8 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         skip_picker=True,
         direct_search=final_query,
         direct_files=sort_episode_files(filtered_files),
+        base_pool_files=season_files,
+        initial_quality=selected_qual,
     )
 
 
@@ -1400,20 +1416,21 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
 
     if qual == "homepage":
         ACTIVE_RESULT_FILTERS.pop(key, None)
-        search = base_search
+        search = _strip_quality_tokens(base_search) or base_search
         files, n_offset, total_results = await get_ordered_page_files(
             chat_id, search, 0, settings, cache_key=f"{key}:{search}"
         )
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
-        state["quality"] = qual
+        q_val = qual.lower().strip()
+        state["quality"] = q_val
         ACTIVE_RESULT_FILTERS[key] = state
-        search = f"{_strip_quality_tokens(base_search)} {qual}".strip()
+        search = f"{_strip_quality_tokens(base_search)} {q_val}".strip()
         files, n_offset, total_results = await get_combined_filtered_page_files(
             chat_id,
             base_search,
-            quality=qual,
+            quality=q_val,
             lang_code=state.get("language"),
             offset=0,
             settings=settings,
@@ -1501,9 +1518,12 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
 
     if selected_quality:
         all_for_query = await _fetch_candidate_files(chat_id, _strip_quality_tokens(search_txt) or search_txt, key=key)
-        qual_matched = [f for f in (all_for_query or pool_files) if _extract_quality_from_file(f) == selected_quality]
-        if qual_matched:
-            pool_files = qual_matched
+        qual_matched = _filter_files_by_quality_and_language(
+            all_for_query or pool_files,
+            quality=selected_quality,
+            lang_code=None,
+        )
+        pool_files = qual_matched
     elif not pool_files and search_txt:
         pool_files = await _fetch_candidate_files(chat_id, search_txt, key=key)
 
@@ -1570,7 +1590,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
 
     if lang == "homepage":
         ACTIVE_RESULT_FILTERS.pop(key, None)
-        search = base_search
+        search = _strip_quality_tokens(base_search) or base_search
         files, n_offset, total_results = await get_ordered_page_files(
             chat_id, search, 0, settings, cache_key=f"{key}:{search}"
         )
@@ -1701,7 +1721,8 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
 
     if season_tag == "homepage":
         ACTIVE_RESULT_FILTERS.pop(key, None)
-        search_final = base_search
+        BASE_SEARCH_POOL_CACHE.pop(key, None)
+        search_final = _strip_quality_tokens(base_search) or base_search
         files, n_offset, total_results = await get_ordered_page_files(
             chat_id,
             search_final,
@@ -1713,6 +1734,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
         ACTIVE_RESULT_FILTERS.pop(key, None)
+        BASE_SEARCH_POOL_CACHE.pop(key, None)
         season_number = int(re.sub(r"\D+", "", season_tag) or "1")
         search_final = _resolve_season_query(_strip_quality_tokens(base_search), season_number)
         files, n_offset, total_results = await get_ordered_page_files(
@@ -2651,7 +2673,16 @@ async def cb_handler(client: Client, query: CallbackQuery):
     await query.answer(MSG_ALRT)
 
 
-async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search=None, direct_files=None):
+async def auto_filter(
+    client,
+    msg,
+    spoll=False,
+    skip_picker=False,
+    direct_search=None,
+    direct_files=None,
+    base_pool_files=None,
+    initial_quality=None,
+):
     try:
         if not spoll:
             message = msg
@@ -2728,6 +2759,19 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
         temp.GETALL[key] = files
         temp.SHORT[message.from_user.id] = message.chat.id
         req_user_id = message.from_user.id if message.from_user else 0
+
+        if base_pool_files:
+            _cache_set(BASE_SEARCH_POOL_CACHE, key, list(base_pool_files))
+        elif direct_files:
+            _cache_set(BASE_SEARCH_POOL_CACHE, key, list(direct_files))
+
+        if initial_quality:
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": str(initial_quality).lower().strip(),
+                "language": None,
+            }
+        else:
+            ACTIVE_RESULT_FILTERS.pop(key, None)
 
         btn = build_result_buttons(
             page_files=files,
