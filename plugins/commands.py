@@ -620,7 +620,7 @@ async def save_template(client, message):
     await message.reply(
         f"✅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴜᴘᴅᴀᴛᴇᴅ ᴛᴇᴍᴘʟᴀᴛᴇ ꜰᴏʀ <code>{title}</code> ᴛᴏ:\n\n{template}"
     )
-    @Client.on_message(filters.command("btncheck") & filters.user(ADMINS))
+@Client.on_message(filters.command("btncheck") & filters.user(ADMINS))
 async def btn_check(client, message):
     sig = str(inspect.signature(InlineKeyboardButton.__init__))
     has_style_tl = hasattr(pyrogram.raw.types, "KeyboardButtonStyle")
