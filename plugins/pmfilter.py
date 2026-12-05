@@ -105,6 +105,40 @@ SERIES_AUTOPOST_TEXT = (
 )
 
 
+def _colored_button(
+    text: str,
+    *,
+    style: str | None = None,
+    callback_data: str | None = None,
+    url: str | None = None,
+) -> InlineKeyboardButton:
+    kwargs = {"text": text}
+    if url is not None:
+        kwargs["url"] = url
+    elif callback_data is not None:
+        kwargs["callback_data"] = callback_data
+
+    if style:
+        try:
+            return InlineKeyboardButton(**kwargs, style=style)
+        except TypeError:
+            pass
+    return InlineKeyboardButton(**kwargs)
+
+
+def _build_welcome_caption(mention: str) -> str:
+    update_url = (
+        globals().get("UPDATE_CHNL_LNK")
+        or globals().get("GRP_LNK")
+        or f"https://t.me/{temp.U_NAME}"
+    )
+    return (
+        f"<b>Hello {mention} ✨</b>\n\n"
+        f"<b>Looking for something? Send the name with the correct spelling, and I'll send you the files.</b>\n\n"
+        f"<b>➤ Managed by : <a href='{update_url}'>TMOfficial</a></b>"
+    )
+
+
 def _clean_poster_title(raw_query: str) -> str:
     q = re.sub(
         r"\b(s\d{1,2}\s*e\d{1,3}|s\d{1,2}|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
@@ -209,6 +243,18 @@ def build_autopost_caption(
         languages=clean_langs,
         qualities=filtered_qualities,
     )
+
+
+def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            _colored_button(
+                "Get Files",
+                style="primary",
+                url=get_files_url,
+            )
+        ]
+    ])
 
 
 def simplify_search_query(raw_text: str) -> str:
@@ -342,7 +388,7 @@ def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int)
         [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{cache_key}#{idx}#{user_id}")]
         for idx, entry in enumerate(entries)
     ]
-    buttons.append([InlineKeyboardButton(text="✕ CLOSE RESULTS", callback_data="close_data")])
+    buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
     return InlineKeyboardMarkup(buttons)
 
 
@@ -386,11 +432,25 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
     google = quote_plus((query_text or "").strip())
     buttons = [[
-        InlineKeyboardButton("Google Search", url=f"https://www.google.com/search?q={google}")
+        _colored_button(
+            "Google Search",
+            style="success",
+            url=f"https://www.google.com/search?q={google}",
+        )
     ]]
-    admin_url = globals().get("OWNER_LNK") or globals().get("SUPPORT_CHAT_LNK") or globals().get("GRP_LNK")
+    admin_url = (
+        globals().get("OWNER_LNK")
+        or globals().get("SUPPORT_CHAT_LNK")
+        or globals().get("GRP_LNK")
+    )
     if admin_url:
-        buttons[0].append(InlineKeyboardButton("Contact Admin", url=admin_url))
+        buttons[0].append(
+            _colored_button(
+                "Contact Admin",
+                style="danger",
+                url=admin_url,
+            )
+        )
     return InlineKeyboardMarkup(buttons)
 
 
@@ -524,20 +584,20 @@ def format_file_button(file, index: int | None = None) -> InlineKeyboardButton:
     )
 
 
+def _filter_buttons_row(key: str) -> list[InlineKeyboardButton]:
+    return [
+        _colored_button("Qᴜᴀʟɪᴛʏ", style="success", callback_data=f"qualities#{key}"),
+        _colored_button("Lᴀɴɢᴜᴀɢᴇ", style="danger", callback_data=f"languages#{key}"),
+        _colored_button("Sᴇᴀsᴏɴ", style="primary", callback_data=f"seasons#{key}"),
+    ]
+
+
 def build_result_buttons(page_files, key: str, offset: int, next_offset, total: int, req: int, settings: dict):
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
 
     if settings.get('button'):
         btn = [[format_file_button(file)] for file in page_files]
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ])
+        btn.insert(0, _filter_buttons_row(key))
         btn.insert(0,
                    [
                        InlineKeyboardButton(
@@ -545,15 +605,7 @@ def build_result_buttons(page_files, key: str, offset: int, next_offset, total: 
                    ])
     else:
         btn = []
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ", callback_data=f"seasons#{key}")
-                   ])
+        btn.insert(0, _filter_buttons_row(key))
         btn.insert(0,
                    [
                        InlineKeyboardButton(
@@ -672,7 +724,7 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
                 InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{req_user_id}")
             ])
         buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{req_user_id}")])
-        buttons.append([InlineKeyboardButton(text="✕ CLOSE RESULTS", callback_data="close_data")])
+        buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
 
         await query.message.edit_text(
             text=f"<b>{entry['label']} — choose quality</b>",
@@ -826,7 +878,7 @@ async def pm_text(bot, message):
             await message.reply_text(
                 text=(
                     f"<b>🙋 ʜᴇʏ {user} 😍 ,\n\n"
-                    "𝒀𝒐𝒖 𝒄𝒂𝒏 𝒔𝒆𝒂𝒓𝒄𝒉 𝒇𝒐𝒓 𝒎𝒐𝒗𝒊𝒆𝒔 𝒐𝒏𝒍𝒚 𝒐𝒏 𝒐𝒖𝒓 𝑴𝒐𝒗𝒊𝒆 𝑮𝒓𝒐𝒖𝒑. 𝒀𝒐𝒖 𝒂𝒓𝒆 𝒏𝒐𝒕 𝒂𝒍𝒍𝒐𝒘𝒆𝒅 𝒕𝒐 𝒔𝒆𝒂𝒓𝒄𝒉 𝒇𝒐𝒓 𝒎𝒐𝒗𝒊𝒆𝒔 𝒐𝒏 𝑫𝒊𝒓𝒆𝒄𝒕 𝑩𝒐𝒕. 𝑷𝒍𝒆𝒂𝒔𝒆 𝒋𝒐𝒊𝒏 𝒐𝒖𝒓 𝒎𝒐𝒗𝒊𝒆 𝒈𝒓𝒐𝒖𝒑 𝒃𝒚 𝒄𝒍𝒊𝒄𝒌𝒊𝒏𝒈 𝒐𝒏 𝒕𝒉𝒆  𝑹𝑬𝑸𝑼𝑬𝑺𝑻 𝑯𝑬𝑹𝑬 𝒃𝒖𝒕𝒕𝒐𝒏 𝒈𝒊𝒗𝒆𝒏 𝒃𝒆𝒍𝒐𝒘 𝒂𝒏𝒅 𝒔𝒆𝒂𝒓𝒄𝒉 𝒚𝒐𝒖𝒓 𝒇𝒂𝒗𝒐𝒓𝒊𝒕𝒆 𝒎𝒐𝒗𝒊𝒆 𝒕𝒉𝒆𝒓𝒆 👇\n\n"
+                    "𝒀𝒐𝒖 𝒄𝒂𝒏 𝒔𝒆𝒂𝒓𝒄𝒉 𝒇𝒐𝒓 𝒎𝒐𝒗𝒊𝒆𝒔 𝒐𝒏𝒍𝒚 𝒐𝒖𝒓 𝑴𝒐𝒗𝒊𝒆 𝑮𝒓𝒐𝒖𝒑. 𝒀𝒐𝒖 𝒂𝒓𝒆 𝒏𝒐𝒕 𝒂𝒍𝒍𝒐𝒘𝒆𝒅 𝒕𝒐 𝒔𝒆𝒂𝒓𝒄𝒉 𝒇𝒐𝒓 𝒎𝒐𝒗𝒊𝒆𝒔 𝒐𝒏 𝑫𝒊𝒓𝒆𝒄𝒕 𝑩𝒐𝒕. 𝑷𝒍𝒆𝒂𝒔𝒆 𝒋𝒐𝒊𝒏 𝒐𝒖𝒓 𝒎𝒐𝒗𝒊𝒆 𝒈𝒓𝒐𝒖𝒑 𝒃𝒚 𝒄𝒍𝒊𝒄𝒌𝒊𝒏𝒈 𝒐𝒏 𝒕𝒉𝒆  𝑹𝑬𝑸𝑼𝑬𝑺𝑻 𝑯𝑬𝑹𝑬 𝒃𝒖𝒕𝒕𝒐𝒏 𝒈𝒊𝒗𝒆𝒏 𝒃𝒆𝒍𝒐𝒘 𝒂𝒏𝒅 𝒔𝒆𝒂𝒓𝒄𝒉 𝒚𝒐𝒖𝒓 𝒇𝒂𝒗𝒐𝒓𝒊𝒕𝒆 𝒎𝒐𝒗𝒊𝒆 𝒕𝒉𝒆𝒓𝒆 👇\n\n"
                     "<blockquote>"
                     "आप केवल हमारे 𝑴𝒐𝒗𝒊𝒆 𝑮𝒓𝒐𝒖𝒑 पर ही 𝑴𝒐𝒗𝒊𝒆 𝑺𝒆𝒂𝒓𝒄𝒉 कर सकते हो । "
                     "आपको 𝑫𝒊𝒓𝒆𝒄𝒕 𝑩𝒐𝒕 पर 𝑴𝒐𝒗𝒊𝒆 𝑺𝒆𝒂𝒓𝒄𝒉 करने की 𝑷𝒆𝒓𝒎𝒊𝒔𝒔𝒊𝒐𝒏 नहीं है कृपया नीचे दिए गए 𝑹𝑬𝑸𝑼𝑬𝑺𝑻 𝑯𝑬𝑹𝑬 वाले 𝑩𝒖𝒕𝒕𝒐𝒏 पर क्लिक करके हमारे 𝑴𝒐𝒗𝒊𝒆 𝑮𝒓𝒐𝒖𝒑 को 𝑱𝒐𝒊𝒏 करें और वहां पर अपनी मनपसंद 𝑴𝒐𝒗𝒊𝒆 𝑺𝒆𝒂𝒓𝒄𝒉 सर्च करें ।"
@@ -1871,23 +1923,11 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data == "start":
         buttons = [[
-            InlineKeyboardButton("About", callback_data="about"),
-            InlineKeyboardButton("Close", callback_data="close")
+            _colored_button("About", style="success", callback_data="about"),
+            _colored_button("Close", style="danger", callback_data="close_data"),
         ]]
-
         reply_markup = InlineKeyboardMarkup(buttons)
-
-        current_time = datetime.now(pytz.timezone(TIMEZONE))
-        curr_time = current_time.hour
-
-        if curr_time < 12:
-            gtxt = "ɢᴏᴏᴅ ᴍᴏʀɴɪɴɢ 🌞"
-        elif curr_time < 17:
-            gtxt = "ɢᴏᴏᴅ ᴀғᴛᴇʀɴᴏᴏɴ 🌓"
-        elif curr_time < 21:
-            gtxt = "ɢᴏᴏᴅ ᴇᴠᴇɴɪɴɢ 🌘"
-        else:
-            gtxt = "ɢᴏᴏᴅ ɴɪɢʜᴛ 🌑"
+        welcome_caption = _build_welcome_caption(query.from_user.mention)
 
         try:
             await client.edit_message_media(
@@ -1898,16 +1938,19 @@ async def cb_handler(client: Client, query: CallbackQuery):
         except Exception:
             pass
 
-        await query.message.edit_caption(
-            caption=script.START_TXT.format(
-                query.from_user.mention,
-                gtxt,
-                temp.U_NAME,
-                temp.B_NAME
-            ),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        try:
+            await query.message.edit_caption(
+                caption=welcome_caption,
+                reply_markup=reply_markup,
+                parse_mode=enums.ParseMode.HTML
+            )
+        except Exception:
+            await query.message.edit_text(
+                text=welcome_caption,
+                reply_markup=reply_markup,
+                disable_web_page_preview=True,
+                parse_mode=enums.ParseMode.HTML
+            )
         await query.answer(MSG_ALRT)
 
     elif query.data == "donation":
