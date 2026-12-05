@@ -105,7 +105,6 @@ async def _send_delete_notice(client: Client, chat_id: int, reply_to_msg: Messag
         if reply_to_msg is not None:
             return await reply_to_msg.reply(
                 text,
-                quote=True,
                 parse_mode=enums.ParseMode.HTML,
             )
     except Exception as e:
