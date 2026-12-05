@@ -3033,8 +3033,3 @@ async def advantage_spell_chok(client, message):
         text="🚫 ᴄʟᴏsᴇ 🚫", callback_data='close_data')])
     d = await message.reply_text(text=script.CUDNT_FND.format(mention), reply_markup=InlineKeyboardMarkup(buttons))
     asyncio.create_task(_delete_pair(d, message, 60))
-
-
-
-
-This is my full pmfilter.py code tell me you need any other codes
