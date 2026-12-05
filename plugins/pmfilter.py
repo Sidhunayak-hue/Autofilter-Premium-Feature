@@ -200,6 +200,24 @@ def _resolve_season_query(search: str, season_number: int) -> str:
     return f"{base_clean} S{season_number:02d}".strip()
 
 
+def _extract_file_season(file) -> int | None:
+    se = extract_season_episode(file)
+    if se is not None:
+        return se[0]
+    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
+    sm = SEASON_EXTRACT_RE.search(text)
+    if sm:
+        s_val = sm.group(1) or sm.group(2) or sm.group(3)
+        if s_val:
+            return int(s_val)
+    return None
+
+
+def _file_matches_season(file, season_number: int) -> bool:
+    s_num = _extract_file_season(file)
+    return s_num == int(season_number)
+
+
 def _resolve_delete_seconds() -> int:
     try:
         val = int(globals().get("DELETE_TIME", DEFAULT_DELETE_SECONDS))
@@ -691,14 +709,16 @@ def _get_active_filter_state(key: str) -> dict:
         return {
             "quality": raw.get("quality"),
             "language": raw.get("language"),
+            "locked_quality": raw.get("locked_quality"),
+            "season": raw.get("season"),
         }
     if isinstance(raw, (list, tuple)) and len(raw) == 2:
         ftype, fval = raw
         if ftype == "quality":
-            return {"quality": fval, "language": None}
+            return {"quality": fval, "language": None, "locked_quality": None, "season": None}
         if ftype == "language":
-            return {"quality": None, "language": fval}
-    return {"quality": None, "language": None}
+            return {"quality": None, "language": fval, "locked_quality": None, "season": None}
+    return {"quality": None, "language": None, "locked_quality": None, "season": None}
 
 
 def _paginate_files(files: list, offset: int, settings: dict):
@@ -714,20 +734,33 @@ def _paginate_files(files: list, offset: int, settings: dict):
     return page_files, next_offset, total
 
 
-async def _fetch_candidate_files(chat_id, search_query: str, key: str | None = None) -> list:
-    if key and BASE_SEARCH_POOL_CACHE.get(key):
+async def _fetch_candidate_files(
+    chat_id,
+    search_query: str,
+    key: str | None = None,
+    *,
+    strict_season: int | None = None,
+) -> list:
+    if strict_season is None and key and BASE_SEARCH_POOL_CACHE.get(key):
         return list(BASE_SEARCH_POOL_CACHE[key])
 
     queries_to_try = []
     q_clean = (search_query or "").strip()
     if q_clean:
         queries_to_try.append(q_clean)
-        q_no_qual = _strip_quality_tokens(q_clean)
-        if q_no_qual and q_no_qual not in queries_to_try:
-            queries_to_try.append(q_no_qual)
-        q_title = _clean_poster_title(q_clean)
-        if q_title and q_title not in queries_to_try:
-            queries_to_try.append(q_title)
+        if strict_season is None:
+            q_no_qual = _strip_quality_tokens(q_clean)
+            if q_no_qual and q_no_qual not in queries_to_try:
+                queries_to_try.append(q_no_qual)
+            q_title = _clean_poster_title(q_clean)
+            if q_title and q_title not in queries_to_try:
+                queries_to_try.append(q_title)
+        else:
+            base_no_season = _strip_season_tokens(_strip_quality_tokens(q_clean))
+            if base_no_season:
+                s_alt = f"{base_no_season} S{int(strict_season):02d}"
+                if s_alt not in queries_to_try:
+                    queries_to_try.append(s_alt)
 
     for q in queries_to_try:
         try:
@@ -750,18 +783,29 @@ async def _fetch_candidate_files(chat_id, search_query: str, key: str | None = N
 
         if all_files:
             files_list = list(all_files)
-            if key:
-                _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
-            return files_list
+            if strict_season is not None:
+                files_list = [f for f in files_list if _file_matches_season(f, strict_season)]
+            if files_list:
+                if strict_season is None and key:
+                    _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
+                return files_list
 
-    if key and temp.GETALL.get(key):
+    if strict_season is None and key and temp.GETALL.get(key):
         return list(temp.GETALL[key])
     return []
 
 
-async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, cache_key: str | None = None):
+async def get_ordered_page_files(
+    chat_id,
+    search,
+    offset: int,
+    settings: dict,
+    cache_key: str | None = None,
+    *,
+    strict_season: int | None = None,
+):
     key = cache_key.split(":", 1)[0] if (cache_key and ":" in cache_key) else None
-    all_files = await _fetch_candidate_files(chat_id, search, key=key)
+    all_files = await _fetch_candidate_files(chat_id, search, key=key, strict_season=strict_season)
     if not all_files:
         return [], "", 0
     return _paginate_files(all_files, offset, settings)
@@ -790,8 +834,12 @@ async def get_combined_filtered_page_files(
     settings: dict,
     key: str | None = None,
 ):
+    state = _get_active_filter_state(key) if key else {}
+    strict_season = state.get("season")
     clean_query = _strip_quality_tokens(base_search) or base_search
-    all_files = await _fetch_candidate_files(chat_id, clean_query, key=key)
+    all_files = await _fetch_candidate_files(
+        chat_id, clean_query, key=key, strict_season=strict_season
+    )
     matched = _filter_files_by_quality_and_language(all_files, quality=quality, lang_code=lang_code)
     if not matched:
         return [], "", 0
@@ -1247,6 +1295,7 @@ async def next_page(bot, query):
 
     settings = await get_settings(query.message.chat.id) or {}
     state = _get_active_filter_state(key)
+    strict_season = state.get("season")
 
     if state.get("quality") or state.get("language"):
         files, n_offset, total = await get_combined_filtered_page_files(
@@ -1265,6 +1314,7 @@ async def next_page(bot, query):
             offset=offset,
             settings=settings,
             cache_key=f"{key}:{search}",
+            strict_season=strict_season,
         )
 
     if not files:
@@ -1413,25 +1463,46 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
 
     settings = await get_settings(chat_id) or {}
     state = _get_active_filter_state(key)
+    locked_q = state.get("locked_quality")
+    strict_season = state.get("season")
 
     if qual == "homepage":
-        ACTIVE_RESULT_FILTERS.pop(key, None)
-        search = _strip_quality_tokens(base_search) or base_search
-        files, n_offset, total_results = await get_ordered_page_files(
-            chat_id, search, 0, settings, cache_key=f"{key}:{search}"
-        )
+        clean_base = _strip_quality_tokens(base_search) or base_search
+        if locked_q:
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": locked_q,
+                "language": None,
+                "locked_quality": locked_q,
+                "season": strict_season,
+            }
+            search = f"{clean_base} {locked_q}".strip()
+            files, n_offset, total_results = await get_combined_filtered_page_files(
+                chat_id, clean_base, quality=locked_q, lang_code=None, offset=0, settings=settings, key=key
+            )
+        else:
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": None,
+                "language": None,
+                "locked_quality": None,
+                "season": strict_season,
+            }
+            search = clean_base
+            files, n_offset, total_results = await get_ordered_page_files(
+                chat_id, search, 0, settings, cache_key=f"{key}:{search}", strict_season=strict_season
+            )
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
         q_val = qual.lower().strip()
         state["quality"] = q_val
+        state["language"] = None
         ACTIVE_RESULT_FILTERS[key] = state
         search = f"{_strip_quality_tokens(base_search)} {q_val}".strip()
         files, n_offset, total_results = await get_combined_filtered_page_files(
             chat_id,
             base_search,
             quality=q_val,
-            lang_code=state.get("language"),
+            lang_code=None,
             offset=0,
             settings=settings,
             key=key,
@@ -1514,10 +1585,16 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
     chat_id = query.message.chat.id
     search_txt = (BUTTONS.get(key) or FRESH.get(key) or "").replace("_", " ").strip()
     state = _get_active_filter_state(key)
-    selected_quality = (state.get("quality") or "").lower().strip()
+    selected_quality = (state.get("quality") or state.get("locked_quality") or "").lower().strip()
+    strict_season = state.get("season")
 
     if selected_quality:
-        all_for_query = await _fetch_candidate_files(chat_id, _strip_quality_tokens(search_txt) or search_txt, key=key)
+        all_for_query = await _fetch_candidate_files(
+            chat_id,
+            _strip_quality_tokens(search_txt) or search_txt,
+            key=key,
+            strict_season=strict_season,
+        )
         qual_matched = _filter_files_by_quality_and_language(
             all_for_query or pool_files,
             quality=selected_quality,
@@ -1525,7 +1602,9 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
         )
         pool_files = qual_matched
     elif not pool_files and search_txt:
-        pool_files = await _fetch_candidate_files(chat_id, search_txt, key=key)
+        pool_files = await _fetch_candidate_files(
+            chat_id, search_txt, key=key, strict_season=strict_season
+        )
 
     avail_codes = _get_available_language_codes(pool_files)
     items = list(LANGUAGES.items())
@@ -1586,23 +1665,49 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
 
     settings = await get_settings(chat_id) or {}
     state = _get_active_filter_state(key)
-    selected_quality = state.get("quality")
+    selected_quality = state.get("quality") or state.get("locked_quality")
+    strict_season = state.get("season")
+    clean_base = _strip_quality_tokens(base_search) or base_search
 
     if lang == "homepage":
-        ACTIVE_RESULT_FILTERS.pop(key, None)
-        search = _strip_quality_tokens(base_search) or base_search
-        files, n_offset, total_results = await get_ordered_page_files(
-            chat_id, search, 0, settings, cache_key=f"{key}:{search}"
-        )
+        if selected_quality:
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": selected_quality,
+                "language": None,
+                "locked_quality": state.get("locked_quality"),
+                "season": strict_season,
+            }
+            search = f"{clean_base} {selected_quality}".strip()
+            files, n_offset, total_results = await get_combined_filtered_page_files(
+                chat_id,
+                clean_base,
+                quality=selected_quality,
+                lang_code=None,
+                offset=0,
+                settings=settings,
+                key=key,
+            )
+        else:
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": None,
+                "language": None,
+                "locked_quality": None,
+                "season": strict_season,
+            }
+            search = clean_base
+            files, n_offset, total_results = await get_ordered_page_files(
+                chat_id, search, 0, settings, cache_key=f"{key}:{search}", strict_season=strict_season
+            )
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
+        state["quality"] = selected_quality
         state["language"] = lang
         ACTIVE_RESULT_FILTERS[key] = state
-        search = f"{_strip_quality_tokens(base_search)} {selected_quality}".strip() if selected_quality else base_search
+        search = f"{clean_base} {selected_quality}".strip() if selected_quality else clean_base
         files, n_offset, total_results = await get_combined_filtered_page_files(
             chat_id,
-            base_search,
+            clean_base,
             quality=selected_quality,
             lang_code=lang,
             offset=0,
@@ -1718,23 +1823,42 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     req = query.from_user.id
     settings = await get_settings(chat_id) or {}
     season_tag = season_tag.lower()
+    state = _get_active_filter_state(key)
+    locked_q = state.get("locked_quality")
+    current_season = state.get("season")
 
     if season_tag == "homepage":
-        ACTIVE_RESULT_FILTERS.pop(key, None)
-        BASE_SEARCH_POOL_CACHE.pop(key, None)
-        search_final = _strip_quality_tokens(base_search) or base_search
-        files, n_offset, total_results = await get_ordered_page_files(
-            chat_id,
-            search_final,
-            offset=0,
-            settings=settings,
-            cache_key=f"{key}:{search_final}",
-        )
+        clean_base = _strip_quality_tokens(base_search) or base_search
+        if locked_q:
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": locked_q,
+                "language": None,
+                "locked_quality": locked_q,
+                "season": current_season,
+            }
+            search_final = f"{clean_base} {locked_q}".strip()
+            files, n_offset, total_results = await get_combined_filtered_page_files(
+                chat_id, clean_base, quality=locked_q, lang_code=None, offset=0, settings=settings, key=key
+            )
+        else:
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": None,
+                "language": None,
+                "locked_quality": None,
+                "season": current_season,
+            }
+            search_final = clean_base
+            files, n_offset, total_results = await get_ordered_page_files(
+                chat_id,
+                search_final,
+                offset=0,
+                settings=settings,
+                cache_key=f"{key}:{search_final}",
+                strict_season=current_season,
+            )
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
-        ACTIVE_RESULT_FILTERS.pop(key, None)
-        BASE_SEARCH_POOL_CACHE.pop(key, None)
         season_number = int(re.sub(r"\D+", "", season_tag) or "1")
         search_final = _resolve_season_query(_strip_quality_tokens(base_search), season_number)
         files, n_offset, total_results = await get_ordered_page_files(
@@ -1743,21 +1867,20 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
             offset=0,
             settings=settings,
             cache_key=f"{key}:{search_final}",
+            strict_season=season_number,
         )
         if not files:
-            alt_query = f"{_clean_poster_title(base_search)} Season {season_number}".strip()
-            files, n_offset, total_results = await get_ordered_page_files(
-                chat_id,
-                alt_query,
-                offset=0,
-                settings=settings,
-                cache_key=f"{key}:{alt_query}",
+            return await query.answer(
+                f"🚫 Sᴇᴀꜱᴏɴ {season_number:02d} ɴᴏᴛ ꜰᴏᴜɴᴅ ɪɴ ᴅᴀᴛᴀʙᴀꜱᴇ 🚫",
+                show_alert=True,
             )
-            if files:
-                search_final = alt_query
-
-    if not files:
-        return await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=True)
+        ACTIVE_RESULT_FILTERS[key] = {
+            "quality": None,
+            "language": None,
+            "locked_quality": None,
+            "season": season_number,
+        }
+        BASE_SEARCH_POOL_CACHE.pop(key, None)
 
     _cache_set(BUTTONS, key, search_final)
     temp.GETALL[key] = files
@@ -2765,13 +2888,28 @@ async def auto_filter(
         elif direct_files:
             _cache_set(BASE_SEARCH_POOL_CACHE, key, list(direct_files))
 
+        detected_season = None
+        for f in (base_pool_files or direct_files or files or []):
+            s_val = _extract_file_season(f)
+            if s_val is not None:
+                detected_season = s_val
+                break
+
         if initial_quality:
+            q_init = str(initial_quality).lower().strip()
             ACTIVE_RESULT_FILTERS[key] = {
-                "quality": str(initial_quality).lower().strip(),
+                "quality": q_init,
                 "language": None,
+                "locked_quality": q_init,
+                "season": detected_season,
             }
         else:
-            ACTIVE_RESULT_FILTERS.pop(key, None)
+            ACTIVE_RESULT_FILTERS[key] = {
+                "quality": None,
+                "language": None,
+                "locked_quality": None,
+                "season": detected_season,
+            }
 
         btn = build_result_buttons(
             page_files=files,
