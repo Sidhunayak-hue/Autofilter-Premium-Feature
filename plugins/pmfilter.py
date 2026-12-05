@@ -557,29 +557,12 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, c
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
     offset = max(0, int(offset or 0))
 
-    if cache_key and cache_key in ORDERED_CACHE:
-        ordered_files = ORDERED_CACHE[cache_key]
-        total = len(ordered_files)
-        page_files = ordered_files[offset:offset + page_size]
-        next_offset = (offset + page_size) if (offset + page_size) < total else ""
-        return page_files, next_offset, total
-
-    _, _, total_results = await get_search_results(
-        chat_id,
-        search,
-        offset=0,
-        filter=True,
-    )
-    if not total_results:
-        return [], "", 0
-
-    fetch_limit = min(max(int(total_results), offset + page_size), 500)
     try:
         all_files, _, _ = await get_search_results(
             chat_id,
             search,
             offset=0,
-            max_results=fetch_limit,
+            max_results=500,
             filter=True,
         )
     except TypeError:
@@ -594,9 +577,6 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, c
         return [], "", 0
 
     ordered_files = sort_episode_files(all_files)
-    if cache_key:
-        _cache_set(ORDERED_CACHE, cache_key, ordered_files)
-
     total = len(ordered_files)
     page_files = ordered_files[offset:offset + page_size]
     next_offset = (offset + page_size) if (offset + page_size) < total else ""
