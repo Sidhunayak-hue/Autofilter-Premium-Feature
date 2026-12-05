@@ -1,5 +1,3 @@
-import inspect
-import pyrogram
 import os
 import re, sys
 import json
@@ -16,6 +14,7 @@ from database.refer import referdb
 from database.config_db import mdb
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 from pyrogram import Client, filters, enums
+from pyrogram.enums import ButtonStyle
 from pyrogram.errors import FloodWait, ChatAdminRequired, UserNotParticipant, MessageNotModified
 from database.ia_filterdb import Media, Media2, get_file_details, unpack_new_file_id, get_bad_files
 from database.users_chats_db import db
@@ -31,6 +30,33 @@ logger = logging.getLogger(__name__)
 TIMEZONE = "Asia/Kolkata"
 BATCH_FILES = {}
 AUTO_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90)) or 90
+
+_STYLE_MAP = {
+    "primary": ButtonStyle.PRIMARY,
+    "success": ButtonStyle.SUCCESS,
+    "danger": ButtonStyle.DANGER,
+}
+
+
+def _colored_button(
+    text: str,
+    *,
+    style: str,
+    callback_data: str | None = None,
+    url: str | None = None,
+) -> InlineKeyboardButton:
+    if style not in _STYLE_MAP:
+        raise ValueError(f"Invalid button style: {style!r}")
+
+    kwargs = {"text": text, "style": _STYLE_MAP[style]}
+    if url is not None:
+        kwargs["url"] = url
+    elif callback_data is not None:
+        kwargs["callback_data"] = callback_data
+    else:
+        raise ValueError("Button requires either callback_data or url")
+
+    return InlineKeyboardButton(**kwargs)
 
 
 def _build_welcome_caption(mention: str) -> str:
@@ -151,8 +177,8 @@ async def start(client, message):
     
     if len(message.command) != 2:
         buttons = [[
-            InlineKeyboardButton("About", callback_data="about"),
-            InlineKeyboardButton("Close", callback_data="close_data")
+            _colored_button("About", style="success", callback_data="about"),
+            _colored_button("Close", style="danger", callback_data="close_data"),
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
 
@@ -166,8 +192,8 @@ async def start(client, message):
 
     if len(message.command) == 2 and message.command[1] in ["subscribe", "error", "okay", "help"]:
         buttons = [[
-            InlineKeyboardButton("About", callback_data="about"),
-            InlineKeyboardButton("Close", callback_data="close_data")
+            _colored_button("About", style="success", callback_data="about"),
+            _colored_button("Close", style="danger", callback_data="close_data"),
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
 
@@ -206,8 +232,8 @@ async def start(client, message):
             seconds = 2592000
             if seconds > 0:
                 expiry_time = datetime.datetime.now() + datetime.timedelta(seconds=seconds)
-                user_data = {"id": user_id, "expiry_time": expiry_time}  # Using "id" instead of "user_id"  
-                await db.update_user(user_data)  # Use the update_user method to update or insert user data		    
+                user_data = {"id": user_id, "expiry_time": expiry_time}
+                await db.update_user(user_data)
                 await client.send_message(
                 chat_id=user_id,
                 text=f"<b>Hᴇʏ {uss.mention}\n\nYᴏᴜ ɢᴏᴛ 1 ᴍᴏɴᴛʜ ᴘʀᴇᴍɪᴜᴍ sᴜʙsᴄʀɪᴘᴛɪᴏɴ ʙʏ ɪɴᴠɪᴛɪɴɢ 10 ᴜsᴇʀs ❗", disable_web_page_preview=True              
@@ -249,7 +275,6 @@ async def start(client, message):
     except:
         _, grp_id, file_id = "", 0, data
 
-    # Fetch file details concurrently with user checks
     file_details_task = asyncio.create_task(get_file_details(file_id))
 
     if not await db.has_premium_access(message.from_user.id): 
@@ -333,7 +358,6 @@ async def start(client, message):
             print(f"Error In Verification - {e}")
             pass
 
-    # Now, await the file details task
     files_ = await file_details_task
 
     if data.startswith("allfiles"):
@@ -442,17 +466,17 @@ async def start(client, message):
     )
     return
 
+
 @Client.on_message(filters.command('logs') & filters.user(ADMINS))
 async def log_file(bot, message):
-    """Send log file"""
     try:
         await message.reply_document('DreamXlogs.txt', caption="📑 **ʟᴏɢꜱ**")
     except Exception as e:
         await message.reply(str(e))
 
+
 @Client.on_message(filters.command('delete') & filters.user(ADMINS))
 async def delete(bot, message):
-    """Delete file from database"""
     reply = message.reply_to_message
     if not (reply and reply.media):
         await message.reply('Rᴇᴘʟʏ ᴛᴏ ғɪʟᴇ ᴡɪᴛʜ /delete ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴇʟᴇᴛᴇ', quote=True)
@@ -535,6 +559,7 @@ async def delete_all_index(bot, message):
         quote=True,
     )
 
+
 @Client.on_message(filters.command('settings'))
 async def settings(client, message):
     user_id = message.from_user.id if message.from_user else None
@@ -577,6 +602,7 @@ async def settings(client, message):
                     reply_markup=InlineKeyboardMarkup(group_list)
                 )
 
+
 @Client.on_message(filters.command('reload'))
 async def connect_group(client, message):
     user_id = message.from_user.id
@@ -597,6 +623,7 @@ async def connect_group(client, message):
             await message.reply_text(f"Lɪɴᴋᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ ✅ {chat.title} ᴛᴏ PM.")
         except:
             await message.reply_text("Invalid group ID or error occurred.")
+
 
 @Client.on_message(filters.command('set_template'))
 async def save_template(client, message):
@@ -619,13 +646,4 @@ async def save_template(client, message):
     await save_group_settings(group_id, 'template', template)
     await message.reply(
         f"✅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴜᴘᴅᴀᴛᴇᴅ ᴛᴇᴍᴘʟᴀᴛᴇ ꜰᴏʀ <code>{title}</code> ᴛᴏ:\n\n{template}"
-    )
-@Client.on_message(filters.command("btncheck") & filters.user(ADMINS))
-async def btn_check(client, message):
-    sig = str(inspect.signature(InlineKeyboardButton.__init__))
-    has_style_tl = hasattr(pyrogram.raw.types, "KeyboardButtonStyle")
-    await message.reply_text(
-        f"<b>Version:</b> <code>{pyrogram.__version__}</code>\n"
-        f"<b>InlineKeyboardButton.__init__:</b> <code>{sig}</code>\n"
-        f"<b>Raw KeyboardButtonStyle exists:</b> <code>{has_style_tl}</code>"
     )
