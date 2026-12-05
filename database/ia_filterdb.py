@@ -1,4 +1,3 @@
-
 import logging
 import re
 import base64
@@ -458,7 +457,7 @@ def _build_query_regex(query: str):
         else:
             pieces.append(_word_regex_piece(word))
 
-    separator = r"[\s._\-:/\\()\[\]{}+]*"
+    separator = r"[\s._\-:/\\()\[\]{}+]+"
 
     pattern = separator.join(pieces)
 
