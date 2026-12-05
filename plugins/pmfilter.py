@@ -649,7 +649,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     series_entries = [e for e in entries if e.get("type") == "series" and e.get("season") is not None]
     distinct_seasons = {int(e["season"]) for e in series_entries}
 
-    # If only a single season exists in the DB for the matched series, show quality options directly
+    # Single season available -> show quality options directly
     if len(entries) == 1 and len(distinct_seasons) == 1:
         single_entry = entries[0]
         await message.reply_text(
@@ -699,8 +699,14 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         )
         return True
 
+    # Multiple seasons (or mixed entries) -> show season selection options first
+    header_text = (
+        f"<b>Select season for:</b> <code>{query_text}</code>"
+        if len(distinct_seasons) > 1
+        else f"<b>Multiple results found for:</b> <code>{query_text}</code>"
+    )
     await message.reply_text(
-        text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
+        text=header_text,
         reply_markup=build_entry_picker_markup(entries, cache_key, user_id),
         parse_mode=enums.ParseMode.HTML,
     )
@@ -1209,8 +1215,16 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
     if not cached:
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
+    series_entries = [e for e in cached["entries"] if e.get("type") == "series" and e.get("season") is not None]
+    distinct_seasons = {int(e["season"]) for e in series_entries}
+    header_text = (
+        f"<b>Select season for:</b> <code>{cached['query_text']}</code>"
+        if len(distinct_seasons) > 1
+        else f"<b>Multiple results found for:</b> <code>{cached['query_text']}</code>"
+    )
+
     await query.message.edit_text(
-        text=f"<b>Multiple results found for:</b> <code>{cached['query_text']}</code>",
+        text=header_text,
         reply_markup=build_entry_picker_markup(cached["entries"], cache_key, req_user_id),
         parse_mode=enums.ParseMode.HTML,
     )
@@ -2112,7 +2126,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 logger.exception(e)
         if f_caption is None:
             f_caption = f"{files.file_name}"
-        await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
+        await query.answer(url=f"https://t.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
 
     elif query.data.startswith("autofilter_delete"):
         await Media.collection.drop()
