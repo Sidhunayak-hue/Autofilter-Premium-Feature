@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 lock = asyncio.Lock()
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.ERROR)
+logger.setLevel(logging.WARNING)
 
 tracemalloc.start()
 
@@ -46,6 +46,10 @@ BUTTONS2 = {}
 SPELL_CHECK = {}
 SIMPLIFIED_SEARCH_CACHE = {}
 POSTER_CACHE = {}
+ORDERED_CACHE = {}
+
+MAX_CACHE_ENTRIES = 500
+DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
 
 EPISODE_PATTERN = re.compile(
     r"(?:S(\d{1,3})\s*[-._ ]?\s*E(\d{1,3})|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
@@ -112,6 +116,21 @@ _STYLE_MAP = {
 }
 
 
+def _cache_set(cache: dict, key, value):
+    if key not in cache and len(cache) >= MAX_CACHE_ENTRIES:
+        oldest_key = next(iter(cache))
+        cache.pop(oldest_key, None)
+    cache[key] = value
+
+
+def _resolve_delete_seconds() -> int:
+    try:
+        val = int(globals().get("DELETE_TIME", DEFAULT_DELETE_SECONDS))
+        return val if val > 0 else DEFAULT_DELETE_SECONDS
+    except Exception:
+        return DEFAULT_DELETE_SECONDS
+
+
 def _colored_button(
     text: str,
     *,
@@ -176,7 +195,7 @@ async def get_search_poster_url(query_text: str) -> str | None:
         logger.warning("Poster lookup failed for '%s': %s", title, e)
 
     if poster_url:
-        POSTER_CACHE[cache_key] = poster_url
+        _cache_set(POSTER_CACHE, cache_key, poster_url)
     return poster_url
 
 
@@ -405,7 +424,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
             message.chat.id,
             query_text,
             offset=0,
-            max_results=1000,
+            max_results=500,
             filter=True,
         )
     except Exception:
@@ -421,11 +440,15 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     user_id = message.from_user.id if message.from_user else 0
     cache_key = f"{message.chat.id}:{message.id}:{user_id}"
-    SIMPLIFIED_SEARCH_CACHE[cache_key] = {
-        "query_text": query_text,
-        "entries": entries,
-        "orig_message": message,
-    }
+    _cache_set(
+        SIMPLIFIED_SEARCH_CACHE,
+        cache_key,
+        {
+            "query_text": query_text,
+            "entries": entries,
+            "orig_message": message,
+        },
+    )
 
     await message.reply_text(
         text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
@@ -529,9 +552,17 @@ def sort_episode_files(files):
     return [item[1] for item in sorted_movies]
 
 
-async def get_ordered_page_files(chat_id, search, offset: int, settings: dict):
+async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, cache_key: str | None = None):
+    settings = settings or {}
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
     offset = max(0, int(offset or 0))
+
+    if cache_key and cache_key in ORDERED_CACHE:
+        ordered_files = ORDERED_CACHE[cache_key]
+        total = len(ordered_files)
+        page_files = ordered_files[offset:offset + page_size]
+        next_offset = (offset + page_size) if (offset + page_size) < total else ""
+        return page_files, next_offset, total
 
     _, _, total_results = await get_search_results(
         chat_id,
@@ -542,7 +573,7 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict):
     if not total_results:
         return [], "", 0
 
-    fetch_limit = min(max(int(total_results), offset + page_size), 1000)
+    fetch_limit = min(max(int(total_results), offset + page_size), 500)
     try:
         all_files, _, _ = await get_search_results(
             chat_id,
@@ -563,6 +594,9 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict):
         return [], "", 0
 
     ordered_files = sort_episode_files(all_files)
+    if cache_key:
+        _cache_set(ORDERED_CACHE, cache_key, ordered_files)
+
     total = len(ordered_files)
     page_files = ordered_files[offset:offset + page_size]
     next_offset = (offset + page_size) if (offset + page_size) < total else ""
@@ -597,9 +631,10 @@ def _filter_buttons_row(key: str) -> list[InlineKeyboardButton]:
 
 
 def build_result_buttons(page_files, key: str, offset: int, next_offset, total: int, req: int, settings: dict):
+    settings = settings or {}
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
 
-    if settings.get('button'):
+    if settings.get('button', True):
         btn = [[format_file_button(file)] for file in page_files]
         btn.insert(0, _filter_buttons_row(key))
         btn.insert(0,
@@ -694,6 +729,26 @@ def build_result_caption(query: str, first_name: str, count: int, files=None, ch
                 f"[{get_size(file.file_size)}] {clean_filename(file.file_name)}\n</a></b>"
             )
     return cap
+
+
+async def _delete_pair(sent_obj, orig_msg, delay):
+    try:
+        delay = int(delay or 0)
+        if delay <= 0:
+            return
+        await asyncio.sleep(delay)
+        if sent_obj is not None:
+            try:
+                await sent_obj.delete()
+            except Exception as e:
+                logger.warning("Failed to delete sent message: %s", e)
+        if orig_msg is not None:
+            try:
+                await orig_msg.delete()
+            except Exception as e:
+                logger.warning("Failed to delete original message: %s", e)
+    except Exception as e:
+        logger.warning("Auto-delete task error: %s", e)
 
 
 @Client.on_callback_query(filters.regex(r"^pickentry#"))
@@ -943,8 +998,14 @@ async def next_page(bot, query):
         await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
         return
 
-    settings = await get_settings(query.message.chat.id)
-    files, n_offset, total = await get_ordered_page_files(query.message.chat.id, search, offset=offset, settings=settings)
+    settings = await get_settings(query.message.chat.id) or {}
+    files, n_offset, total = await get_ordered_page_files(
+        query.message.chat.id,
+        search,
+        offset=offset,
+        settings=settings,
+        cache_key=f"{key}:{search}",
+    )
     if not files:
         return
 
@@ -960,7 +1021,7 @@ async def next_page(bot, query):
         settings=settings,
     )
 
-    if not settings["button"]:
+    if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
             first_name=query.from_user.first_name,
@@ -1065,9 +1126,6 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     _, qual, key = query.data.split("#")
     search = FRESH.get(key)
     search = search.replace("_", " ")
-    baal = qual in search
-    if not baal:
-        search = search
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
@@ -1079,8 +1137,14 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     if qual != "homepage":
         search = f"{search} {qual}"
     BUTTONS[key] = search
-    settings = await get_settings(message.chat.id)
-    files, n_offset, total_results = await get_ordered_page_files(chat_id, search, offset=0, settings=settings)
+    settings = await get_settings(message.chat.id) or {}
+    files, n_offset, total_results = await get_ordered_page_files(
+        chat_id,
+        search,
+        offset=0,
+        settings=settings,
+        cache_key=f"{key}:{search}",
+    )
     if not files:
         await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
         return
@@ -1094,7 +1158,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
         req=req,
         settings=settings,
     )
-    if not settings["button"]:
+    if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
             first_name=query.from_user.first_name,
@@ -1161,9 +1225,6 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     _, lang, key = query.data.split("#")
     search = FRESH.get(key)
     search = search.replace("_", " ")
-    baal = lang in search
-    if not baal:
-        search = search
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
@@ -1175,8 +1236,14 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     if lang != "homepage":
         search = f"{search} {lang}"
     BUTTONS[key] = search
-    settings = await get_settings(message.chat.id)
-    files, n_offset, total_results = await get_ordered_page_files(chat_id, search, offset=0, settings=settings)
+    settings = await get_settings(message.chat.id) or {}
+    files, n_offset, total_results = await get_ordered_page_files(
+        chat_id,
+        search,
+        offset=0,
+        settings=settings,
+        cache_key=f"{key}:{search}",
+    )
     if not files:
         await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
         return
@@ -1190,7 +1257,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         req=req,
         settings=settings,
     )
-    if not settings["button"]:
+    if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
             first_name=query.from_user.first_name,
@@ -1270,8 +1337,14 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
 
     chat_id = query.message.chat.id
     req = query.from_user.id
-    settings = await get_settings(chat_id)
-    files, n_offset, total_results = await get_ordered_page_files(chat_id, query_input, offset=0, settings=settings)
+    settings = await get_settings(chat_id) or {}
+    files, n_offset, total_results = await get_ordered_page_files(
+        chat_id,
+        query_input,
+        offset=0,
+        settings=settings,
+        cache_key=f"{key}:{search_final}",
+    )
     if not files:
         BUTTONS[key] = None
         return await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=True)
@@ -1286,7 +1359,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
         req=req,
         settings=settings,
     )
-    if not settings.get("button"):
+    if not settings.get("button", True):
         cap = build_result_caption(
             query=search_final,
             first_name=query.from_user.first_name,
@@ -1405,7 +1478,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 logger.exception(e)
         if f_caption is None:
             f_caption = f"{files.file_name}"
-        await query.answer(url=f"https://t.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
+        await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
 
     elif query.data.startswith("autofilter_delete"):
         await Media.collection.drop()
@@ -1419,7 +1492,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             ident, kk, file_id = query.data.split("#")
             btn = []
             chat = file_id.split("_")[0]
-            settings = await get_settings(chat)
+            settings = await get_settings(chat) or {}
             fsub_channels = list(dict.fromkeys((settings.get('fsub', []) if settings else []) + AUTH_CHANNELS))
             btn += await is_subscribed(client, query.from_user.id, fsub_channels)
             btn += await is_req_subscribed(client, query.from_user.id, AUTH_REQ_CHANNELS)
@@ -1466,12 +1539,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
                             f'ꜰɪʟᴇ ꜰᴏᴜɴᴅ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}! ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {file_name} ꜰʀᴏᴍ ᴅᴀᴛᴀʙᴀꜱᴇ.')
                     deleted += 1
                     if deleted % 20 == 0:
-                        await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ꜱᴛᴀʀᴛᴇᴅ ꜰᴏʀ ᴅᴇʟᴇᴛɪɴɢ ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ. ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword} !\n\nᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ...</b>")
+                        await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ꜱᴛᴀʀᴛᴇᴅ ꜰᴏʀ ᴅᴇʟᴇᴛɪɴɢ ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ. ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰʀᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword} !\n\nᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ...</b>")
             except Exception as e:
                 print(f"Error In killfiledq -{e}")
                 await query.message.edit_text(f'Error: {e}')
             else:
-                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
+                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰʀᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
 
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
@@ -1896,7 +1969,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     ]
                 ])
             )
-            await asyncio.sleep(DELETE_TIME)
+            await asyncio.sleep(_resolve_delete_seconds())
             await dreamcinezone.delete()
             return
         except Exception as e:
@@ -1914,7 +1987,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 [InlineKeyboardButton("🚀 Buy Premium 🚀", callback_data="premium_info")]
             ])
         )
-        await asyncio.sleep(DELETE_TIME)
+        await asyncio.sleep(_resolve_delete_seconds())
         await dreamcinezone.delete()
 
     elif query.data == "pagesn1":
@@ -2025,7 +2098,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                         InlineKeyboardButton("🚀 Buy Premium 🚀", callback_data="premium_info")
                     ]])
                 )
-                await asyncio.sleep(DELETE_TIME)
+                await asyncio.sleep(_resolve_delete_seconds())
                 return await msg.delete()
         except Exception:
             logging.exception("Error in give_trial callback")
@@ -2190,26 +2263,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
 
 async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search=None, direct_files=None):
-    async def _schedule_delete(sent_obj, orig_msg, delay):
-        try:
-            await asyncio.sleep(delay)
-            try:
-                await sent_obj.delete()
-            except Exception:
-                pass
-            try:
-                await orig_msg.delete()
-            except Exception:
-                pass
-        except Exception:
-            pass
-
     try:
         if not spoll:
             message = msg
             if direct_search is not None and direct_files is not None:
                 search = direct_search
-                settings = await get_settings(message.chat.id)
+                settings = await get_settings(message.chat.id) or {}
                 page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
                 ordered = sort_episode_files(direct_files)
                 total_results = len(ordered)
@@ -2240,8 +2299,15 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
 
-                    settings = await get_settings(message.chat.id)
-                    files, offset, total_results = await get_ordered_page_files(message.chat.id, search, offset=0, settings=settings)
+                    settings = await get_settings(message.chat.id) or {}
+                    cache_key = f"{message.chat.id}:{message.id}:{search}"
+                    files, offset, total_results = await get_ordered_page_files(
+                        message.chat.id,
+                        search,
+                        offset=0,
+                        settings=settings,
+                        cache_key=cache_key,
+                    )
 
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
@@ -2264,7 +2330,7 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
         else:
             message = msg.message.reply_to_message
             search, files, offset, total_results = spoll
-            settings = await get_settings(message.chat.id)
+            settings = await get_settings(message.chat.id) or {}
             files = sort_episode_files(files)
             await msg.message.delete()
 
@@ -2290,7 +2356,7 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
             count=total_results,
             files=files,
             chat_id=message.chat.id,
-            button_mode=bool(settings.get('button')),
+            button_mode=bool(settings.get('button', True)),
             start_index=1,
         )
         temp.IMDB_CAP[message.from_user.id] = cap
@@ -2303,15 +2369,8 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
             logger.exception("Failed to send result: %s", e)
             return
 
-        try:
-            if settings.get('auto_delete'):
-                asyncio.create_task(_schedule_delete(sent, message, DELETE_TIME))
-        except KeyError:
-            try:
-                await save_group_settings(message.chat.id, 'auto_delete', True)
-            except Exception:
-                pass
-            asyncio.create_task(_schedule_delete(sent, message, DELETE_TIME))
+        if settings.get('auto_delete', True):
+            asyncio.create_task(_delete_pair(sent, message, _resolve_delete_seconds()))
         return
 
     except Exception as e:
@@ -2320,11 +2379,16 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
 
 
 async def ai_spell_check(chat_id, wrong_name):
-    async def search_movie(wrong_name):
-        search_results = imdb.search_movie(wrong_name)
-        movie_list = [movie['title'] for movie in search_results]
-        return movie_list
-    movie_list = await search_movie(wrong_name)
+    def _search_sync(name):
+        search_results = imdb.search_movie(name)
+        return [movie['title'] for movie in search_results]
+
+    try:
+        movie_list = await asyncio.to_thread(_search_sync, wrong_name)
+    except Exception as e:
+        logger.warning("Spell check IMDb lookup failed for '%s': %s", wrong_name, e)
+        return
+
     if not movie_list:
         return
     for _ in range(5):
@@ -2348,12 +2412,7 @@ async def advantage_spell_chok(client, message):
             reply_markup=build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
-        await asyncio.sleep(60)
-        await k.delete()
-        try:
-            await message.delete()
-        except Exception:
-            pass
+        asyncio.create_task(_delete_pair(k, message, 60))
         return
     if not movies:
         k = await message.reply_text(
@@ -2361,12 +2420,7 @@ async def advantage_spell_chok(client, message):
             reply_markup=build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
-        await asyncio.sleep(60)
-        await k.delete()
-        try:
-            await message.delete()
-        except Exception:
-            pass
+        asyncio.create_task(_delete_pair(k, message, 60))
         return
     user = message.from_user.id if message.from_user else 0
     buttons = [
@@ -2375,10 +2429,5 @@ async def advantage_spell_chok(client, message):
 
     buttons.append([InlineKeyboardButton(
         text="🚫 ᴄʟᴏsᴇ 🚫", callback_data='close_data')])
-    d = await message.reply_text(text=script.CUDNT_FND.format(message.from_user.mention), reply_markup=InlineKeyboardMarkup(buttons), reply_to_message_id=message.id)
-    await asyncio.sleep(60)
-    await d.delete()
-    try:
-        await message.delete()
-    except Exception:
-        pass
+    d = await message.reply_text(text=script.CUDNT_FND.format(message.from_user.mention), reply_markup=InlineKeyboardMarkup(buttons))
+    asyncio.create_task(_delete_pair(d, message, 60))
