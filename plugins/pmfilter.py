@@ -63,6 +63,33 @@ SEASON_EXTRACT_RE = re.compile(
     re.IGNORECASE,
 )
 
+LANGUAGE_ALIASES = {
+    "malayalam": {"malayalam", "mal", "ml"},
+    "mal": {"malayalam", "mal", "ml"},
+    "tamil": {"tamil", "tam", "ta"},
+    "tam": {"tamil", "tam", "ta"},
+    "english": {"english", "eng", "en"},
+    "eng": {"english", "eng", "en"},
+    "hindi": {"hindi", "hin", "hi"},
+    "hin": {"hindi", "hin", "hi"},
+    "telugu": {"telugu", "tel", "te"},
+    "tel": {"telugu", "tel", "te"},
+    "kannada": {"kannada", "kan", "kn"},
+    "kan": {"kannada", "kan", "kn"},
+    "gujarati": {"gujarati", "guj", "gu"},
+    "guj": {"gujarati", "guj", "gu"},
+    "marathi": {"marathi", "mar", "mr"},
+    "mar": {"marathi", "mar", "mr"},
+    "punjabi": {"punjabi", "pun", "pan", "pa"},
+    "pun": {"punjabi", "pun", "pan", "pa"},
+    "bengali": {"bengali", "ben", "bn"},
+    "ben": {"bengali", "ben", "bn"},
+    "korean": {"korean", "kor", "ko"},
+    "kor": {"korean", "kor", "ko"},
+    "japanese": {"japanese", "jpn", "ja"},
+    "jpn": {"japanese", "jpn", "ja"},
+}
+
 SEARCH_NOISE_TOKENS = {
     "rarbg", "dub", "dubbed", "sub", "subs", "subtitle", "subtitles", "esub",
     "sample", "mkv", "mp4", "avi", "aac", "ac3", "eac3", "dts", "hevc", "x264", "x265",
@@ -300,6 +327,37 @@ def _extract_quality_from_file(file) -> str | None:
     if re.search(r"\b(?:4k|uhd|2160p)\b", text, re.IGNORECASE):
         return "4k"
     return None
+
+
+def _get_language_tokens(lang_code: str) -> set[str]:
+    norm = (lang_code or "").strip().lower()
+    if not norm:
+        return set()
+    tokens = set(LANGUAGE_ALIASES.get(norm, {norm}))
+    for name, code in (globals().get("LANGUAGES") or {}).items():
+        name_l = str(name).strip().lower()
+        code_l = str(code).strip().lower()
+        if norm in {name_l, code_l}:
+            tokens.add(name_l)
+            tokens.add(code_l)
+            tokens.update(LANGUAGE_ALIASES.get(name_l, set()))
+            tokens.update(LANGUAGE_ALIASES.get(code_l, set()))
+    return {t for t in tokens if t}
+
+
+def _file_matches_language(file, lang_code: str) -> bool:
+    lang_tokens = _get_language_tokens(lang_code)
+    if not lang_tokens:
+        return True
+    raw_text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}".lower()
+    tokenized = re.sub(r"[^a-z0-9]+", " ", raw_text)
+    words = set(tokenized.split())
+    if words & lang_tokens:
+        return True
+    for tok in lang_tokens:
+        if len(tok) >= 4 and re.search(rf"\b{re.escape(tok)}", tokenized):
+            return True
+    return False
 
 
 def parse_file_entry(file) -> dict:
@@ -598,6 +656,46 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, c
         return [], "", 0
 
     ordered_files = sort_episode_files(all_files)
+    total = len(ordered_files)
+    page_files = ordered_files[offset:offset + page_size]
+    next_offset = (offset + page_size) if (offset + page_size) < total else ""
+    return page_files, next_offset, total
+
+
+async def get_language_filtered_page_files(chat_id, base_search: str, lang_code: str, offset: int, settings: dict):
+    settings = settings or {}
+    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+    offset = max(0, int(offset or 0))
+
+    matched_files = []
+    for candidate in (f"{base_search} {lang_code}".strip(), base_search):
+        if not candidate:
+            continue
+        try:
+            fetched, _, _ = await get_search_results(
+                chat_id,
+                candidate,
+                offset=0,
+                max_results=500,
+                filter=True,
+            )
+        except TypeError:
+            fetched, _, _ = await get_search_results(
+                chat_id,
+                candidate,
+                offset=0,
+                filter=True,
+            )
+        if fetched:
+            filtered = [f for f in fetched if _file_matches_language(f, lang_code)]
+            if filtered:
+                matched_files = filtered
+                break
+
+    if not matched_files:
+        return [], "", 0
+
+    ordered_files = sort_episode_files(matched_files)
     total = len(ordered_files)
     page_files = ordered_files[offset:offset + page_size]
     next_offset = (offset + page_size) if (offset + page_size) < total else ""
@@ -1221,8 +1319,10 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^fl#"))
 async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     _, lang, key = query.data.split("#")
-    search = FRESH.get(key)
-    search = search.replace("_", " ")
+    base_search = (FRESH.get(key) or "").replace("_", " ").strip()
+    if not base_search:
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
@@ -1231,20 +1331,32 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
             return await query.answer(f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇǫᴜᴇꜱᴛ,\nʀᴇǫᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...", show_alert=True,)
     except Exception:
         pass
-    if lang != "homepage":
-        search = f"{search} {lang}"
-    BUTTONS[key] = search
+
     settings = await get_settings(message.chat.id) or {}
-    files, n_offset, total_results = await get_ordered_page_files(
-        chat_id,
-        search,
-        offset=0,
-        settings=settings,
-        cache_key=f"{key}:{search}",
-    )
+    if lang == "homepage":
+        search = base_search
+        files, n_offset, total_results = await get_ordered_page_files(
+            chat_id,
+            search,
+            offset=0,
+            settings=settings,
+            cache_key=f"{key}:{search}",
+        )
+    else:
+        search = f"{base_search} {lang}".strip()
+        files, n_offset, total_results = await get_language_filtered_page_files(
+            chat_id,
+            base_search=base_search,
+            lang_code=lang,
+            offset=0,
+            settings=settings,
+        )
+
     if not files:
         await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
         return
+
+    BUTTONS[key] = search
     temp.GETALL[key] = files
     btn = build_result_buttons(
         page_files=files,
