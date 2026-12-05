@@ -2820,7 +2820,7 @@ async def auto_filter(
                 files = ordered[:page_size]
                 offset = page_size if total_results > page_size else ""
             else:
-                if message.text.startswith("/"):
+                if not message.text or message.text.startswith("/"):
                     return
                 if re.findall(r"((^\/|^,|^!|^\.|^[\U0001F600-\U000E007F]).*)", message.text):
                     return
@@ -2842,7 +2842,11 @@ async def auto_filter(
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
 
-                    settings = await get_settings(message.chat.id) or {}
+                    try:
+                        settings = await get_settings(message.chat.id) or {}
+                    except Exception:
+                        settings = {}
+
                     cache_key = f"{message.chat.id}:{message.id}:{search}"
                     files, offset, total_results = await get_ordered_page_files(
                         message.chat.id,
@@ -2854,15 +2858,12 @@ async def auto_filter(
 
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
-                        if settings.get("spell_check"):
+                        if settings.get("spell_check", True):
                             is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
-
                             if is_misspelled:
                                 message.text = is_misspelled
                                 return await auto_filter(client, message)
-                            return await advantage_spell_chok(client, message)
-                        else:
-                            return await advantage_spell_chok(client, message)
+                        return await advantage_spell_chok(client, message)
 
                     if not skip_picker:
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
@@ -2950,27 +2951,34 @@ async def auto_filter(
 
 
 async def ai_spell_check(chat_id, wrong_name):
+    if not wrong_name:
+        return None
+
     def _search_sync(name):
         search_results = imdb.search_movie(name)
-        return [movie['title'] for movie in search_results]
+        return [movie['title'] for movie in search_results if movie.get('title')]
 
     try:
-        movie_list = await asyncio.to_thread(_search_sync, wrong_name)
+        movie_list = await asyncio.wait_for(
+            asyncio.to_thread(_search_sync, wrong_name),
+            timeout=5.0,
+        )
     except Exception as e:
-        logger.warning("Spell check IMDb lookup failed for '%s': %s", wrong_name, e)
-        return
+        logger.warning("Spell check IMDb lookup failed/timed out for '%s': %s", wrong_name, e)
+        return None
 
     if not movie_list:
-        return
+        return None
     for _ in range(5):
         closest_match = process.extractOne(wrong_name, movie_list)
         if not closest_match or closest_match[1] <= 80:
-            return
+            return None
         movie = closest_match[0]
         files, _, _ = await get_search_results(chat_id=chat_id, query=movie)
         if files:
             return movie
         movie_list.remove(movie)
+    return None
 
 
 async def advantage_spell_chok(client, message):
