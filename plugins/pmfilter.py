@@ -28,6 +28,7 @@ import math
 import random
 import pytz
 from datetime import datetime, timedelta
+
 lock = asyncio.Lock()
 
 logger = logging.getLogger(__name__)
@@ -198,6 +199,22 @@ def _resolve_season_query(search: str, season_number: int) -> str:
         return variations.strip()
 
     return f"{base_clean} S{season_number:02d}".strip()
+
+
+def extract_season_episode(file) -> tuple[int, int] | None:
+    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
+    match = EPISODE_PATTERN.search(text)
+    if not match:
+        return None
+    if match.group(1) and match.group(2):
+        return (int(match.group(1)), int(match.group(2)))
+    if match.group(3) and match.group(4):
+        return (int(match.group(3)), int(match.group(4)))
+    if match.group(5):
+        return (1, int(match.group(5)))
+    if match.group(6):
+        return (1, int(match.group(6)))
+    return None
 
 
 def _extract_file_season(file) -> int | None:
@@ -579,10 +596,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     pool = all_files or files
     entries = build_search_entries(query_text, pool, limit=15)
-    if not entries:
-        return False
-
-    if len(entries) == 1 and entries[0]["type"] == "movie":
+    if len(entries) <= 1:
         return False
 
     user_id = message.from_user.id if message.from_user else 0
@@ -648,22 +662,6 @@ async def send_no_files_log(client, message, query_text: str):
         await client.send_message(chat_id=int(log_chat), text=text)
     except Exception as e:
         logger.exception("Failed to send no-files log: %s", e)
-
-
-def extract_season_episode(file) -> tuple[int, int] | None:
-    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
-    match = EPISODE_PATTERN.search(text)
-    if not match:
-        return None
-    if match.group(1) and match.group(2):
-        return (int(match.group(1)), int(match.group(2)))
-    if match.group(3) and match.group(4):
-        return (int(match.group(3)), int(match.group(4)))
-    if match.group(5):
-        return (1, int(match.group(5)))
-    if match.group(6):
-        return (1, int(match.group(6)))
-    return None
 
 
 def _file_size_bytes(file) -> int:
@@ -804,7 +802,7 @@ async def get_ordered_page_files(
     *,
     strict_season: int | None = None,
 ):
-    key = cache_key.split(":", 1)[0] if (cache_key and ":" in cache_key) else None
+    key = cache_key
     all_files = await _fetch_candidate_files(chat_id, search, key=key, strict_season=strict_season)
     if not all_files:
         return [], "", 0
@@ -1054,7 +1052,8 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     except Exception:
         return await query.answer("Invalid selection.", show_alert=True)
 
-    if req_user_id != 0 and query.from_user.id != req_user_id:
+    caller_id = query.from_user.id if query.from_user else 0
+    if req_user_id != 0 and caller_id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
@@ -1106,7 +1105,8 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
     except Exception:
         return await query.answer("Invalid action.", show_alert=True)
 
-    if req_user_id != 0 and query.from_user.id != req_user_id:
+    caller_id = query.from_user.id if query.from_user else 0
+    if req_user_id != 0 and caller_id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
@@ -1130,7 +1130,8 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     except Exception:
         return await query.answer("Invalid selection.", show_alert=True)
 
-    if req_user_id != 0 and query.from_user.id != req_user_id:
+    caller_id = query.from_user.id if query.from_user else 0
+    if req_user_id != 0 and caller_id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
@@ -1181,13 +1182,14 @@ async def give_filter(client, message):
             await message.react(emoji=random.choice(REACTIONS), big=True)
         except Exception:
             await message.react(emoji="⚡️", big=True)
-    await mdb.update_top_messages(message.from_user.id, message.text)
+    if message.from_user:
+        await mdb.update_top_messages(message.from_user.id, message.text)
     if message.chat.id != SUPPORT_CHAT_ID:
         settings = await get_settings(message.chat.id)
         try:
             if settings['auto_ffilter']:
                 if re.search(r'https?://\S+|www\.\S+|t\.me/\S+', message.text):
-                    if await is_check_admin(client, message.chat.id, message.from_user.id):
+                    if message.from_user and await is_check_admin(client, message.chat.id, message.from_user.id):
                         return
                     return await message.delete()
                 await auto_filter(client, message)
@@ -1214,17 +1216,18 @@ async def give_filter(client, message):
 async def pm_text(bot, message):
     bot_id = bot.me.id
     content = message.text
-    user = message.from_user.first_name
-    user_id = message.from_user.id
+    user = message.from_user.first_name if message.from_user else "Member"
+    user_id = message.from_user.id if message.from_user else 0
     if EMOJI_MODE:
         try:
             await message.react(emoji=random.choice(REACTIONS), big=True)
         except Exception:
             await message.react(emoji="⚡️", big=True)
-    if content.startswith(("#")):
+    if content.startswith("#"):
         return
     try:
-        await mdb.update_top_messages(user_id, content)
+        if user_id:
+            await mdb.update_top_messages(user_id, content)
         pm_search = await db.pm_search_status(bot_id)
         if pm_search:
             await auto_filter(bot, message)
@@ -1279,8 +1282,9 @@ async def refercall(bot, query):
 @Client.on_callback_query(filters.regex(r"^next"))
 async def next_page(bot, query):
     ident, req, key, offset = query.data.split("_")
-    if int(req) not in [query.from_user.id, 0]:
-        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    caller_id = query.from_user.id if query.from_user else 0
+    if int(req) not in [caller_id, 0]:
+        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
     try:
         offset = int(offset)
     except Exception:
@@ -1290,7 +1294,7 @@ async def next_page(bot, query):
     else:
         search = FRESH.get(key)
     if not search:
-        await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
         return
 
     settings = await get_settings(query.message.chat.id) or {}
@@ -1313,7 +1317,7 @@ async def next_page(bot, query):
             search,
             offset=offset,
             settings=settings,
-            cache_key=f"{key}:{search}",
+            cache_key=key,
             strict_season=strict_season,
         )
 
@@ -1321,7 +1325,8 @@ async def next_page(bot, query):
         return
 
     temp.GETALL[key] = files
-    temp.SHORT[query.from_user.id] = query.message.chat.id
+    if caller_id:
+        temp.SHORT[caller_id] = query.message.chat.id
     btn = build_result_buttons(
         page_files=files,
         key=key,
@@ -1335,7 +1340,7 @@ async def next_page(bot, query):
     if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
-            first_name=query.from_user.first_name,
+            first_name=query.from_user.first_name if query.from_user else "Member",
             count=total,
             files=files,
             chat_id=query.message.chat.id,
@@ -1368,8 +1373,9 @@ async def next_page(bot, query):
 @Client.on_callback_query(filters.regex(r"^spol"))
 async def advantage_spoll_choker(bot, query):
     _, id, user = query.data.split('#')
-    if int(user) != 0 and query.from_user.id != int(user):
-        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    caller_id = query.from_user.id if query.from_user else 0
+    if int(user) != 0 and caller_id != int(user):
+        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
     movies = await get_posterx(id, id=True) if TMDB_ON_SEARCH else await get_poster(id, id=True)
     movie = movies.get('title')
     movie = re.sub(r"[:-]", " ", movie)
@@ -1409,7 +1415,7 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
     _, key = query.data.split("#")
     base_search = (FRESH.get(key) or "").replace(" ", "_")
     if not base_search:
-        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
 
     btn = []
     for i in range(0, len(QUALITIES), 2):
@@ -1441,11 +1447,11 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     base_search = (FRESH.get(key) or BUTTONS.get(key) or "").replace("_", " ").strip()
     if not base_search and not temp.GETALL.get(key):
         return await query.answer(
-            script.OLD_ALRT_TXT.format(query.from_user.first_name),
+            script.OLD_ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"),
             show_alert=True
         )
 
-    req = query.from_user.id
+    req = query.from_user.id if query.from_user else 0
     chat_id = query.message.chat.id
 
     try:
@@ -1488,7 +1494,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
             }
             search = clean_base
             files, n_offset, total_results = await get_ordered_page_files(
-                chat_id, search, 0, settings, cache_key=f"{key}:{search}", strict_season=strict_season
+                chat_id, search, 0, settings, cache_key=key, strict_season=strict_season
             )
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
@@ -1530,7 +1536,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
-            first_name=query.from_user.first_name,
+            first_name=query.from_user.first_name if query.from_user else "Member",
             count=total_results,
             files=files,
             chat_id=chat_id,
@@ -1580,7 +1586,7 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
     base_search = (FRESH.get(key) or "").replace(" ", "_")
     pool_files = list(temp.GETALL.get(key) or [])
     if not base_search and not pool_files:
-        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
 
     chat_id = query.message.chat.id
     search_txt = (BUTTONS.get(key) or FRESH.get(key) or "").replace("_", " ").strip()
@@ -1643,11 +1649,11 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     base_search = (FRESH.get(key) or BUTTONS.get(key) or "").replace("_", " ").strip()
     if not base_search and not temp.GETALL.get(key):
         return await query.answer(
-            script.OLD_ALRT_TXT.format(query.from_user.first_name),
+            script.OLD_ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"),
             show_alert=True
         )
 
-    req = query.from_user.id
+    req = query.from_user.id if query.from_user else 0
     chat_id = query.message.chat.id
 
     try:
@@ -1696,7 +1702,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
             }
             search = clean_base
             files, n_offset, total_results = await get_ordered_page_files(
-                chat_id, search, 0, settings, cache_key=f"{key}:{search}", strict_season=strict_season
+                chat_id, search, 0, settings, cache_key=key, strict_season=strict_season
             )
         if not files and temp.GETALL.get(key):
             files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
@@ -1737,7 +1743,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     if not settings.get("button", True):
         cap = build_result_caption(
             query=search,
-            first_name=query.from_user.first_name,
+            first_name=query.from_user.first_name if query.from_user else "Member",
             count=total_results,
             files=files,
             chat_id=chat_id,
@@ -1784,9 +1790,7 @@ async def seasons_cb_handler(client: Client, query: CallbackQuery):
     _, key = query.data.split("#")
     base_search = (FRESH.get(key) or "").replace(" ", "_")
     if not base_search and not temp.GETALL.get(key):
-        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-    req = query.from_user.id
-    offset = 0
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
     btn: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(SEASONS) - 1, 2):
         btn.append([
@@ -1811,7 +1815,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     _, season_tag, key = query.data.split("#")
     base_search = (FRESH.get(key) or BUTTONS.get(key) or "").replace("_", " ").strip()
     if not base_search and not temp.GETALL.get(key):
-        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
 
     try:
         if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
@@ -1820,7 +1824,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
         pass
 
     chat_id = query.message.chat.id
-    req = query.from_user.id
+    req = query.from_user.id if query.from_user else 0
     settings = await get_settings(chat_id) or {}
     season_tag = season_tag.lower()
     state = _get_active_filter_state(key)
@@ -1853,7 +1857,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
                 search_final,
                 offset=0,
                 settings=settings,
-                cache_key=f"{key}:{search_final}",
+                cache_key=key,
                 strict_season=current_season,
             )
         if not files and temp.GETALL.get(key):
@@ -1866,7 +1870,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
             search_final,
             offset=0,
             settings=settings,
-            cache_key=f"{key}:{search_final}",
+            cache_key=key,
             strict_season=season_number,
         )
         if not files:
@@ -1896,7 +1900,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     if not settings.get("button", True):
         cap = build_result_caption(
             query=search_final,
-            first_name=query.from_user.first_name,
+            first_name=query.from_user.first_name if query.from_user else "Member",
             count=total_results,
             files=files,
             chat_id=chat_id,
@@ -1938,8 +1942,9 @@ async def cb_handler(client: Client, query: CallbackQuery):
         try:
             user = query.message.reply_to_message.from_user.id
         except Exception:
-            user = query.from_user.id
-        if int(user) != 0 and query.from_user.id != int(user):
+            user = query.from_user.id if query.from_user else 0
+        caller_id = query.from_user.id if query.from_user else 0
+        if int(user) != 0 and caller_id != int(user):
             return await query.answer(script.NT_ALRT_TXT, show_alert=True)
         await query.answer("ᴛʜᴀɴᴋs ꜰᴏʀ ᴄʟᴏsᴇ 🙈")
         await query.message.delete()
@@ -1955,7 +1960,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.answer("ʙᴇᴄᴀᴜsᴇ ᴏғ ʟᴀɢᴛᴇ ғɪʟᴇs ɪɴ ᴅᴀᴛᴀʙᴀsᴇ,🙏\nɪᴛ ᴛᴀᴋᴇꜱ ʟɪᴛᴛʟᴇ ʙɪᴛ ᴛɪᴍᴇ", show_alert=True)
 
     elif query.data == "delallcancel":
-        userid = query.from_user.id
+        userid = query.from_user.id if query.from_user else 0
         chat_type = query.message.chat.type
         if chat_type == enums.ChatType.PRIVATE:
             await query.message.reply_to_message.delete()
@@ -1974,9 +1979,10 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     if query.data.startswith("file"):
         ident, file_id = query.data.split("#")
-        user = query.message.reply_to_message.from_user.id if query.message.reply_to_message else query.from_user.id
-        if int(user) != 0 and query.from_user.id != int(user):
-            return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+        user = query.message.reply_to_message.from_user.id if query.message.reply_to_message and query.message.reply_to_message.from_user else (query.from_user.id if query.from_user else 0)
+        caller_id = query.from_user.id if query.from_user else 0
+        if int(user) != 0 and caller_id != int(user):
+            return await query.answer(script.ALRT_TXT.format(query.from_user.first_name if query.from_user else "Member"), show_alert=True)
         await query.answer(url=f"https://t.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{file_id}")
 
     elif query.data.startswith("sendfiles"):
@@ -2078,7 +2084,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 print(f"Error In killfiledq -{e}")
                 await query.message.edit_text(f'Error: {e}')
             else:
-                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰʀᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
+                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
 
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
@@ -2154,7 +2160,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton("⚜️ Not Available In The Hindi ⚜️",
                                  callback_data=f"Not_Available_In_The_Hindi#{from_user}")
         ]]
-        if query.from_user.id in ADMINS:
+        if query.from_user and query.from_user.id in ADMINS:
             reply_markup = InlineKeyboardMarkup(btn)
             await query.message.edit_reply_markup(reply_markup)
             await query.answer("Hᴇʀᴇ ᴀʀᴇ ᴛʜᴇ ᴏᴘᴛɪᴏɴs !")
@@ -2171,7 +2177,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             [InlineKeyboardButton('ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ', url=link.invite_link),
              InlineKeyboardButton("ᴠɪᴇᴡ ꜱᴛᴀᴛᴜꜱ", url=f"{query.message.link}")]
         ]
-        if query.from_user.id in ADMINS:
+        if query.from_user and query.from_user.id in ADMINS:
             user = await client.get_users(from_user)
             reply_markup = InlineKeyboardMarkup(btn)
             content = query.message.text
@@ -2200,7 +2206,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ', url=link.invite_link),
             InlineKeyboardButton("ᴠɪᴇᴡ ꜱᴛᴀᴛᴜꜱ", url=f"{query.message.link}")
         ]]
-        if query.from_user.id in ADMINS:
+        if query.from_user and query.from_user.id in ADMINS:
             user = await client.get_users(from_user)
             reply_markup = InlineKeyboardMarkup(btn)
             content = query.message.text
@@ -2242,7 +2248,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ', url=link.invite_link),
             InlineKeyboardButton("ᴠɪᴇᴡ ꜱᴛᴀᴛᴜꜱ", url=f"{query.message.link}")
         ]]
-        if query.from_user.id in ADMINS:
+        if query.from_user and query.from_user.id in ADMINS:
             user = await client.get_users(from_user)
             reply_markup = InlineKeyboardMarkup(btn)
             content = query.message.text
@@ -2284,7 +2290,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ', url=link.invite_link),
             InlineKeyboardButton("ᴠɪᴇᴡ ꜱᴛᴀᴛᴜꜱ", url=f"{query.message.link}")
         ]]
-        if query.from_user.id in ADMINS:
+        if query.from_user and query.from_user.id in ADMINS:
             user = await client.get_users(from_user)
             reply_markup = InlineKeyboardMarkup(btn)
             content = query.message.text
@@ -2328,7 +2334,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         ], [
             InlineKeyboardButton("🔍 ꜱᴇᴀʀᴄʜ ʜᴇʀᴇ 🔎", url=GRP_LNK)
         ]]
-        if query.from_user.id in ADMINS:
+        if query.from_user and query.from_user.id in ADMINS:
             user = await client.get_users(from_user)
             reply_markup = InlineKeyboardMarkup(btn)
             content = query.message.text
@@ -2374,7 +2380,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         ], [
             InlineKeyboardButton("🔍 ꜱᴇᴀʀᴄʜ ʜᴇʀᴇ 🔎", url=GRP_LNK)
         ]]
-        if query.from_user.id in ADMINS:
+        if query.from_user and query.from_user.id in ADMINS:
             user = await client.get_users(from_user)
             reply_markup = InlineKeyboardMarkup(btn)
             content = query.message.text
@@ -2410,7 +2416,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("alalert"):
         ident, from_user = query.data.split("#")
-        if int(query.from_user.id) == int(from_user):
+        if query.from_user and int(query.from_user.id) == int(from_user):
             user = await client.get_users(from_user)
             await query.answer(
                 f"Hᴇʏ {user.first_name}, Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ Aʟʀᴇᴀᴅʏ Aᴠᴀɪʟᴀʙʟᴇ ✅",
@@ -2421,7 +2427,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("upalert"):
         ident, from_user = query.data.split("#")
-        if int(query.from_user.id) == int(from_user):
+        if query.from_user and int(query.from_user.id) == int(from_user):
             user = await client.get_users(from_user)
             await query.answer(
                 f"Hᴇʏ {user.first_name}, Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ Uᴘʟᴏᴀᴅᴇᴅ 🔼",
@@ -2432,7 +2438,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("unalert"):
         ident, from_user = query.data.split("#")
-        if int(query.from_user.id) == int(from_user):
+        if query.from_user and int(query.from_user.id) == int(from_user):
             user = await client.get_users(from_user)
             await query.answer(
                 f"Hᴇʏ {user.first_name}, Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️",
@@ -2443,7 +2449,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("hnalert"):
         ident, from_user = query.data.split("#")
-        if int(query.from_user.id) == int(from_user):
+        if query.from_user and int(query.from_user.id) == int(from_user):
             user = await client.get_users(from_user)
             await query.answer(
                 f"Hᴇʏ {user.first_name}, Tʜɪꜱ ɪꜱ Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ ɪɴ Hɪɴᴅɪ ❌",
@@ -2454,7 +2460,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("nralert"):
         ident, from_user = query.data.split("#")
-        if int(query.from_user.id) == int(from_user):
+        if query.from_user and int(query.from_user.id) == int(from_user):
             user = await client.get_users(from_user)
             await query.answer(
                 f"Hᴇʏ {user.first_name}, Tʜᴇ Mᴏᴠɪᴇ/ꜱʜᴏᴡ ɪꜱ Nᴏᴛ Rᴇʟᴇᴀꜱᴇᴅ Yᴇᴛ 🆕",
@@ -2465,7 +2471,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("wsalert"):
         ident, from_user = query.data.split("#")
-        if int(query.from_user.id) == int(from_user):
+        if query.from_user and int(query.from_user.id) == int(from_user):
             user = await client.get_users(from_user)
             await query.answer(
                 f"Hᴇʏ {user.first_name}, Yᴏᴜʀ Rᴇǫᴜᴇꜱᴛ ᴡᴀꜱ ʀᴇᴊᴇᴄᴛᴇᴅ ᴅᴜᴇ ᴛᴏ ᴡʀᴏɴɢ sᴘᴇʟʟɪɴɢ ❗",
@@ -2477,8 +2483,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif DreamxData.startswith("generate_stream_link"):
         _, file_id = DreamxData.split(":")
         try:
-            user_id = query.from_user.id
-            username = query.from_user.mention
+            user_id = query.from_user.id if query.from_user else 0
+            username = query.from_user.mention if query.from_user else "Member"
             log_msg = await client.send_cached_media(chat_id=BIN_CHANNEL, file_id=file_id)
             fileName = {quote_plus(get_name(log_msg))}
             dreamx_stream = f"{URL}watch/{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?hash={get_hash(log_msg)}"
@@ -2536,7 +2542,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
             _colored_button("Close", style="danger", callback_data="close_data"),
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        welcome_caption = _build_welcome_caption(query.from_user.mention)
+        mention = query.from_user.mention if query.from_user else "Member"
+        welcome_caption = _build_welcome_caption(mention)
 
         try:
             await client.edit_message_media(
@@ -2569,16 +2576,32 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('⇍ ʙᴀᴄᴋ ⇏', callback_data='about')
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id,
-            query.message.id,
-            InputMediaPhoto('https://graph.org/file/99eebf5dbe8a134f548e0.jpg')
-        )
-        await query.message.edit_text(
-            text=script.DREAMXBOTZ_DONATION.format(query.from_user.mention, QR_CODE, OWNER_UPI_ID),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        mention = query.from_user.mention if query.from_user else "Member"
+        donation_text = script.DREAMXBOTZ_DONATION.format(mention, QR_CODE, OWNER_UPI_ID)
+        try:
+            await client.edit_message_media(
+                query.message.chat.id,
+                query.message.id,
+                InputMediaPhoto('https://graph.org/file/99eebf5dbe8a134f548e0.jpg')
+            )
+        except Exception:
+            pass
+        try:
+            if query.message.photo and len(donation_text) <= 1024:
+                await query.message.edit_caption(
+                    caption=donation_text,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML
+                )
+            else:
+                await query.message.edit_text(
+                    text=donation_text,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML
+                )
+        except MessageNotModified:
+            pass
+        await query.answer()
 
     elif query.data == "help":
         buttons = [[
@@ -2607,7 +2630,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data == "give_trial":
         try:
-            user_id = query.from_user.id
+            user_id = query.from_user.id if query.from_user else 0
             has_free_trial = await db.check_trial_status(user_id)
             if has_free_trial:
                 await query.answer(
@@ -2650,7 +2673,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
         )
 
     elif query.data == "ref_point":
-        await query.answer(f'You Have: {referdb.get_refer_points(query.from_user.id)} Refferal points.', show_alert=True)
+        uid = query.from_user.id if query.from_user else 0
+        await query.answer(f'You Have: {referdb.get_refer_points(uid)} Refferal points.', show_alert=True)
 
     elif query.data == "disclaimer":
         btn = [[
@@ -2747,10 +2771,10 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.edit(text=f"ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ɢʀᴏᴜᴘ ꜱᴇᴛᴛɪɴɢꜱ ✅\nɢʀᴏᴜᴘ ɴᴀᴍᴇ - '{dreamx.title}'</b>⚙", reply_markup=InlineKeyboardMarkup(btn))
 
     elif query.data.startswith("removegrp"):
-        user_id = query.from_user.id
+        user_id = query.from_user.id if query.from_user else 0
         data = query.data
         grp_id = int(data.split("#")[1])
-        if not await is_check_admin(client, grp_id, query.from_user.id):
+        if not await is_check_admin(client, grp_id, user_id):
             return await query.answer(script.NT_ADMIN_ALRT_TXT, show_alert=True)
         await db.remove_group_connection(grp_id, user_id)
         await query.answer("Group removed from your connections.", show_alert=True)
@@ -2809,6 +2833,7 @@ async def auto_filter(
     try:
         if not spoll:
             message = msg
+            key = f"{message.chat.id}-{message.id}"
             if direct_search is not None and direct_files is not None:
                 search = direct_search
                 settings = await get_settings(message.chat.id) or {}
@@ -2847,13 +2872,12 @@ async def auto_filter(
                     except Exception:
                         settings = {}
 
-                    cache_key = f"{message.chat.id}:{message.id}:{search}"
                     files, offset, total_results = await get_ordered_page_files(
                         message.chat.id,
                         search,
                         offset=0,
                         settings=settings,
-                        cache_key=cache_key,
+                        cache_key=key,
                     )
 
                     if not files:
@@ -2873,16 +2897,17 @@ async def auto_filter(
                     return
         else:
             message = msg.message.reply_to_message
+            key = f"{message.chat.id}-{message.id}"
             search, files, offset, total_results = spoll
             settings = await get_settings(message.chat.id) or {}
             files = sort_episode_files(files)
             await msg.message.delete()
 
-        key = f"{message.chat.id}-{message.id}"
         _cache_set(FRESH, key, search)
         temp.GETALL[key] = files
-        temp.SHORT[message.from_user.id] = message.chat.id
         req_user_id = message.from_user.id if message.from_user else 0
+        if req_user_id:
+            temp.SHORT[req_user_id] = message.chat.id
 
         if base_pool_files:
             _cache_set(BASE_SEARCH_POOL_CACHE, key, list(base_pool_files))
@@ -2931,7 +2956,8 @@ async def auto_filter(
             button_mode=bool(settings.get('button', True)),
             start_index=1,
         )
-        temp.IMDB_CAP[message.from_user.id] = cap
+        if req_user_id:
+            temp.IMDB_CAP[req_user_id] = cap
 
         markup = InlineKeyboardMarkup(btn)
         sent = None
@@ -3008,5 +3034,5 @@ async def advantage_spell_chok(client, message):
 
     buttons.append([InlineKeyboardButton(
         text="🚫 ᴄʟᴏsᴇ 🚫", callback_data='close_data')])
-    d = await message.reply_text(text=script.CUDNT_FND.format(message.from_user.mention), reply_markup=InlineKeyboardMarkup(buttons))
+    d = await message.reply_text(text=script.CUDNT_FND.format(message.from_user.mention if message.from_user else "Member"), reply_markup=InlineKeyboardMarkup(buttons))
     asyncio.create_task(_delete_pair(d, message, 60))
