@@ -292,6 +292,16 @@ def simplify_search_query(raw_text: str) -> str:
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
 
+def _extract_quality_from_file(file) -> str | None:
+    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
+    qm = QUALITY_EXTRACT_RE.search(text)
+    if qm:
+        return qm.group(1).lower()
+    if re.search(r"\b(?:4k|uhd|2160p)\b", text, re.IGNORECASE):
+        return "4k"
+    return None
+
+
 def parse_file_entry(file) -> dict:
     raw = getattr(file, "file_name", None) or getattr(file, "caption", None) or ""
     raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
@@ -305,9 +315,7 @@ def parse_file_entry(file) -> dict:
         if s_val:
             season = int(s_val)
 
-    quality = None
-    if qm := QUALITY_EXTRACT_RE.search(raw):
-        quality = qm.group(1).lower()
+    quality = _extract_quality_from_file(file)
 
     year = ""
     if ym := re.search(r"\b((?:19|20)\d{2})\b", raw):
@@ -334,6 +342,19 @@ def parse_file_entry(file) -> dict:
         "season": season,
         "quality": quality,
     }
+
+
+def collect_entry_qualities(entry: dict) -> list[str]:
+    qualities = set(entry.get("qualities") or ())
+    for f in entry.get("files") or []:
+        q = _extract_quality_from_file(f)
+        if q:
+            qualities.add(q)
+    return sorted(
+        qualities,
+        key=lambda q: QUALITY_ORDER.index(q) if q in QUALITY_ORDER else 99,
+        reverse=True,
+    )
 
 
 def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]:
@@ -750,11 +771,8 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     entry = cached["entries"][idx]
 
     if entry["type"] == "series":
-        available_quals = sorted(
-            entry["qualities"],
-            key=lambda q: QUALITY_ORDER.index(q) if q in QUALITY_ORDER else 99,
-            reverse=True,
-        )
+        available_quals = collect_entry_qualities(entry)
+        entry["qualities"] = set(available_quals)
         buttons = [
             [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#{idx}#all#{req_user_id}")]
         ]
@@ -835,10 +853,10 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     else:
         filtered_files = [
             f for f in season_files
-            if (parse_file_entry(f).get("quality") or "").lower() == qual.lower()
+            if (_extract_quality_from_file(f) or "").lower() == qual.lower()
             or re.search(
                 rf"\b{re.escape(qual)}\b",
-                f"{getattr(f, 'file_name', '')} {getattr(f, 'caption', '')}",
+                f"{getattr(f, 'file_name', '') or ''} {getattr(f, 'caption', '') or ''}",
                 re.IGNORECASE,
             )
         ]
