@@ -120,7 +120,7 @@ MOVIE_AUTOPOST_TEXT = (
     "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
     "<b>_____________________________</b>\n\n"
     "⚡️<b>Available Now</b>\n"
-    "▶️<b>Watch It In VCL Player App</b>\n"
+    "▶️<b>Watch It In VLC Player App</b>\n"
     "👇<b>Get The F!les</b>"
 )
 
@@ -132,7 +132,7 @@ SERIES_AUTOPOST_TEXT = (
     "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
     "<b>_____________________________</b>\n\n"
     "⚡️<b>Available Now</b>\n"
-    "▶️<b>Watch It In VCL Player App</b>\n"
+    "▶️<b>Watch It In VLC Player App</b>\n"
     "👇<b>Get The F!les</b>"
 )
 
@@ -148,6 +148,22 @@ def _cache_set(cache: dict, key, value):
         oldest_key = next(iter(cache))
         cache.pop(oldest_key, None)
     cache[key] = value
+
+
+def _resolve_season_query(search: str, season_number: int) -> str:
+    try:
+        variations = generate_season_variations(search, season_number)
+    except Exception:
+        variations = None
+
+    if isinstance(variations, (list, tuple)):
+        for item in variations:
+            if isinstance(item, str) and item.strip():
+                return item.strip()
+    elif isinstance(variations, str) and variations.strip():
+        return variations.strip()
+
+    return f"{search} S{season_number:02d}".strip()
 
 
 def _resolve_delete_seconds() -> int:
@@ -1192,8 +1208,9 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
         pass
 
     _, key = query.data.split("#")
-    search = FRESH.get(key)
-    search = search.replace(' ', '_')
+    base_search = (FRESH.get(key) or "").replace(" ", "_")
+    if not base_search:
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
 
     btn = []
     for i in range(0, len(QUALITIES), 2):
@@ -1215,13 +1232,15 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
     ])
 
     await query.edit_message_reply_markup(InlineKeyboardMarkup(btn))
+    await query.answer()
 
 
 @Client.on_callback_query(filters.regex(r"^fq#"))
 async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     _, qual, key = query.data.split("#")
-    search = FRESH.get(key)
-    search = search.replace("_", " ")
+    base_search = (FRESH.get(key) or "").replace("_", " ").strip()
+    if not base_search:
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
@@ -1230,9 +1249,8 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
             return await query.answer(f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇǫᴜᴇꜱᴛ,\nʀᴇǫᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...", show_alert=True,)
     except Exception:
         pass
-    if qual != "homepage":
-        search = f"{search} {qual}"
-    BUTTONS[key] = search
+    search = f"{base_search} {qual}".strip() if qual != "homepage" else base_search
+    _cache_set(BUTTONS, key, search)
     settings = await get_settings(message.chat.id) or {}
     files, n_offset, total_results = await get_ordered_page_files(
         chat_id,
@@ -1292,8 +1310,9 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
         pass
 
     _, key = query.data.split("#")
-    search = FRESH.get(key)
-    search = search.replace(' ', '_')
+    base_search = (FRESH.get(key) or "").replace(" ", "_")
+    if not base_search:
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
 
     items = list(LANGUAGES.items())
     btn = []
@@ -1314,6 +1333,7 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
                callback_data=f"fl#homepage#{key}")])
 
     await query.edit_message_reply_markup(InlineKeyboardMarkup(btn))
+    await query.answer()
 
 
 @Client.on_callback_query(filters.regex(r"^fl#"))
@@ -1356,7 +1376,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=1)
         return
 
-    BUTTONS[key] = search
+    _cache_set(BUTTONS, key, search)
     temp.GETALL[key] = files
     btn = build_result_buttons(
         page_files=files,
@@ -1403,7 +1423,9 @@ async def seasons_cb_handler(client: Client, query: CallbackQuery):
     except Exception:
         pass
     _, key = query.data.split("#")
-    search = FRESH.get(key).replace(" ", "_")
+    base_search = (FRESH.get(key) or "").replace(" ", "_")
+    if not base_search:
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     req = query.from_user.id
     offset = 0
     btn: list[list[InlineKeyboardButton]] = []
@@ -1428,35 +1450,36 @@ async def seasons_cb_handler(client: Client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^fs#"))
 async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     _, season_tag, key = query.data.split("#")
-    search = FRESH.get(key).replace("_", " ")
-    season_tag = season_tag.lower()
-    if season_tag == "homepage":
-        search_final = search
-        query_input = search_final
-    else:
-        season_number = int(season_tag[1:])
-        query_input = generate_season_variations(search, season_number)
-        search_final = query_input[0] if query_input else search
+    base_search = (FRESH.get(key) or BUTTONS.get(key) or "").replace("_", " ").strip()
+    if not base_search:
+        return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
 
-    BUTTONS[key] = search_final
     try:
         if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
             return await query.answer("⚠️ Not your request", show_alert=True)
     except Exception:
         pass
 
+    season_tag = season_tag.lower()
+    if season_tag == "homepage":
+        search_final = base_search
+    else:
+        season_number = int(re.sub(r"\D+", "", season_tag) or "1")
+        search_final = _resolve_season_query(base_search, season_number)
+
+    _cache_set(BUTTONS, key, search_final)
+
     chat_id = query.message.chat.id
     req = query.from_user.id
     settings = await get_settings(chat_id) or {}
     files, n_offset, total_results = await get_ordered_page_files(
         chat_id,
-        query_input,
+        search_final,
         offset=0,
         settings=settings,
         cache_key=f"{key}:{search_final}",
     )
     if not files:
-        BUTTONS[key] = None
         return await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=True)
 
     temp.GETALL[key] = files
@@ -1758,13 +1781,13 @@ async def cb_handler(client: Client, query: CallbackQuery):
             try:
                 await client.send_message(
                     chat_id=int(from_user),
-                    text=f"<b>Hᴇʏ {user.mention},</b>\n\n<u>{content}</u> Hᴀs Bᴇᴇɴ Mᴀʀᴋᴇᴅ Aᴅ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ...💔\n\n#Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️",
+                    text=f"<b>Hᴇʏ {user.mention},</b>\n\n<u>{content}</u> Hᴀs Bᴇᴇɴ Mᴀʀᴋᴇᴅ ᴀs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ...💔\n\n#Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️",
                     reply_markup=InlineKeyboardMarkup(btn2)
                 )
             except UserIsBlocked:
                 await client.send_message(
                     chat_id=int(SUPPORT_CHAT_ID),
-                    text=f"<b>Hᴇʏ {user.mention},</b>\n\n<u>{content}</u> Hᴀs Bᴇᴇɴ Mᴀʀᴋᴇᴅ Aᴅ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ...💔\n\n#Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️\n\n<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small></b>",
+                    text=f"<b>Hᴇʏ {user.mention},</b>\n\n<u>{content}</u> Hᴀs Bᴇᴇɴ Mᴀʀᴋᴇᴅ ᴀs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ...💔\n\n#Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️\n\n<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small></b>",
                     reply_markup=InlineKeyboardMarkup(btn2)
                 )
 
@@ -1977,7 +2000,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                         f"<u>{content}</u> Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ ᴏᴜʀ ʙᴏᴛ'ꜱ ᴅᴀᴛᴀʙᴀꜱᴇ.\n"
                         f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                         f"#Aᴠᴀɪʟᴀʙʟᴇ 💗\n"
-                        f"<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small></i>"
+                        f"<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small>"
                     ),
                     reply_markup=InlineKeyboardMarkup(btn2)
                 )
@@ -2445,7 +2468,7 @@ async def auto_filter(client, msg, spoll=False, skip_picker=False, direct_search
             await msg.message.delete()
 
         key = f"{message.chat.id}-{message.id}"
-        FRESH[key] = search
+        _cache_set(FRESH, key, search)
         temp.GETALL[key] = files
         temp.SHORT[message.from_user.id] = message.chat.id
         req_user_id = message.from_user.id if message.from_user else 0
