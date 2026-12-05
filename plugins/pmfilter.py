@@ -579,10 +579,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     pool = all_files or files
     entries = build_search_entries(query_text, pool, limit=15)
-    if not entries:
-        return False
-
-    if len(entries) == 1 and entries[0]["type"] == "movie":
+    if len(entries) <= 1:
         return False
 
     user_id = message.from_user.id if message.from_user else 0
@@ -597,25 +594,12 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         },
     )
 
-    if len(entries) == 1 and entries[0]["type"] == "series":
-        entry = entries[0]
-        available_quals = collect_entry_qualities(entry)
-        entry["qualities"] = set(available_quals)
-        buttons = [
-            [InlineKeyboardButton(text="📁 All Episodes", callback_data=f"pickqual#{cache_key}#0#all#{user_id}")]
-        ]
-        for q in available_quals:
-            buttons.append([
-                InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#0#{q}#{user_id}")
-            ])
-        buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
-
-        await message.reply_text(
-            text=f"<b>{entry['label']} — choose quality</b>",
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=enums.ParseMode.HTML,
-        )
-        return True
+    await message.reply_text(
+        text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
+        reply_markup=build_entry_picker_markup(entries, cache_key, user_id),
+        parse_mode=enums.ParseMode.HTML,
+    )
+    return True
 
     await message.reply_text(
         text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
