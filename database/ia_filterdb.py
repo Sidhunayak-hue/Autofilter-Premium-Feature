@@ -1,62 +1,116 @@
+
 import logging
-from struct import pack
 import re
 import base64
-from pyrogram.file_id import FileId
-from typing import Dict, List
+import asyncio
+
+from struct import pack
+from datetime import datetime, timedelta
 from collections import defaultdict
+from typing import Dict, List
+
+from pyrogram.file_id import FileId
 from pymongo.errors import DuplicateKeyError
 from umongo import Instance, Document, fields
 from motor.motor_asyncio import AsyncIOMotorClient
 from marshmallow import ValidationError
+
 from info import *
 from utils import get_settings, save_group_settings
-from datetime import datetime, timedelta
-import asyncio
+
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
-# ---------------------------------------------------------
 
-# Global cache for DB size
-_db_stats_cache = {"timestamp": None, "primary_size": 0.0}
 
-# Primary DB
+# =========================================================
+# DATABASE CONNECTION
+# =========================================================
+
+_db_stats_cache = {
+    "timestamp": None,
+    "primary_size": 0.0
+}
+
 client = AsyncIOMotorClient(DATABASE_URI)
 db = client[DATABASE_NAME]
 instance = Instance.from_db(db)
 
-# secondary db
 client2 = AsyncIOMotorClient(DATABASE_URI2)
 db2 = client2[DATABASE_NAME]
 instance2 = Instance.from_db(db2)
 
+
+# =========================================================
+# LANGUAGE ALIASES
+# =========================================================
+
 REGIONAL_LANGUAGE_ALIASES = {
     "telugu": ["telugu", "tel"],
     "tel": ["telugu", "tel"],
+
     "tamil": ["tamil", "tam"],
     "tam": ["tamil", "tam"],
+
     "malayalam": ["malayalam", "mal"],
     "mal": ["malayalam", "mal"],
+
     "kannada": ["kannada", "kan"],
     "kan": ["kannada", "kan"],
+
     "hindi": ["hindi", "hin"],
     "hin": ["hindi", "hin"],
+
     "english": ["english", "eng"],
     "eng": ["english", "eng"],
 }
 
-SEARCH_NOISE_WORDS = {
-    "rarbg", "dub", "dubbed", "sub", "subs", "subtitle", "subtitles", "esub",
-    "sample", "mkv", "mp4", "avi", "aac", "ac3", "eac3", "dts", "hevc", "x264", "x265",
-    "hdcam", "hdtc", "camrip", "ts", "tc", "telesync", "dvdscr", "dvdrip", "predvd",
-    "webrip", "web-dl", "webdl", "tvrip", "hdtv", "bluray", "brrip", "bdrip", "hdrip",
-    "ofcl", "official", "full", "movie", "movies", "series", "with", "and", "in"
+
+# =========================================================
+# QUALITY ALIASES
+# =========================================================
+
+QUALITY_ALIASES = {
+    "480p": ["480p", "480"],
+    "720p": ["720p", "720"],
+    "1080p": ["1080p", "1080"],
+    "2160p": ["2160p", "2160", "4k", "uhd"],
+    "4k": ["4k", "2160p", "2160", "uhd"],
+    "uhd": ["uhd", "4k", "2160p", "2160"],
+    "fhd": ["fhd", "1080p", "1080", "full hd"],
+    "full hd": ["full hd", "fhd", "1080p", "1080"],
 }
 
 
+# =========================================================
+# SEARCH NOISE WORDS
+# =========================================================
+
+SEARCH_NOISE_WORDS = {
+    "rarbg", "dub", "dubbed", "sub", "subs",
+    "subtitle", "subtitles", "esub",
+    "sample", "mkv", "mp4", "avi",
+    "aac", "ac3", "eac3", "dts",
+    "hevc", "x264", "x265",
+    "hdcam", "hdtc", "camrip",
+    "ts", "tc", "telesync",
+    "dvdscr", "dvdrip", "predvd",
+    "webrip", "web-dl", "webdl",
+    "tvrip", "hdtv", "bluray",
+    "brrip", "bdrip", "hdrip",
+    "ofcl", "official", "movie",
+    "movies", "series", "with",
+    "and", "in"
+}
+
+
+# =========================================================
+# DATABASE DOCUMENTS
+# =========================================================
+
 @instance.register
 class Media(Document):
+
     file_id = fields.StrField(attribute="_id")
     file_ref = fields.StrField(allow_none=True)
     file_name = fields.StrField(required=True)
@@ -72,6 +126,7 @@ class Media(Document):
 
 @instance2.register
 class Media2(Document):
+
     file_id = fields.StrField(attribute="_id")
     file_ref = fields.StrField(allow_none=True)
     file_name = fields.StrField(required=True)
@@ -85,399 +140,891 @@ class Media2(Document):
         collection_name = COLLECTION_NAME
 
 
-async def check_db_size(db):
+# =========================================================
+# DATABASE SIZE
+# =========================================================
+
+async def check_db_size(database):
+
     try:
         now = datetime.utcnow()
-        cache_stale_by_time = _db_stats_cache["timestamp"] is None or (
-            now - _db_stats_cache["timestamp"] > timedelta(minutes=10)
+
+        cache_stale = (
+            _db_stats_cache["timestamp"] is None
+            or now - _db_stats_cache["timestamp"] > timedelta(minutes=10)
         )
-        refresh_if_size_threshold = _db_stats_cache["primary_size"] >= 10.0
-        if not cache_stale_by_time and not refresh_if_size_threshold:
+
+        if not cache_stale:
             return _db_stats_cache["primary_size"]
-        stats = await db.command("dbstats")
-        db_logical_size = stats["dataSize"]
-        db_index_size = stats["indexSize"]
-        db_logical_size_mb = db_logical_size / (1024 * 1024)
-        db_index_size_mb = db_index_size / (1024 * 1024)
-        db_size_mb = db_logical_size_mb + db_index_size_mb
-        _db_stats_cache["primary_size"] = db_size_mb
+
+        stats = await database.command("dbstats")
+
+        logical_size = stats.get("dataSize", 0)
+        index_size = stats.get("indexSize", 0)
+
+        size_mb = (logical_size + index_size) / (1024 * 1024)
+
+        _db_stats_cache["primary_size"] = size_mb
         _db_stats_cache["timestamp"] = now
-        return db_size_mb
-    except Exception as e:
-        print(f"Error Checking Database Size: {e}")
+
+        return size_mb
+
+    except Exception:
+        logger.exception("Error checking database size")
         return 0
 
 
-async def save_file(media):
-    """Save file in database, with detailed logging."""
-    file_id, file_ref = unpack_new_file_id(media.file_id)
-    file_name = re.sub(
-        r"[_\-\.#+$%^&*()!~`,;:\"'?/<>\[\]{}=|\\]", " ", str(media.file_name)
-    )
-    file_name = re.sub(r"\s+", " ", file_name).strip()
-    saveMedia = Media
-    target_db = "Primary"
-    if MULTIPLE_DB:
-        try:
-            exists = await Media.count_documents({"file_id": file_id}, limit=1)
-            if exists:
-                logger.info(f"[SKIP] '{file_name}' already in Primary DB.")
-                return False, 0
-            primary_db_size = await check_db_size(db)
-            if primary_db_size >= 407:
-                saveMedia = Media2
-                target_db = "Secondary"
-                logger.warning("Switching to Secondary DB due to size threshold.")
-        except Exception as e:
-            logger.error(
-                "Error during MULTIPLE_DB check; defaulting to primary DB.", exc_info=e
-            )
-    try:
-        record = saveMedia(
-            file_id=file_id,
-            file_ref=file_ref,
-            file_name=file_name,
-            file_size=media.file_size,
-            file_type=media.file_type,
-            mime_type=media.mime_type,
-            caption=(media.caption.html if media.caption and INDEX_CAPTION else None),
-        )
-    except ValidationError as e:
-        logger.exception(f"[VALIDATION ERROR] '{file_name}' → {e}")
-        return False, 2
-    try:
-        await record.commit()
-    except DuplicateKeyError:
-        logger.info(
-            f"[SKIP] DuplicateKey: '{file_name}' already exists in {target_db} DB."
-        )
-        return False, 0
-    except Exception as e:
-        logger.exception(
-            f"[ERROR] Failed commit of '{file_name}' to {target_db} DB.", exc_info=e
-        )
-        return False, 3
-    logger.info(f"[SUCCESS] '{file_name}' saved to {target_db} DB.")
-    return True, 1
-
-
-def _normalize_query_string(q: str) -> str:
-    s = (q or "").strip().lower()
-    s = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", s)
-    s = re.sub(r"[._\-:/\\()\[\]{}]+", " ", s)
-    tokens = [t for t in s.split() if t and t not in SEARCH_NOISE_WORDS]
-    return re.sub(r"\s+", " ", " ".join(tokens)).strip()
-
-
-def _word_regex_piece(word: str) -> str:
-    w = word.lower()
-    if w in REGIONAL_LANGUAGE_ALIASES:
-        alts = "|".join(re.escape(a) for a in REGIONAL_LANGUAGE_ALIASES[w])
-        return rf"(?<![a-z0-9])(?:{alts})(?![a-z0-9])"
-    if re.fullmatch(r"(?:19|20)\d{2}", w):
-        return rf"(?<![a-z0-9])\(?{re.escape(w)}\)?(?![a-z0-9])"
-    if len(w) <= 3:
-        # Short queries like 'kid' or 'kgf' match as whole tokens/prefixes rather than random substrings
-        return rf"(?<![a-z0-9]){re.escape(w)}[a-z0-9]*"
-    return rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])"
-
-
-def _build_query_regex(q: str):
-    cleaned = _normalize_query_string(q)
-    if not cleaned:
-        return None
-    words = cleaned.split()
-    sep = r"[\s._\-:/\\()\[\]{}+]*"
-    if len(words) == 1:
-        pattern = _word_regex_piece(words[0])
-    else:
-        pieces = [_word_regex_piece(w) for w in words]
-        pattern = sep.join(pieces)
-    return re.compile(pattern, flags=re.IGNORECASE)
-
-
-async def get_search_results(chat_id, query, file_type=None, max_results=None, offset=0, filter=False):
-    if chat_id is not None:
-        settings = await get_settings(int(chat_id))
-        if max_results is None:
-            try:
-                max_results = 10 if settings.get("max_btn") else int(MAX_B_TN)
-            except KeyError:
-                await save_group_settings(int(chat_id), "max_btn", True)
-                settings = await get_settings(int(chat_id))
-                max_results = 10 if settings.get("max_btn") else int(MAX_B_TN)
-
-    if isinstance(query, list):
-        compiled_list = []
-        for item in query:
-            if not item or not str(item).strip():
-                continue
-            r = _build_query_regex(str(item))
-            if r:
-                compiled_list.append(r)
-            else:
-                compiled_list.append(re.compile(re.escape(str(item).strip()), re.IGNORECASE))
-
-        if not compiled_list:
-            return [], "", 0
-
-        if USE_CAPTION_FILTER:
-            filter_mongo = {
-                "$or": (
-                    [{"file_name": r} for r in compiled_list]
-                    + [{"caption": r} for r in compiled_list]
-                )
-            }
-        else:
-            filter_mongo = {"$or": [{"file_name": r} for r in compiled_list]}
-    else:
-        query = (query or "").strip()
-        if not query:
-            return [], "", 0
-
-        try:
-            regex = _build_query_regex(query)
-            if regex is None:
-                return [], "", 0
-        except re.error:
-            return [], "", 0
-
-        if USE_CAPTION_FILTER:
-            filter_mongo = {"$or": [{"file_name": regex}, {"caption": regex}]}
-        else:
-            filter_mongo = {"file_name": regex}
-
-    if file_type:
-        filter_mongo["file_type"] = file_type
-
-    if ULTRA_FAST_MODE:
-        limit = max_results + 1
-        find_tasks = [Media.find(filter_mongo).sort("$natural", -1).skip(offset).limit(limit).to_list(length=limit)]
-        if MULTIPLE_DB:
-            find_tasks.append(Media2.find(filter_mongo).sort("$natural", -1).skip(offset).limit(limit).to_list(length=limit))
-
-        results = await asyncio.gather(*find_tasks)
-        files = results[0]
-        if MULTIPLE_DB and len(results) > 1:
-            files.extend(results[1])
-
-        files = files[:limit]
-
-        has_next_page = len(files) > max_results
-        if has_next_page:
-            files = files[:-1]
-
-        next_offset = offset + len(files) if has_next_page else ""
-        total_results = offset + len(files) + (1 if has_next_page else 0)
-    else:
-        count_tasks = [Media.count_documents(filter_mongo)]
-        find_tasks = [Media.find(filter_mongo).sort("$natural", -1).skip(offset).limit(max_results).to_list(length=max_results)]
-
-        if MULTIPLE_DB:
-            count_tasks.append(Media2.count_documents(filter_mongo))
-            find_tasks.append(Media2.find(filter_mongo).sort("$natural", -1).skip(offset).limit(max_results).to_list(length=max_results))
-
-        count_results, find_results = await asyncio.gather(
-            asyncio.gather(*count_tasks),
-            asyncio.gather(*find_tasks)
-        )
-
-        total_results = sum(count_results)
-        files = find_results[0]
-        if MULTIPLE_DB and len(find_results) > 1:
-            files.extend(find_results[1])
-
-        files = files[:max_results]
-
-        next_offset = offset + len(files)
-        if next_offset >= total_results:
-            next_offset = ""
-
-    return files, next_offset, total_results
-
-
-async def get_bad_files(query, file_type=None):
-    query = query.strip()
-    if not query:
-        raw_pattern = '.'
-    elif ' ' not in query:
-        raw_pattern = r"(\b|[\.\+\-_])" + query + r"(\b|[\.\+\-_])"
-    else:
-        raw_pattern = query.replace(" ", r".*[\s\.\+\-_()]")
-    try:
-        regex = re.compile(raw_pattern, flags=re.IGNORECASE)
-    except Exception:
-        return []
-    if USE_CAPTION_FILTER:
-        filter = {'$or': [{'file_name': regex}, {'caption': regex}]}
-    else:
-        filter = {'file_name': regex}
-    if file_type:
-        filter['file_type'] = file_type
-    cursor1 = Media.find(filter).sort('$natural', -1)
-    files1 = await cursor1.to_list(length=(await Media.count_documents(filter)))
-    if MULTIPLE_DB:
-        cursor2 = Media2.find(filter).sort('$natural', -1)
-        files2 = await cursor2.to_list(length=(await Media2.count_documents(filter)))
-        files = files1 + files2
-    else:
-        files = files1
-    total_results = len(files)
-    return files, total_results
-
-
-async def get_file_details(query):
-    filter = {"file_id": query}
-
-    tasks = [Media.find(filter).to_list(length=1)]
-    if MULTIPLE_DB:
-        tasks.append(Media2.find(filter).to_list(length=1))
-
-    results = await asyncio.gather(*tasks)
-
-    for filedetails in results:
-        if filedetails:
-            return filedetails
-
-    return []
-
+# =========================================================
+# FILE ID FUNCTIONS
+# =========================================================
 
 def encode_file_id(s: bytes) -> str:
-    r = b""
-    n = 0
-    for i in s + bytes([22]) + bytes([4]):
-        if i == 0:
-            n += 1
-        else:
-            if n:
-                r += b"\x00" + bytes([n])
-                n = 0
 
-            r += bytes([i])
-    return base64.urlsafe_b64encode(r).decode().rstrip("=")
+    result = b""
+    zero_count = 0
+
+    for byte in s + bytes([22]) + bytes([4]):
+
+        if byte == 0:
+            zero_count += 1
+
+        else:
+            if zero_count:
+                result += b"\x00" + bytes([zero_count])
+                zero_count = 0
+
+            result += bytes([byte])
+
+    return base64.urlsafe_b64encode(result).decode().rstrip("=")
 
 
 def encode_file_ref(file_ref: bytes) -> str:
+
     return base64.urlsafe_b64encode(file_ref).decode().rstrip("=")
 
 
 def unpack_new_file_id(new_file_id):
-    """Return file_id, file_ref"""
+
     decoded = FileId.decode(new_file_id)
+
     file_id = encode_file_id(
         pack(
             "<iiqq",
             int(decoded.file_type),
             decoded.dc_id,
             decoded.media_id,
-            decoded.access_hash,
+            decoded.access_hash
         )
     )
+
     file_ref = encode_file_ref(decoded.file_reference)
+
     return file_id, file_ref
 
 
-async def dreamxbotz_fetch_media(limit: int) -> List[dict]:
+# =========================================================
+# SAVE FILE
+# =========================================================
+
+async def save_file(media):
+
+    """Save Telegram media with filename and optional caption."""
+
     try:
+
+        file_id, file_ref = unpack_new_file_id(media.file_id)
+
+        file_name = re.sub(
+            r"[_\-\.#+$%^&*()!~`,;:\"'?/<>\[\]{}=|\\]",
+            " ",
+            str(media.file_name)
+        )
+
+        file_name = re.sub(r"\s+", " ", file_name).strip()
+
+        save_media = Media
+        target_db = "Primary"
+
         if MULTIPLE_DB:
-            db_size = await check_db_size(Media)
+
+            try:
+
+                exists = await Media.count_documents(
+                    {"file_id": file_id},
+                    limit=1
+                )
+
+                if exists:
+                    logger.info(
+                        f"[SKIP] '{file_name}' already in Primary DB."
+                    )
+                    return False, 0
+
+                primary_size = await check_db_size(db)
+
+                if primary_size >= 407:
+                    save_media = Media2
+                    target_db = "Secondary"
+
+                    logger.warning(
+                        "Switching to Secondary DB."
+                    )
+
+            except Exception:
+                logger.exception(
+                    "Multiple DB check failed."
+                )
+
+        caption = None
+
+        if media.caption and INDEX_CAPTION:
+            try:
+                caption = media.caption.html
+            except Exception:
+                caption = str(media.caption)
+
+        record = save_media(
+            file_id=file_id,
+            file_ref=file_ref,
+            file_name=file_name,
+            file_size=media.file_size,
+            file_type=media.file_type,
+            mime_type=media.mime_type,
+            caption=caption
+        )
+
+        try:
+
+            await record.commit()
+
+        except DuplicateKeyError:
+
+            logger.info(
+                f"[SKIP] Duplicate file: '{file_name}'."
+            )
+            return False, 0
+
+        except Exception:
+
+            logger.exception(
+                f"[ERROR] Failed saving '{file_name}'."
+            )
+            return False, 3
+
+        logger.info(
+            f"[SUCCESS] '{file_name}' saved to {target_db} DB."
+        )
+
+        return True, 1
+
+    except ValidationError:
+
+        logger.exception("File validation failed.")
+        return False, 2
+
+    except Exception:
+
+        logger.exception("Unexpected error while saving file.")
+        return False, 3
+
+
+# =========================================================
+# QUERY NORMALIZATION
+# =========================================================
+
+def _normalize_query_string(query: str) -> str:
+
+    text = (query or "").strip().lower()
+
+    text = re.sub(
+        r"\(((?:19|20)\d{2})\)",
+        r" \1 ",
+        text
+    )
+
+    text = re.sub(
+        r"[._\-:/\\()\[\]{}+]+",
+        " ",
+        text
+    )
+
+    tokens = [
+        token
+        for token in text.split()
+        if token and token not in SEARCH_NOISE_WORDS
+    ]
+
+    return " ".join(tokens).strip()
+
+
+# =========================================================
+# QUALITY AND LANGUAGE REGEX
+# =========================================================
+
+def _word_regex_piece(word: str) -> str:
+
+    word = word.lower()
+
+    if word in REGIONAL_LANGUAGE_ALIASES:
+
+        aliases = "|".join(
+            re.escape(alias)
+            for alias in REGIONAL_LANGUAGE_ALIASES[word]
+        )
+
+        return (
+            rf"(?<![a-z0-9])"
+            rf"(?:{aliases})"
+            rf"(?![a-z0-9])"
+        )
+
+    if word in QUALITY_ALIASES:
+
+        aliases = "|".join(
+            re.escape(alias)
+            for alias in sorted(
+                QUALITY_ALIASES[word],
+                key=len,
+                reverse=True
+            )
+        )
+
+        return (
+            rf"(?<![a-z0-9])"
+            rf"(?:{aliases})"
+            rf"(?![a-z0-9])"
+        )
+
+    if re.fullmatch(r"(?:19|20)\d{2}", word):
+
+        return (
+            rf"(?<![a-z0-9])"
+            rf"\(?{re.escape(word)}\)?"
+            rf"(?![a-z0-9])"
+        )
+
+    if len(word) <= 3:
+
+        return (
+            rf"(?<![a-z0-9])"
+            rf"{re.escape(word)}"
+            rf"[a-z0-9]*"
+        )
+
+    return (
+        rf"(?<![a-z0-9])"
+        rf"{re.escape(word)}"
+        rf"(?![a-z0-9])"
+    )
+
+
+def _build_query_regex(query: str):
+
+    raw = (query or "").strip().lower()
+
+    if not raw:
+        return None
+
+    raw_normalized = re.sub(
+        r"[._\-:/\\()\[\]{}+]+",
+        " ",
+        raw
+    )
+
+    raw_normalized = re.sub(
+        r"\s+",
+        " ",
+        raw_normalized
+    ).strip()
+
+    # Preserve complete quality names such as Full HD.
+    if raw_normalized in QUALITY_ALIASES:
+        words = [raw_normalized]
+
+    else:
+        cleaned = _normalize_query_string(query)
+
+        if not cleaned:
+            return None
+
+        words = cleaned.split()
+
+    pieces = []
+
+    for word in words:
+
+        if word in QUALITY_ALIASES:
+            pieces.append(_word_regex_piece(word))
+        else:
+            pieces.append(_word_regex_piece(word))
+
+    separator = r"[\s._\-:/\\()\[\]{}+]*"
+
+    pattern = separator.join(pieces)
+
+    return re.compile(
+        pattern,
+        flags=re.IGNORECASE
+    )
+
+
+# =========================================================
+# BUILD DATABASE FILTER
+# =========================================================
+
+def _build_database_filter(query, file_type=None):
+
+    if isinstance(query, list):
+
+        compiled = []
+
+        for item in query:
+
+            if not item:
+                continue
+
+            regex = _build_query_regex(str(item))
+
+            if regex:
+                compiled.append(regex)
+
+        if not compiled:
+            return None
+
+        conditions = [
+            {"file_name": regex}
+            for regex in compiled
+        ]
+
+        if USE_CAPTION_FILTER:
+            conditions.extend(
+                {"caption": regex}
+                for regex in compiled
+            )
+
+        mongo_filter = {
+            "$or": conditions
+        }
+
+    else:
+
+        regex = _build_query_regex(str(query or ""))
+
+        if regex is None:
+            return None
+
+        if USE_CAPTION_FILTER:
+
+            mongo_filter = {
+                "$or": [
+                    {"file_name": regex},
+                    {"caption": regex}
+                ]
+            }
+
+        else:
+
+            mongo_filter = {
+                "file_name": regex
+            }
+
+    if file_type:
+        mongo_filter["file_type"] = file_type
+
+    return mongo_filter
+
+
+# =========================================================
+# SEARCH RESULTS
+# =========================================================
+
+async def get_search_results(
+    chat_id,
+    query,
+    file_type=None,
+    max_results=None,
+    offset=0,
+    filter=False
+):
+
+    try:
+
+        if max_results is None:
+
+            if chat_id is not None:
+
+                settings = await get_settings(int(chat_id))
+
+                if settings is None:
+                    settings = {}
+
+                if "max_btn" not in settings:
+
+                    await save_group_settings(
+                        int(chat_id),
+                        "max_btn",
+                        True
+                    )
+
+                    settings = await get_settings(int(chat_id))
+
+                max_results = (
+                    10 if settings.get("max_btn")
+                    else int(MAX_B_TN)
+                )
+
+            else:
+
+                max_results = int(MAX_B_TN)
+
+        max_results = max(1, int(max_results))
+        offset = max(0, int(offset))
+
+        mongo_filter = _build_database_filter(
+            query,
+            file_type
+        )
+
+        if not mongo_filter:
+            return [], "", 0
+
+        # -------------------------------------------------
+        # ULTRA FAST MODE
+        # -------------------------------------------------
+
+        if ULTRA_FAST_MODE:
+
+            limit = max_results + 1
+
+            tasks = [
+                Media.find(mongo_filter)
+                .sort("$natural", -1)
+                .skip(offset)
+                .limit(limit)
+                .to_list(length=limit)
+            ]
+
+            if MULTIPLE_DB:
+
+                tasks.append(
+                    Media2.find(mongo_filter)
+                    .sort("$natural", -1)
+                    .skip(offset)
+                    .limit(limit)
+                    .to_list(length=limit)
+                )
+
+            results = await asyncio.gather(*tasks)
+
+            files = results[0]
+
+            if MULTIPLE_DB:
+                files.extend(results[1])
+
+            files = files[:limit]
+
+            has_next_page = len(files) > max_results
+
+            if has_next_page:
+                files = files[:max_results]
+                next_offset = offset + len(files)
+            else:
+                next_offset = ""
+
+            total_results = (
+                offset + len(files) + (1 if has_next_page else 0)
+            )
+
+        # -------------------------------------------------
+        # NORMAL MODE
+        # -------------------------------------------------
+
+        else:
+
+            count_tasks = [
+                Media.count_documents(mongo_filter)
+            ]
+
+            find_tasks = [
+                Media.find(mongo_filter)
+                .sort("$natural", -1)
+                .skip(offset)
+                .limit(max_results)
+                .to_list(length=max_results)
+            ]
+
+            if MULTIPLE_DB:
+
+                count_tasks.append(
+                    Media2.count_documents(mongo_filter)
+                )
+
+                find_tasks.append(
+                    Media2.find(mongo_filter)
+                    .sort("$natural", -1)
+                    .skip(offset)
+                    .limit(max_results)
+                    .to_list(length=max_results)
+                )
+
+            count_results, find_results = await asyncio.gather(
+                asyncio.gather(*count_tasks),
+                asyncio.gather(*find_tasks)
+            )
+
+            total_results = sum(count_results)
+
+            files = find_results[0]
+
+            if MULTIPLE_DB:
+                files.extend(find_results[1])
+
+            files = files[:max_results]
+
+            next_offset = offset + len(files)
+
+            if next_offset >= total_results:
+                next_offset = ""
+
+        return files, next_offset, total_results
+
+    except Exception:
+
+        logger.exception(
+            "Error while searching database."
+        )
+
+        return [], "", 0
+
+
+# =========================================================
+# BAD FILE SEARCH
+# =========================================================
+
+async def get_bad_files(query, file_type=None):
+
+    query = (query or "").strip()
+
+    if not query:
+        raw_pattern = "."
+
+    elif " " not in query:
+
+        raw_pattern = (
+            r"(\b|[\.\+\-_])"
+            + re.escape(query)
+            + r"(\b|[\.\+\-_])"
+        )
+
+    else:
+
+        raw_pattern = re.escape(query).replace(
+            r"\ ",
+            r".*[\s\.\+\-_()]"
+        )
+
+    try:
+
+        regex = re.compile(
+            raw_pattern,
+            flags=re.IGNORECASE
+        )
+
+    except Exception:
+
+        return [], 0
+
+    if USE_CAPTION_FILTER:
+
+        mongo_filter = {
+            "$or": [
+                {"file_name": regex},
+                {"caption": regex}
+            ]
+        }
+
+    else:
+
+        mongo_filter = {
+            "file_name": regex
+        }
+
+    if file_type:
+        mongo_filter["file_type"] = file_type
+
+    files1 = await Media.find(
+        mongo_filter
+    ).sort(
+        "$natural", -1
+    ).to_list(
+        length=await Media.count_documents(mongo_filter)
+    )
+
+    files = files1
+
+    if MULTIPLE_DB:
+
+        files2 = await Media2.find(
+            mongo_filter
+        ).sort(
+            "$natural", -1
+        ).to_list(
+            length=await Media2.count_documents(mongo_filter)
+        )
+
+        files.extend(files2)
+
+    return files, len(files)
+
+
+# =========================================================
+# GET FILE DETAILS
+# =========================================================
+
+async def get_file_details(query):
+
+    mongo_filter = {
+        "file_id": query
+    }
+
+    tasks = [
+        Media.find(mongo_filter).to_list(length=1)
+    ]
+
+    if MULTIPLE_DB:
+
+        tasks.append(
+            Media2.find(mongo_filter).to_list(length=1)
+        )
+
+    results = await asyncio.gather(*tasks)
+
+    for file_details in results:
+
+        if file_details:
+            return file_details
+
+    return []
+
+
+# =========================================================
+# FETCH MEDIA
+# =========================================================
+
+async def dreamxbotz_fetch_media(limit: int) -> List[dict]:
+
+    try:
+
+        if MULTIPLE_DB:
+
+            db_size = await check_db_size(db)
+
             if db_size > 407:
-                cursor = Media2.find().sort("$natural", -1).limit(limit)
-                files = await cursor.to_list(length=limit)
-                return files
-        cursor = Media.find().sort("$natural", -1).limit(limit)
-        files = await cursor.to_list(length=limit)
-        return files
-    except Exception as e:
-        logger.error(f"Error in dreamxbotz_fetch_media: {e}")
+
+                cursor = Media2.find().sort(
+                    "$natural", -1
+                ).limit(limit)
+
+                return await cursor.to_list(length=limit)
+
+        cursor = Media.find().sort(
+            "$natural", -1
+        ).limit(limit)
+
+        return await cursor.to_list(length=limit)
+
+    except Exception:
+
+        logger.exception(
+            "Error in dreamxbotz_fetch_media."
+        )
+
         return []
 
 
-async def dreamxbotz_clean_title(filename: str, is_series: bool = False) -> str:
+# =========================================================
+# CLEAN MOVIE TITLE
+# =========================================================
+
+async def dreamxbotz_clean_title(
+    filename: str,
+    is_series: bool = False
+) -> str:
+
     try:
-        year_match = re.search(r"^(.*?(\d{4}|\(\d{4}\)))", filename, re.IGNORECASE)
+
+        year_match = re.search(
+            r"^(.*?(\d{4}|\(\d{4}\)))",
+            filename,
+            re.IGNORECASE
+        )
+
         if year_match:
-            title = year_match.group(1).replace("(", "").replace(")", "")
-            return (
-                re.sub(
-                    r"(?:@[^ \n\r\t.,:;!?()\[\]{}<>\\\/\"'=_%]+|[._\-\[\]@()]+)",
-                    " ",
-                    title,
-                )
-                .strip()
-                .title()
-            )
+
+            title = year_match.group(1).replace(
+                "(", ""
+            ).replace(")", "")
+
+            return re.sub(
+                r"(?:@[^ \n\r\t.,:;!?()\[\]{}<>\\\/\"'=_%]+|[._\-\[\]@()]+)",
+                " ",
+                title
+            ).strip().title()
+
         if is_series:
+
             season_match = re.search(
                 r"(.*?)(?:S(\d{1,2})|Season\s*(\d+)|Season(\d+))(?:\s*Combined)?",
                 filename,
-                re.IGNORECASE,
+                re.IGNORECASE
             )
+
             if season_match:
+
                 title = season_match.group(1).strip()
+
                 season = (
                     season_match.group(2)
                     or season_match.group(3)
                     or season_match.group(4)
                 )
-                title = (
-                    re.sub(
-                        r"(?:@[^ \n\r\t.,:;!?()\[\]{}<>\\\/\"'=_%]+|[._\-\[\]@()]+)",
-                        " ",
-                        title,
-                    )
-                    .strip()
-                    .title()
-                )
+
+                title = re.sub(
+                    r"(?:@[^ \n\r\t.,:;!?()\[\]{}<>\\\/\"'=_%]+|[._\-\[\]@()]+)",
+                    " ",
+                    title
+                ).strip().title()
+
                 return f"{title} S{int(season):02}"
-        title = filename
-        return (
-            re.sub(
-                r"(?:@[^ \n\r\t.,:;!?()\[\]{}<>\\\/\"'=_%]+|[._\-\[\]@()]+)", " ", title
-            )
-            .strip()
-            .title()
+
+        return re.sub(
+            r"(?:@[^ \n\r\t.,:;!?()\[\]{}<>\\\/\"'=_%]+|[._\-\[\]@()]+)",
+            " ",
+            filename
+        ).strip().title()
+
+    except Exception:
+
+        logger.exception(
+            "Error in dreamxbotz_clean_title."
         )
-    except Exception as e:
-        logger.error(f"Error in truncate_title: {e}")
+
         return filename
 
 
-async def dreamxbotz_get_movies(limit: int = 20) -> List[str]:
+# =========================================================
+# GET MOVIES
+# =========================================================
+
+async def dreamxbotz_get_movies(
+    limit: int = 20
+) -> List[str]:
+
     try:
+
         cursor = await dreamxbotz_fetch_media(limit * 2)
+
         results = set()
-        pattern = r"(?:s\d{1,2}|season\s*\d+|season\d+)(?:\s*combined)?(?:e\d{1,2}|episode\s*\d+)?\b"
+
+        pattern = (
+            r"(?:s\d{1,2}|season\s*\d+|season\d+)"
+            r"(?:\s*combined)?"
+            r"(?:e\d{1,2}|episode\s*\d+)?\b"
+        )
+
         for file in cursor:
-            file_name = getattr(file, "file_name", "")
-            if not re.search(pattern, file_name, re.IGNORECASE):
-                title = await dreamxbotz_clean_title(file_name)
+
+            file_name = getattr(
+                file,
+                "file_name",
+                ""
+            )
+
+            if not re.search(
+                pattern,
+                file_name,
+                re.IGNORECASE
+            ):
+
+                title = await dreamxbotz_clean_title(
+                    file_name
+                )
+
                 results.add(title)
+
             if len(results) >= limit:
                 break
-        return sorted(list(results))[:limit]
-    except Exception as e:
-        logger.error(f"Error in dreamxbotz_get_movies: {e}")
+
+        return sorted(results)[:limit]
+
+    except Exception:
+
+        logger.exception(
+            "Error in dreamxbotz_get_movies."
+        )
+
         return []
 
 
-async def dreamxbotz_get_series(limit: int = 30) -> Dict[str, List[int]]:
+# =========================================================
+# GET SERIES
+# =========================================================
+
+async def dreamxbotz_get_series(
+    limit: int = 30
+) -> Dict[str, List[int]]:
+
     try:
+
         cursor = await dreamxbotz_fetch_media(limit * 5)
+
         grouped = defaultdict(list)
-        pattern = r"(.*?)(?:S(\d{1,2})|Season\s*(\d+)|Season(\d+))(?:\s*Combined)?(?:E(\d{1,2})|Episode\s*(\d+))?\b"
+
+        pattern = (
+            r"(.*?)(?:S(\d{1,2})|Season\s*(\d+)|Season(\d+))"
+            r"(?:\s*Combined)?"
+            r"(?:E(\d{1,2})|Episode\s*(\d+))?\b"
+        )
+
         for file in cursor:
-            file_name = getattr(file, "file_name", "")
-            match = re.search(pattern, file_name, re.IGNORECASE)
+
+            file_name = getattr(
+                file,
+                "file_name",
+                ""
+            )
+
+            match = re.search(
+                pattern,
+                file_name,
+                re.IGNORECASE
+            )
+
             if match:
-                title = await dreamxbotz_clean_title(match.group(1), is_series=True)
-                season = int(match.group(2) or match.group(3) or match.group(4))
+
+                title = await dreamxbotz_clean_title(
+                    match.group(1),
+                    is_series=True
+                )
+
+                season = int(
+                    match.group(2)
+                    or match.group(3)
+                    or match.group(4)
+                )
+
                 grouped[title].append(season)
+
         return {
             title: sorted(set(seasons))[:10]
             for title, seasons in grouped.items()
             if seasons
         }
-    except Exception as e:
-        logger.error(f"Error in dreamxbotz_get_series: {e}")
-        return []
+
+    except Exception:
+
+        logger.exception(
+            "Error in dreamxbotz_get_series."
+        )
+
+        return {}
