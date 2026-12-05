@@ -57,7 +57,7 @@ EPISODE_PATTERN = re.compile(
 )
 
 QUALITY_ORDER = ["360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k"]
-QUALITY_EXTRACT_RE = re.compile(r"\b(360p|480p|540p|720p|1080p|1440p|2160p|4k)\b", re.IGNORECASE)
+QUALITY_EXTRACT_RE = re.compile(r"(?<!\d)(360p|480p|540p|720p|1080p|1440p|2160p|4k)(?!\w)", re.IGNORECASE)
 SEASON_EXTRACT_RE = re.compile(
     r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E\d{1,3}|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
     re.IGNORECASE,
@@ -193,11 +193,13 @@ def _build_welcome_caption(mention: str) -> str:
 
 
 def _clean_poster_title(raw_query: str) -> str:
+    q = re.sub(r"<[^>]+>", " ", raw_query or "")
+    q = re.sub(r"@\S+", " ", q)
     q = re.sub(
         r"\b(s\d{1,2}\s*e\d{1,3}|s\d{1,2}|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
         r"web\s*dl|webrip|bluray|brrip|hdrip|esub|hindi|tamil|telugu|malayalam|kannada|english)\b",
         " ",
-        raw_query or "",
+        q,
         flags=re.IGNORECASE,
     )
     q = re.sub(r"\s+", " ", q).strip()
@@ -242,7 +244,6 @@ async def send_result_message(message, query_text: str, caption: str, reply_mark
     return await message.reply_text(
         text=caption,
         reply_markup=reply_markup,
-        disable_web_page_preview=True,
         parse_mode=enums.ParseMode.HTML,
     )
 
@@ -319,12 +320,19 @@ def simplify_search_query(raw_text: str) -> str:
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
 
+def _meta_source_text(file) -> str:
+    caption = (getattr(file, "caption", None) or "").strip()
+    if caption:
+        return caption
+    return (getattr(file, "file_name", None) or "").strip()
+
+
 def _extract_quality_from_file(file) -> str | None:
-    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
+    text = _meta_source_text(file)
     qm = QUALITY_EXTRACT_RE.search(text)
     if qm:
         return qm.group(1).lower()
-    if re.search(r"\b(?:4k|uhd|2160p)\b", text, re.IGNORECASE):
+    if re.search(r"(?<!\w)(?:4k|uhd|2160p)(?!\w)", text, re.IGNORECASE):
         return "4k"
     return None
 
@@ -349,7 +357,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
     lang_tokens = _get_language_tokens(lang_code)
     if not lang_tokens:
         return True
-    raw_text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}".lower()
+    raw_text = _meta_source_text(file).lower()
     tokenized = re.sub(r"[^a-z0-9]+", " ", raw_text)
     words = set(tokenized.split())
     if words & lang_tokens:
@@ -361,7 +369,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
 
 
 def parse_file_entry(file) -> dict:
-    raw = getattr(file, "file_name", None) or getattr(file, "caption", None) or ""
+    raw = _meta_source_text(file)
     raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
     raw = re.sub(r"\.(mkv|mp4|avi|mov|webm)$", "", raw, flags=re.IGNORECASE)
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
@@ -583,7 +591,7 @@ async def send_no_files_log(client, message, query_text: str):
 
 
 def extract_season_episode(file) -> tuple[int, int] | None:
-    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
+    text = _meta_source_text(file)
     match = EPISODE_PATTERN.search(text)
     if not match:
         return None
@@ -668,7 +676,7 @@ async def get_language_filtered_page_files(chat_id, base_search: str, lang_code:
     offset = max(0, int(offset or 0))
 
     matched_files = []
-    for candidate in (f"{base_search} {lang_code}".strip(), base_search):
+    for candidate in (base_search, f"{base_search} {lang_code}".strip()):
         if not candidate:
             continue
         try:
@@ -953,8 +961,8 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
             f for f in season_files
             if (_extract_quality_from_file(f) or "").lower() == qual.lower()
             or re.search(
-                rf"\b{re.escape(qual)}\b",
-                f"{getattr(f, 'file_name', '') or ''} {getattr(f, 'caption', '') or ''}",
+                rf"(?<!\w){re.escape(qual)}(?!\w)",
+                _meta_source_text(f),
                 re.IGNORECASE,
             )
         ]
@@ -1135,9 +1143,9 @@ async def next_page(bot, query):
                     await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
                 except Exception as e:
                     logger.exception(e)
-                    await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+                    await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
         except Exception as e:
@@ -1268,7 +1276,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
             if query.message.photo and len(cap) <= 1024:
                 await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
     else:
@@ -1381,7 +1389,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
             if query.message.photo and len(cap) <= 1024:
                 await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
     else:
@@ -1490,7 +1498,6 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
                 await query.message.edit_text(
                     text=cap,
                     reply_markup=InlineKeyboardMarkup(btn),
-                    disable_web_page_preview=True,
                     parse_mode=enums.ParseMode.HTML,
                 )
         except MessageNotModified:
@@ -1674,7 +1681,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
             reply_markup = InlineKeyboardMarkup(btn)
             await query.message.edit_text(
                 text=f"<b>ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ꜱᴇᴛᴛɪɴɢꜱ ꜰᴏʀ {title} ᴀꜱ ʏᴏᴜ ᴡɪꜱʜ ⚙</b>",
-                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML
             )
             await query.message.edit_reply_markup(reply_markup)
@@ -1706,7 +1712,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 chat_id=userid,
                 text=f"<b>ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ꜱᴇᴛᴛɪɴɢꜱ ꜰᴏʀ {title} ᴀꜱ ʏᴏᴜ ᴡɪꜱʜ ⚙</b>",
                 reply_markup=reply_markup,
-                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML,
                 reply_to_message_id=query.message.id
             )
@@ -2064,7 +2069,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await log_msg.reply_text(
                 text=f"•• ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ ꜰᴏʀ ɪᴅ #{user_id} \n•• ᴜꜱᴇʀɴᴀᴍᴇ : {username} \n\n•• ᖴᎥᒪᗴ Nᗩᗰᗴ : {fileName}",
                 quote=True,
-                disable_web_page_preview=True,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚀 Fast Download 🚀", url=dreamx_download),
                                                     InlineKeyboardButton('🖥️ Watch online 🖥️', url=dreamx_stream)]])
             )
@@ -2133,7 +2137,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_text(
                 text=welcome_caption,
                 reply_markup=reply_markup,
-                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML
             )
         await query.answer(MSG_ALRT)
@@ -2177,7 +2180,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.edit_text(
             text=script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK),
             reply_markup=reply_markup,
-            disable_web_page_preview=True,
             parse_mode=enums.ParseMode.HTML
         )
 
