@@ -88,7 +88,7 @@ async def _delete_messages_safely(client: Client, chat_id: int, msgs: list[Messa
         try:
             await m.delete()
         except Exception as e:
-            logger.warning("m.delete() failed for msg %s: %s", getattr(m, "id", None), e)
+            logger.error("m.delete() failed for msg %s: %s", getattr(m, "id", None), e)
             msg_id = getattr(m, "id", None)
             if msg_id is not None:
                 valid_ids.append(msg_id)
@@ -96,26 +96,50 @@ async def _delete_messages_safely(client: Client, chat_id: int, msgs: list[Messa
         try:
             await client.delete_messages(chat_id=chat_id, message_ids=valid_ids)
         except Exception as e:
-            logger.warning("delete_messages fallback failed for %s: %s", valid_ids, e)
+            logger.error("delete_messages fallback failed for %s: %s", valid_ids, e)
+
+
+async def _send_delete_notice(client: Client, chat_id: int, reply_to_msg: Message | None, seconds: int):
+    text = f"<b>‼️ Deleting in {seconds}s, forward quickly...</b>"
+    try:
+        if reply_to_msg is not None:
+            return await reply_to_msg.reply(
+                text,
+                quote=True,
+                parse_mode=enums.ParseMode.HTML,
+            )
+    except Exception as e:
+        logger.error("reply_to_msg.reply failed in _send_delete_notice: %s", e)
+
+    try:
+        return await client.send_message(
+            chat_id=chat_id,
+            text=text,
+            parse_mode=enums.ParseMode.HTML,
+        )
+    except Exception as e:
+        logger.error("client.send_message failed in _send_delete_notice: %s", e)
+        return None
 
 
 async def _countdown_delete_notice(client: Client, chat_id: int, notice_msg, target_msgs, total_seconds: int | None = None, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
     remaining = int(total_seconds if total_seconds is not None else _get_auto_delete_seconds())
     if remaining <= 0:
         remaining = DEFAULT_AUTO_DELETE_SECONDS
+
     while remaining > 0:
-        try:
-            await notice_msg.edit_text(
-                f"<b>‼️ Deleting in {remaining}s, forward quickly...</b>",
-                parse_mode=enums.ParseMode.HTML,
-            )
-        except MessageNotModified:
-            pass
-        except FloodWait as e:
-            await asyncio.sleep(e.value)
-        except Exception as e:
-            logger.warning("Countdown edit failed: %s", e)
-            break
+        if notice_msg is not None:
+            try:
+                await notice_msg.edit_text(
+                    f"<b>‼️ Deleting in {remaining}s, forward quickly...</b>",
+                    parse_mode=enums.ParseMode.HTML,
+                )
+            except MessageNotModified:
+                pass
+            except FloodWait as e:
+                await asyncio.sleep(e.value)
+            except Exception as e:
+                logger.error("Countdown edit failed: %s", e)
 
         next_val = ((remaining - 1) // step) * step
         wait_for = max(1, remaining - next_val)
@@ -124,12 +148,29 @@ async def _countdown_delete_notice(client: Client, chat_id: int, notice_msg, tar
 
     await _delete_messages_safely(client, chat_id, list(target_msgs or []))
 
-    try:
-        await notice_msg.edit_text(done_text, parse_mode=enums.ParseMode.HTML)
-        await asyncio.sleep(5)
-        await notice_msg.delete()
-    except Exception as e:
-        logger.warning("Failed to clean up delete notice: %s", e)
+    if notice_msg is not None:
+        try:
+            await notice_msg.edit_text(done_text, parse_mode=enums.ParseMode.HTML)
+            await asyncio.sleep(5)
+            await notice_msg.delete()
+        except Exception as e:
+            logger.error("Failed to clean up delete notice: %s", e)
+
+
+async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: list[Message], reply_to_msg: Message | None = None, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+    del_seconds = _get_auto_delete_seconds()
+    notice = await _send_delete_notice(client, chat_id, reply_to_msg, del_seconds)
+    asyncio.create_task(
+        _countdown_delete_notice(
+            client,
+            chat_id,
+            notice,
+            sent_msgs,
+            total_seconds=del_seconds,
+            step=10,
+            done_text=done_text,
+        )
+    )
 
 
 @Client.on_message(filters.command("start") & filters.incoming)
@@ -385,7 +426,6 @@ async def start(client, message):
             pass
 
     files_ = await file_details_task
-    del_seconds = _get_auto_delete_seconds()
 
     if data.startswith("allfiles"):
         try:
@@ -407,21 +447,12 @@ async def start(client, message):
                     reply_markup=None
                 )
                 filesarr.append(msg)
-            k = await client.send_message(
-                chat_id=message.from_user.id,
-                text=f"<b>‼️ Deleting in {del_seconds}s, forward quickly...</b>",
-                parse_mode=enums.ParseMode.HTML,
-            )
-            asyncio.create_task(
-                _countdown_delete_notice(
-                    client,
-                    message.from_user.id,
-                    k,
-                    filesarr,
-                    total_seconds=del_seconds,
-                    step=10,
-                    done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
-                )
+            await _schedule_file_auto_delete(
+                client,
+                message.from_user.id,
+                filesarr,
+                reply_to_msg=filesarr[-1] if filesarr else None,
+                done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
             )
             return
         except Exception as e:
@@ -449,20 +480,11 @@ async def start(client, message):
                 f_caption,
                 reply_markup=None
             )
-            k = await msg.reply(
-                f"<b>‼️ Deleting in {del_seconds}s, forward quickly...</b>",
-                quote=True,
-                parse_mode=enums.ParseMode.HTML,
-            )
-            asyncio.create_task(
-                _countdown_delete_notice(
-                    client,
-                    message.from_user.id,
-                    k,
-                    [msg],
-                    total_seconds=del_seconds,
-                    step=10,
-                )
+            await _schedule_file_auto_delete(
+                client,
+                message.from_user.id,
+                [msg],
+                reply_to_msg=msg,
             )
             return
 
@@ -482,20 +504,11 @@ async def start(client, message):
         protect_content=settings.get('file_secure', PROTECT_CONTENT),
         reply_markup=None
     )
-    k = await msg.reply(
-        f"<b>‼️ Deleting in {del_seconds}s, forward quickly...</b>",
-        quote=True,
-        parse_mode=enums.ParseMode.HTML,
-    )
-    asyncio.create_task(
-        _countdown_delete_notice(
-            client,
-            message.from_user.id,
-            k,
-            [msg],
-            total_seconds=del_seconds,
-            step=10,
-        )
+    await _schedule_file_auto_delete(
+        client,
+        message.from_user.id,
+        [msg],
+        reply_to_msg=msg,
     )
     return
 
