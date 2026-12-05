@@ -80,7 +80,26 @@ def _build_welcome_caption(mention: str) -> str:
     )
 
 
-async def _countdown_delete_notice(notice_msg, target_msgs, total_seconds: int | None = None, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+async def _delete_messages_safely(client: Client, chat_id: int, msgs: list[Message]):
+    valid_ids = []
+    for m in msgs:
+        if not m:
+            continue
+        try:
+            await m.delete()
+        except Exception as e:
+            logger.warning("m.delete() failed for msg %s: %s", getattr(m, "id", None), e)
+            msg_id = getattr(m, "id", None)
+            if msg_id is not None:
+                valid_ids.append(msg_id)
+    if valid_ids:
+        try:
+            await client.delete_messages(chat_id=chat_id, message_ids=valid_ids)
+        except Exception as e:
+            logger.warning("delete_messages fallback failed for %s: %s", valid_ids, e)
+
+
+async def _countdown_delete_notice(client: Client, chat_id: int, notice_msg, target_msgs, total_seconds: int | None = None, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
     remaining = int(total_seconds if total_seconds is not None else _get_auto_delete_seconds())
     if remaining <= 0:
         remaining = DEFAULT_AUTO_DELETE_SECONDS
@@ -103,11 +122,7 @@ async def _countdown_delete_notice(notice_msg, target_msgs, total_seconds: int |
         await asyncio.sleep(wait_for)
         remaining = next_val
 
-    for m in target_msgs:
-        try:
-            await m.delete()
-        except Exception as e:
-            logger.warning("Failed to delete sent file message: %s", e)
+    await _delete_messages_safely(client, chat_id, list(target_msgs or []))
 
     try:
         await notice_msg.edit_text(done_text, parse_mode=enums.ParseMode.HTML)
@@ -399,6 +414,8 @@ async def start(client, message):
             )
             asyncio.create_task(
                 _countdown_delete_notice(
+                    client,
+                    message.from_user.id,
                     k,
                     filesarr,
                     total_seconds=del_seconds,
@@ -439,6 +456,8 @@ async def start(client, message):
             )
             asyncio.create_task(
                 _countdown_delete_notice(
+                    client,
+                    message.from_user.id,
                     k,
                     [msg],
                     total_seconds=del_seconds,
@@ -470,6 +489,8 @@ async def start(client, message):
     )
     asyncio.create_task(
         _countdown_delete_notice(
+            client,
+            message.from_user.id,
             k,
             [msg],
             total_seconds=del_seconds,
