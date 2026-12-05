@@ -63,6 +63,10 @@ SEASON_EXTRACT_RE = re.compile(
     r"(?:\bS0*(\d{1,2})\s*[-._ ]*(?:Ep(?:isode)?|E)\s*\d{1,3}\b|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
     re.IGNORECASE,
 )
+EPISODE_TAG_STRIP_RE = re.compile(
+    r"(?:\bS\d{1,2}\s*[-._ ]*(?:Ep(?:isode)?|E)\s*\d{1,3}\b|\b(?:Ep(?:isode)?|E)\s*\d{1,3}\b)",
+    re.IGNORECASE,
+)
 
 LANGUAGE_ALIASES = {
     "malayalam": {"malayalam", "mal", "ml"},
@@ -457,6 +461,8 @@ def parse_file_entry(file) -> dict:
         s_val = sm.group(1) or sm.group(2) or sm.group(3)
         if s_val:
             season = int(s_val)
+    elif extract_season_episode(file) is not None:
+        season = extract_season_episode(file)[0] or 1
 
     quality = _extract_quality_from_file(file)
 
@@ -464,15 +470,17 @@ def parse_file_entry(file) -> dict:
     if ym := re.search(r"\b((?:19|20)\d{2})\b", raw):
         year = ym.group(1)
 
+    no_ep_raw = EPISODE_TAG_STRIP_RE.sub(" ", raw)
+
     cut_pattern = re.compile(
-        r"\b(?:s\d{1,2}\s*(?:ep(?:isode)?|e)?\s*\d{0,3}\b|season\s*\d+|ep(?:isode)?\s*\d+|"
+        r"\b(?:s\d{1,2}\b|season\s*\d+|"
         r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
         r"web\s*dl|webrip|bluray|brrip|hdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
         r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
         re.IGNORECASE,
     )
-    m = cut_pattern.search(raw)
-    head = raw[:m.start()] if m else raw
+    m = cut_pattern.search(no_ep_raw)
+    head = no_ep_raw[:m.start()] if m else no_ep_raw
     if year and head.strip().endswith(year):
         head = head.strip()[: -len(year)]
 
@@ -673,6 +681,41 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         parse_mode=enums.ParseMode.HTML,
     )
     return True
+
+
+async def _rebuild_picker_cache_from_query(client: Client, query: CallbackQuery, cache_key: str):
+    orig_msg = query.message.reply_to_message
+    raw_query = (orig_msg.text if orig_msg and orig_msg.text else "") or ""
+    if not raw_query:
+        m = re.search(r"Multiple results found for:\s*(.+)", query.message.text or "")
+        if m:
+            raw_query = m.group(1).strip()
+    if not raw_query:
+        return None
+
+    try:
+        all_files, _, _ = await get_search_results(
+            query.message.chat.id,
+            raw_query,
+            offset=0,
+            max_results=500,
+            filter=True,
+        )
+    except Exception:
+        all_files = []
+
+    entries = build_search_entries(raw_query, all_files or [], limit=15)
+    if not entries:
+        return None
+
+    cached = {
+        "query_text": raw_query,
+        "entries": entries,
+        "orig_message": orig_msg or query.message,
+        "single_series": len(entries) == 1 and entries[0]["type"] == "series",
+    }
+    _cache_set(SIMPLIFIED_SEARCH_CACHE, cache_key, cached)
+    return cached
 
 
 def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
@@ -1113,8 +1156,10 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         return await query.answer("This is not your search request.", show_alert=True)
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached:
+        cached = await _rebuild_picker_cache_from_query(client, query, cache_key)
     if not cached or idx < 0 or idx >= len(cached["entries"]):
-        return await query.answer("Search list expired. Please search again.", show_alert=True)
+        return await query.answer("Could not load results. Please search again.", show_alert=True)
 
     entry = cached["entries"][idx]
 
@@ -1156,7 +1201,9 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
     if not cached:
-        return await query.answer("Search list expired. Please search again.", show_alert=True)
+        cached = await _rebuild_picker_cache_from_query(client, query, cache_key)
+    if not cached:
+        return await query.answer("Could not load results. Please search again.", show_alert=True)
 
     await query.message.edit_text(
         text=f"<b>Multiple results found for:</b> <code>{cached['query_text']}</code>",
@@ -1180,8 +1227,10 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         return await query.answer("This is not your search request.", show_alert=True)
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if not cached:
+        cached = await _rebuild_picker_cache_from_query(client, query, cache_key)
     if not cached or idx < 0 or idx >= len(cached["entries"]):
-        return await query.answer("Search list expired. Please search again.", show_alert=True)
+        return await query.answer("Could not load results. Please search again.", show_alert=True)
 
     entry = cached["entries"][idx]
     season_files = list(entry.get("files") or [])
