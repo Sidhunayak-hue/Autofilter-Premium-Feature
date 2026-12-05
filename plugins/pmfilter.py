@@ -66,28 +66,41 @@ SEASON_EXTRACT_RE = re.compile(
 LANGUAGE_ALIASES = {
     "malayalam": {"malayalam", "mal", "ml"},
     "mal": {"malayalam", "mal", "ml"},
+    "ml": {"malayalam", "mal", "ml"},
     "tamil": {"tamil", "tam", "ta"},
     "tam": {"tamil", "tam", "ta"},
+    "ta": {"tamil", "tam", "ta"},
     "english": {"english", "eng", "en"},
     "eng": {"english", "eng", "en"},
+    "en": {"english", "eng", "en"},
     "hindi": {"hindi", "hin", "hi"},
     "hin": {"hindi", "hin", "hi"},
+    "hi": {"hindi", "hin", "hi"},
     "telugu": {"telugu", "tel", "te"},
     "tel": {"telugu", "tel", "te"},
+    "te": {"telugu", "tel", "te"},
     "kannada": {"kannada", "kan", "kn"},
     "kan": {"kannada", "kan", "kn"},
+    "kn": {"kannada", "kan", "kn"},
     "gujarati": {"gujarati", "guj", "gu"},
     "guj": {"gujarati", "guj", "gu"},
+    "gu": {"gujarati", "guj", "gu"},
     "marathi": {"marathi", "mar", "mr"},
     "mar": {"marathi", "mar", "mr"},
+    "mr": {"marathi", "mar", "mr"},
     "punjabi": {"punjabi", "pun", "pan", "pa"},
     "pun": {"punjabi", "pun", "pan", "pa"},
+    "pan": {"punjabi", "pun", "pan", "pa"},
+    "pa": {"punjabi", "pun", "pan", "pa"},
     "bengali": {"bengali", "ben", "bn"},
     "ben": {"bengali", "ben", "bn"},
+    "bn": {"bengali", "ben", "bn"},
     "korean": {"korean", "kor", "ko"},
     "kor": {"korean", "kor", "ko"},
+    "ko": {"korean", "kor", "ko"},
     "japanese": {"japanese", "jpn", "ja"},
     "jpn": {"japanese", "jpn", "ja"},
+    "ja": {"japanese", "jpn", "ja"},
 }
 
 SEARCH_NOISE_TOKENS = {
@@ -150,9 +163,30 @@ def _cache_set(cache: dict, key, value):
     cache[key] = value
 
 
+def _strip_quality_tokens(text: str) -> str:
+    cleaned = re.sub(
+        r"\b(?:360p|480p|540p|720p|1080p|1440p|2160p|4k|uhd)\b",
+        " ",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _strip_season_tokens(text: str) -> str:
+    cleaned = re.sub(
+        r"(?:\bseason\s*\d+\b|\bs\d{1,2}\b)",
+        " ",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _resolve_season_query(search: str, season_number: int) -> str:
+    base_clean = _strip_season_tokens(search) or (search or "").strip()
     try:
-        variations = generate_season_variations(search, season_number)
+        variations = generate_season_variations(base_clean, season_number)
     except Exception:
         variations = None
 
@@ -163,7 +197,7 @@ def _resolve_season_query(search: str, season_number: int) -> str:
     elif isinstance(variations, str) and variations.strip():
         return variations.strip()
 
-    return f"{search} S{season_number:02d}".strip()
+    return f"{base_clean} S{season_number:02d}".strip()
 
 
 def _resolve_delete_seconds() -> int:
@@ -371,7 +405,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
     if words & lang_tokens:
         return True
     for tok in lang_tokens:
-        if len(tok) >= 4 and re.search(rf"\b{re.escape(tok)}", tokenized):
+        if len(tok) >= 3 and re.search(rf"\b{re.escape(tok)}", tokenized):
             return True
     return False
 
@@ -646,38 +680,68 @@ def sort_episode_files(files):
     )
     return [item[1] for item in sorted_movies]
 
+
 ACTIVE_RESULT_FILTERS = {}
 
 
-async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, cache_key: str | None = None):
+def _paginate_files(files: list, offset: int, settings: dict):
     settings = settings or {}
     page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
     offset = max(0, int(offset or 0))
-
-    try:
-        all_files, _, _ = await get_search_results(
-            chat_id,
-            search,
-            offset=0,
-            max_results=500,
-            filter=True,
-        )
-    except TypeError:
-        all_files, _, _ = await get_search_results(
-            chat_id,
-            search,
-            offset=0,
-            filter=True,
-        )
-
-    if not all_files:
+    if not files:
         return [], "", 0
-
-    ordered_files = sort_episode_files(all_files)
+    ordered_files = sort_episode_files(files)
     total = len(ordered_files)
     page_files = ordered_files[offset:offset + page_size]
     next_offset = (offset + page_size) if (offset + page_size) < total else ""
     return page_files, next_offset, total
+
+
+async def _fetch_candidate_files(chat_id, search_query: str, key: str | None = None) -> list:
+    queries_to_try = []
+    q_clean = (search_query or "").strip()
+    if q_clean:
+        queries_to_try.append(q_clean)
+        q_no_qual = _strip_quality_tokens(q_clean)
+        if q_no_qual and q_no_qual not in queries_to_try:
+            queries_to_try.append(q_no_qual)
+        q_title = _clean_poster_title(q_clean)
+        if q_title and q_title not in queries_to_try:
+            queries_to_try.append(q_title)
+
+    for q in queries_to_try:
+        try:
+            all_files, _, _ = await get_search_results(
+                chat_id,
+                q,
+                offset=0,
+                max_results=500,
+                filter=True,
+            )
+        except TypeError:
+            all_files, _, _ = await get_search_results(
+                chat_id,
+                q,
+                offset=0,
+                filter=True,
+            )
+        except Exception:
+            all_files = []
+
+        if all_files:
+            return list(all_files)
+
+    if key and temp.GETALL.get(key):
+        return list(temp.GETALL[key])
+    return []
+
+
+async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, cache_key: str | None = None):
+    key = cache_key.split(":", 1)[0] if (cache_key and ":" in cache_key) else None
+    all_files = await _fetch_candidate_files(chat_id, search, key=key)
+    if not all_files:
+        return [], "", 0
+    return _paginate_files(all_files, offset, settings)
 
 
 async def get_language_filtered_page_files(
@@ -685,45 +749,18 @@ async def get_language_filtered_page_files(
     base_search: str,
     lang_code: str,
     offset: int,
-    settings: dict
+    settings: dict,
+    key: str | None = None,
 ):
-    settings = settings or {}
-    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
-    offset = max(0, int(offset or 0))
-
-    try:
-        all_files, _, _ = await get_search_results(
-            chat_id,
-            base_search,
-            offset=0,
-            max_results=500,
-            filter=True,
-        )
-    except TypeError:
-        all_files, _, _ = await get_search_results(
-            chat_id,
-            base_search,
-            offset=0,
-            filter=True,
-        )
-
+    lang_query = _strip_quality_tokens(base_search) or base_search
+    all_files = await _fetch_candidate_files(chat_id, lang_query, key=key)
     matched_files = [
         f for f in (all_files or [])
         if _file_matches_language(f, lang_code)
     ]
-
     if not matched_files:
         return [], "", 0
-
-    ordered_files = sort_episode_files(matched_files)
-    total = len(ordered_files)
-    page_files = ordered_files[offset:offset + page_size]
-    next_offset = (
-        offset + page_size
-        if offset + page_size < total else ""
-    )
-
-    return page_files, next_offset, total
+    return _paginate_files(matched_files, offset, settings)
 
 
 async def get_quality_filtered_page_files(
@@ -731,47 +768,19 @@ async def get_quality_filtered_page_files(
     base_search: str,
     quality: str,
     offset: int,
-    settings: dict
+    settings: dict,
+    key: str | None = None,
 ):
-    settings = settings or {}
-    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
-    offset = max(0, int(offset or 0))
-
-    try:
-        all_files, _, _ = await get_search_results(
-            chat_id,
-            base_search,
-            offset=0,
-            max_results=500,
-            filter=True,
-        )
-    except TypeError:
-        all_files, _, _ = await get_search_results(
-            chat_id,
-            base_search,
-            offset=0,
-            filter=True,
-        )
-
+    qual_query = _strip_quality_tokens(base_search) or base_search
+    all_files = await _fetch_candidate_files(chat_id, qual_query, key=key)
     quality = (quality or "").lower().strip()
-
     matched_files = [
         f for f in (all_files or [])
         if _extract_quality_from_file(f) == quality
     ]
-
     if not matched_files:
         return [], "", 0
-
-    ordered_files = sort_episode_files(matched_files)
-    total = len(ordered_files)
-    page_files = ordered_files[offset:offset + page_size]
-    next_offset = (
-        offset + page_size
-        if offset + page_size < total else ""
-    )
-
-    return page_files, next_offset, total
+    return _paginate_files(matched_files, offset, settings)
 
 
 def format_bracket_size(size_bytes: int) -> str:
@@ -1179,6 +1188,7 @@ async def next_page(bot, query):
                 filter_value,
                 offset,
                 settings,
+                key=key,
             )
         elif filter_type == "language":
             files, n_offset, total = await get_language_filtered_page_files(
@@ -1187,6 +1197,7 @@ async def next_page(bot, query):
                 filter_value,
                 offset,
                 settings,
+                key=key,
             )
         else:
             files, n_offset, total = await get_ordered_page_files(
@@ -1326,8 +1337,8 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
 async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     _, qual, key = query.data.split("#")
 
-    base_search = (FRESH.get(key) or "").replace("_", " ").strip()
-    if not base_search:
+    base_search = (FRESH.get(key) or BUTTONS.get(key) or "").replace("_", " ").strip()
+    if not base_search and not temp.GETALL.get(key):
         return await query.answer(
             script.OLD_ALRT_TXT.format(query.from_user.first_name),
             show_alert=True
@@ -1335,7 +1346,6 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
 
     req = query.from_user.id
     chat_id = query.message.chat.id
-    message = query.message
 
     try:
         if int(query.from_user.id) not in [
@@ -1356,13 +1366,15 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
         ACTIVE_RESULT_FILTERS.pop(key, None)
         search = base_search
         files, n_offset, total_results = await get_ordered_page_files(
-            chat_id, search, 0, settings
+            chat_id, search, 0, settings, cache_key=f"{key}:{search}"
         )
+        if not files and temp.GETALL.get(key):
+            files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
         ACTIVE_RESULT_FILTERS[key] = ("quality", qual)
         search = base_search
         files, n_offset, total_results = await get_quality_filtered_page_files(
-            chat_id, base_search, qual, 0, settings
+            chat_id, base_search, qual, 0, settings, key=key
         )
 
     if not files:
@@ -1435,7 +1447,7 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
 
     _, key = query.data.split("#")
     base_search = (FRESH.get(key) or "").replace(" ", "_")
-    if not base_search:
+    if not base_search and not temp.GETALL.get(key):
         return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
 
     items = list(LANGUAGES.items())
@@ -1464,8 +1476,8 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
 async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     _, lang, key = query.data.split("#")
 
-    base_search = (FRESH.get(key) or "").replace("_", " ").strip()
-    if not base_search:
+    base_search = (FRESH.get(key) or BUTTONS.get(key) or "").replace("_", " ").strip()
+    if not base_search and not temp.GETALL.get(key):
         return await query.answer(
             script.OLD_ALRT_TXT.format(query.from_user.first_name),
             show_alert=True
@@ -1473,7 +1485,6 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
 
     req = query.from_user.id
     chat_id = query.message.chat.id
-    message = query.message
 
     try:
         if int(query.from_user.id) not in [
@@ -1494,18 +1505,20 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         ACTIVE_RESULT_FILTERS.pop(key, None)
         search = base_search
         files, n_offset, total_results = await get_ordered_page_files(
-            chat_id, search, 0, settings
+            chat_id, search, 0, settings, cache_key=f"{key}:{search}"
         )
+        if not files and temp.GETALL.get(key):
+            files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
     else:
         ACTIVE_RESULT_FILTERS[key] = ("language", lang)
         search = base_search
         files, n_offset, total_results = await get_language_filtered_page_files(
-            chat_id, base_search, lang, 0, settings
+            chat_id, base_search, lang, 0, settings, key=key
         )
 
     if not files:
         return await query.answer(
-            "🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ɴᴏᴛ ꜰᴏᴜɴᴅ 🚫",
+            "🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫",
             show_alert=True
         )
 
@@ -1571,7 +1584,7 @@ async def seasons_cb_handler(client: Client, query: CallbackQuery):
         pass
     _, key = query.data.split("#")
     base_search = (FRESH.get(key) or "").replace(" ", "_")
-    if not base_search:
+    if not base_search and not temp.GETALL.get(key):
         return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     req = query.from_user.id
     offset = 0
@@ -1589,7 +1602,7 @@ async def seasons_cb_handler(client: Client, query: CallbackQuery):
         [InlineKeyboardButton("⇊ ꜱᴇʟᴇᴄᴛ ꜱᴇᴀꜱᴏɴ ⇊", callback_data="ident")],
     )
     btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ꜰɪʟᴇs ↭",
-               callback_data=f"next_{req}_{key}_{offset}")])
+               callback_data=f"fs#homepage#{key}")])
     await query.edit_message_reply_markup(InlineKeyboardMarkup(btn))
     await query.answer()
 
@@ -1598,7 +1611,7 @@ async def seasons_cb_handler(client: Client, query: CallbackQuery):
 async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     _, season_tag, key = query.data.split("#")
     base_search = (FRESH.get(key) or BUTTONS.get(key) or "").replace("_", " ").strip()
-    if not base_search:
+    if not base_search and not temp.GETALL.get(key):
         return await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
 
     try:
@@ -1607,28 +1620,49 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     except Exception:
         pass
 
-    season_tag = season_tag.lower()
-    if season_tag == "homepage":
-        search_final = base_search
-    else:
-        season_number = int(re.sub(r"\D+", "", season_tag) or "1")
-        search_final = _resolve_season_query(base_search, season_number)
-
-    _cache_set(BUTTONS, key, search_final)
-
     chat_id = query.message.chat.id
     req = query.from_user.id
     settings = await get_settings(chat_id) or {}
-    files, n_offset, total_results = await get_ordered_page_files(
-        chat_id,
-        search_final,
-        offset=0,
-        settings=settings,
-        cache_key=f"{key}:{search_final}",
-    )
+    season_tag = season_tag.lower()
+
+    if season_tag == "homepage":
+        ACTIVE_RESULT_FILTERS.pop(key, None)
+        search_final = base_search
+        files, n_offset, total_results = await get_ordered_page_files(
+            chat_id,
+            search_final,
+            offset=0,
+            settings=settings,
+            cache_key=f"{key}:{search_final}",
+        )
+        if not files and temp.GETALL.get(key):
+            files, n_offset, total_results = _paginate_files(temp.GETALL[key], 0, settings)
+    else:
+        season_number = int(re.sub(r"\D+", "", season_tag) or "1")
+        search_final = _resolve_season_query(_strip_quality_tokens(base_search), season_number)
+        files, n_offset, total_results = await get_ordered_page_files(
+            chat_id,
+            search_final,
+            offset=0,
+            settings=settings,
+            cache_key=f"{key}:{search_final}",
+        )
+        if not files:
+            alt_query = f"{_clean_poster_title(base_search)} Season {season_number}".strip()
+            files, n_offset, total_results = await get_ordered_page_files(
+                chat_id,
+                alt_query,
+                offset=0,
+                settings=settings,
+                cache_key=f"{key}:{alt_query}",
+            )
+            if files:
+                search_final = alt_query
+
     if not files:
         return await query.answer("🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫", show_alert=True)
 
+    _cache_set(BUTTONS, key, search_final)
     temp.GETALL[key] = files
     btn = build_result_buttons(
         page_files=files,
@@ -1824,7 +1858,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 print(f"Error In killfiledq -{e}")
                 await query.message.edit_text(f'Error: {e}')
             else:
-                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
+                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰʀᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
 
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
