@@ -193,13 +193,11 @@ def _build_welcome_caption(mention: str) -> str:
 
 
 def _clean_poster_title(raw_query: str) -> str:
-    q = re.sub(r"<[^>]+>", " ", raw_query or "")
-    q = re.sub(r"@\S+", " ", q)
     q = re.sub(
         r"\b(s\d{1,2}\s*e\d{1,3}|s\d{1,2}|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
         r"web\s*dl|webrip|bluray|brrip|hdrip|esub|hindi|tamil|telugu|malayalam|kannada|english)\b",
         " ",
-        q,
+        raw_query or "",
         flags=re.IGNORECASE,
     )
     q = re.sub(r"\s+", " ", q).strip()
@@ -244,6 +242,7 @@ async def send_result_message(message, query_text: str, caption: str, reply_mark
     return await message.reply_text(
         text=caption,
         reply_markup=reply_markup,
+        disable_web_page_preview=True,
         parse_mode=enums.ParseMode.HTML,
     )
 
@@ -1143,9 +1142,9 @@ async def next_page(bot, query):
                     await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
                 except Exception as e:
                     logger.exception(e)
-                    await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+                    await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
         except Exception as e:
@@ -1276,7 +1275,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
             if query.message.photo and len(cap) <= 1024:
                 await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
     else:
@@ -1389,7 +1388,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
             if query.message.photo and len(cap) <= 1024:
                 await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
             else:
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
         except MessageNotModified:
             pass
     else:
@@ -1498,6 +1497,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
                 await query.message.edit_text(
                     text=cap,
                     reply_markup=InlineKeyboardMarkup(btn),
+                    disable_web_page_preview=True,
                     parse_mode=enums.ParseMode.HTML,
                 )
         except MessageNotModified:
@@ -1681,6 +1681,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             reply_markup = InlineKeyboardMarkup(btn)
             await query.message.edit_text(
                 text=f"<b>ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ꜱᴇᴛᴛɪɴɢꜱ ꜰᴏʀ {title} ᴀꜱ ʏᴏᴜ ᴡɪꜱʜ ⚙</b>",
+                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML
             )
             await query.message.edit_reply_markup(reply_markup)
@@ -1712,6 +1713,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 chat_id=userid,
                 text=f"<b>ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ꜱᴇᴛᴛɪɴɢꜱ ꜰᴏʀ {title} ᴀꜱ ʏᴏᴜ ᴡɪꜱʜ ⚙</b>",
                 reply_markup=reply_markup,
+                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML,
                 reply_to_message_id=query.message.id
             )
@@ -2069,6 +2071,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await log_msg.reply_text(
                 text=f"•• ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ ꜰᴏʀ ɪᴅ #{user_id} \n•• ᴜꜱᴇʀɴᴀᴍᴇ : {username} \n\n•• ᖴᎥᒪᗴ Nᗩᗰᗴ : {fileName}",
                 quote=True,
+                disable_web_page_preview=True,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚀 Fast Download 🚀", url=dreamx_download),
                                                     InlineKeyboardButton('🖥️ Watch online 🖥️', url=dreamx_stream)]])
             )
@@ -2137,6 +2140,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_text(
                 text=welcome_caption,
                 reply_markup=reply_markup,
+                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML
             )
         await query.answer(MSG_ALRT)
@@ -2180,6 +2184,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.edit_text(
             text=script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK),
             reply_markup=reply_markup,
+            disable_web_page_preview=True,
             parse_mode=enums.ParseMode.HTML
         )
 
