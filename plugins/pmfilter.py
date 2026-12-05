@@ -431,7 +431,6 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         text=f"<b>Multiple results found for:</b> <code>{query_text}</code>",
         reply_markup=build_entry_picker_markup(entries, cache_key, user_id),
         parse_mode=enums.ParseMode.HTML,
-        reply_to_message_id=message.id,
     )
     return True
 
@@ -1406,7 +1405,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 logger.exception(e)
         if f_caption is None:
             f_caption = f"{files.file_name}"
-        await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
+        await query.answer(url=f"https://t.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
 
     elif query.data.startswith("autofilter_delete"):
         await Media.collection.drop()
