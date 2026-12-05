@@ -1169,27 +1169,36 @@ async def next_page(bot, query):
 
     settings = await get_settings(query.message.chat.id) or {}
     
-active_filter = ACTIVE_RESULT_FILTERS.get(key)
 
-if active_filter:
-    filter_type, filter_value = active_filter
+    active_filter = ACTIVE_RESULT_FILTERS.get(key)
 
-    if filter_type == "quality":
-        files, n_offset, total = await get_quality_filtered_page_files(
-            query.message.chat.id,
-            search,
-            filter_value,
-            offset,
-            settings,
-        )
-    elif filter_type == "language":
-        files, n_offset, total = await get_language_filtered_page_files(
-            query.message.chat.id,
-            search,
-            filter_value,
-            offset,
-            settings,
-        )
+    if active_filter:
+        filter_type, filter_value = active_filter
+
+        if filter_type == "quality":
+            files, n_offset, total = await get_quality_filtered_page_files(
+                query.message.chat.id,
+                search,
+                filter_value,
+                offset,
+                settings,
+            )
+        elif filter_type == "language":
+            files, n_offset, total = await get_language_filtered_page_files(
+                query.message.chat.id,
+                search,
+                filter_value,
+                offset,
+                settings,
+            )
+        else:
+            files, n_offset, total = await get_ordered_page_files(
+                query.message.chat.id,
+                search,
+                offset=offset,
+                settings=settings,
+                cache_key=f"{key}:{search}",
+            )
     else:
         files, n_offset, total = await get_ordered_page_files(
             query.message.chat.id,
@@ -1198,6 +1207,7 @@ if active_filter:
             settings=settings,
             cache_key=f"{key}:{search}",
         )
+
 else:
     files, n_offset, total = await get_ordered_page_files(
         query.message.chat.id,
