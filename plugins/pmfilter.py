@@ -680,7 +680,6 @@ async def get_ordered_page_files(chat_id, search, offset: int, settings: dict, c
     return page_files, next_offset, total
 
 
-
 async def get_language_filtered_page_files(
     chat_id,
     base_search: str,
@@ -1168,8 +1167,6 @@ async def next_page(bot, query):
         return
 
     settings = await get_settings(query.message.chat.id) or {}
-    
-
     active_filter = ACTIVE_RESULT_FILTERS.get(key)
 
     if active_filter:
@@ -1207,15 +1204,6 @@ async def next_page(bot, query):
             settings=settings,
             cache_key=f"{key}:{search}",
         )
-
-else:
-    files, n_offset, total = await get_ordered_page_files(
-        query.message.chat.id,
-        search,
-        offset=offset,
-        settings=settings,
-        cache_key=f"{key}:{search}",
-    )
 
     if not files:
         return
@@ -1334,7 +1322,6 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
     await query.answer()
 
 
-
 @Client.on_callback_query(filters.regex(r"^fq#"))
 async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     _, qual, key = query.data.split("#")
@@ -1434,7 +1421,6 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     await query.answer()
 
 
-
 @Client.on_callback_query(filters.regex(r"^languages#"))
 async def languages_cb_handler(client: Client, query: CallbackQuery):
     try:
@@ -1472,7 +1458,6 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
 
     await query.edit_message_reply_markup(InlineKeyboardMarkup(btn))
     await query.answer()
-
 
 
 @Client.on_callback_query(filters.regex(r"^fl#"))
@@ -1572,7 +1557,6 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
             pass
 
     await query.answer()
-
 
 
 @Client.on_callback_query(filters.regex(r"^seasons#"))
@@ -1840,7 +1824,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 print(f"Error In killfiledq -{e}")
                 await query.message.edit_text(f'Error: {e}')
             else:
-                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰʀᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
+                await query.message.edit_text(f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ !\n\nꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {str(deleted)} ꜰɪʟᴇꜱ ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>")
 
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
