@@ -157,6 +157,14 @@ def _esc(val) -> str:
     return html.escape(str(val or ""), quote=False)
 
 
+def _is_admin(user_id: int) -> bool:
+    try:
+        admins = globals().get("ADMINS") or []
+        return int(user_id) in {int(a) for a in admins if str(a).lstrip("-").isdigit()}
+    except Exception:
+        return False
+
+
 def _cache_set(cache: dict, key, value):
     if key in cache:
         cache.pop(key, None)
@@ -1299,6 +1307,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         or query.message.reply_to_message
         or query.message
     )
+    target_chat_id = target_msg.chat.id if getattr(target_msg, "chat", None) else query.message.chat.id
 
     entries = (cached or {}).get("entries") or []
     entry = entries[idx] if 0 <= idx < len(entries) else None
@@ -1342,7 +1351,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     await query.answer(f"Searching: {final_query}")
 
     pool_files = await _fetch_candidate_files(
-        query.message.chat.id,
+        target_chat_id,
         search_base,
         strict_season=strict_season,
     )
@@ -1475,11 +1484,18 @@ async def refercall(bot, query):
         )
     except Exception:
         pass
-    await query.message.edit_text(
-        text=f'Hay Your refer link:\n\nhttps://t.me/{bot.me.username}?start=reff_{uid}\n\nShare this link with your friends, Each time they join,  you will get 10 refferal points and after 100 points you will get 1 month premium subscription.',
-        reply_markup=reply_markup,
-        parse_mode=enums.ParseMode.HTML
-    )
+    try:
+        await query.message.edit_text(
+            text=f'Hay Your refer link:\n\nhttps://t.me/{bot.me.username}?start=reff_{uid}\n\nShare this link with your friends, Each time they join,  you will get 10 refferal points and after 100 points you will get 1 month premium subscription.',
+            reply_markup=reply_markup,
+            parse_mode=enums.ParseMode.HTML
+        )
+    except Exception:
+        await query.message.edit_caption(
+            caption=f'Hay Your refer link:\n\nhttps://t.me/{bot.me.username}?start=reff_{uid}\n\nShare this link with your friends, Each time they join,  you will get 10 refferal points and after 100 points you will get 1 month premium subscription.',
+            reply_markup=reply_markup,
+            parse_mode=enums.ParseMode.HTML
+        )
     await query.answer()
 
 
@@ -2055,7 +2071,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         elif chat_type in [enums.ChatType.GROUP, enums.ChatType.SUPERGROUP]:
             grp_id = query.message.chat.id
             st = await client.get_chat_member(grp_id, actor_id)
-            if (st.status == enums.ChatMemberStatus.OWNER) or (str(actor_id) in ADMINS):
+            if (st.status == enums.ChatMemberStatus.OWNER) or _is_admin(actor_id):
                 try:
                     await query.message.delete()
                 except Exception:
@@ -2186,7 +2202,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         if (
                 st.status != enums.ChatMemberStatus.ADMINISTRATOR
                 and st.status != enums.ChatMemberStatus.OWNER
-                and str(actor_id) not in ADMINS
+                and not _is_admin(actor_id)
         ):
             return await query.answer("ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ʀɪɢʜᴛꜱ ᴛᴏ ᴅᴏ ᴛʜɪꜱ !", show_alert=True)
         title = _esc(query.message.chat.title)
@@ -2208,7 +2224,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         if (
                 st.status != enums.ChatMemberStatus.ADMINISTRATOR
                 and st.status != enums.ChatMemberStatus.OWNER
-                and str(actor_id) not in ADMINS
+                and not _is_admin(actor_id)
         ):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         title = _esc(query.message.chat.title)
@@ -2235,7 +2251,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("show_option"):
         ident, from_user = query.data.split("#", 1)
-        if actor_id not in ADMINS:
+        if not _is_admin(actor_id):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         btn = [[
             InlineKeyboardButton("⚠️ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️",
@@ -2259,7 +2275,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("unavailable"):
         ident, from_user = query.data.split("#", 1)
-        if actor_id not in ADMINS:
+        if not _is_admin(actor_id):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         invite_url = await _get_reqst_invite_link(client)
         btn = [
@@ -2274,7 +2290,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         user = await client.get_users(int(from_user))
         raw_text = query.message.text or ""
-        await query.message.edit_text(f"<b><strike>{_esc(raw_text)}</strike></b>")
+        await query.message.edit_text(f"<b><s>{_esc(raw_text)}</s></b>")
         await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
         await query.answer("Sᴇᴛ ᴛᴏ Uɴᴀᴠᴀɪʟᴀʙʟᴇ !")
         content = _esc(extract_request_content(raw_text))
@@ -2287,14 +2303,14 @@ async def cb_handler(client: Client, query: CallbackQuery):
         except UserIsBlocked:
             await client.send_message(
                 chat_id=int(SUPPORT_CHAT_ID),
-                text=f"<b>Hᴇʏ {user.mention},</b>\n\n<u>{content}</u> Hᴀs Bᴇᴇɴ Mᴀʀᴋᴇᴅ ᴀs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ...💔\n\n#Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️\n\n<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small></b>",
+                text=f"<b>Hᴇʏ {user.mention},</b>\n\n<u>{content}</u> Hᴀs Bᴇᴇɴ Mᴀʀᴋᴇᴅ ᴀs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ...💔\n\n#Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️\n\n<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>",
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
         return
 
     elif query.data.startswith("Not_Released"):
         ident, from_user = query.data.split("#", 1)
-        if actor_id not in ADMINS:
+        if not _is_admin(actor_id):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         invite_url = await _get_reqst_invite_link(client)
         btn = [[InlineKeyboardButton("📌 Not Released 📌", callback_data=f"nralert#{from_user}")]]
@@ -2306,7 +2322,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         user = await client.get_users(int(from_user))
         raw_text = query.message.text or ""
-        await query.message.edit_text(f"<b><strike>{_esc(raw_text)}</strike></b>")
+        await query.message.edit_text(f"<b><s>{_esc(raw_text)}</s></b>")
         await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
         await query.answer("Sᴇᴛ ᴛᴏ Nᴏᴛ Rᴇʟᴇᴀꜱᴇᴅ !")
         content = _esc(extract_request_content(raw_text))
@@ -2327,7 +2343,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<u>Hᴇʏ {user.mention}</u>\n\n"
                     f"<b><code>{content}</code>, ʏᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ʜᴀꜱ ɴᴏᴛ ʙᴇᴇɴ ʀᴇʟᴇᴀꜱᴇᴅ ʏᴇᴛ\n\n"
                     f"#CᴏᴍɪɴɢSᴏᴏɴ...🕊️✌️\n\n"
-                    f"<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small></b>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2335,7 +2351,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("Type_Correct_Spelling"):
         ident, from_user = query.data.split("#", 1)
-        if actor_id not in ADMINS:
+        if not _is_admin(actor_id):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         invite_url = await _get_reqst_invite_link(client)
         btn = [[
@@ -2350,7 +2366,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         user = await client.get_users(int(from_user))
         raw_text = query.message.text or ""
-        await query.message.edit_text(f"<b><strike>{_esc(raw_text)}</strike></b>")
+        await query.message.edit_text(f"<b><s>{_esc(raw_text)}</s></b>")
         await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
         await query.answer("Sᴇᴛ ᴛᴏ Cᴏʀʀᴇᴄᴛ Sᴘᴇʟʟɪɴɢ !")
         content = _esc(extract_request_content(raw_text))
@@ -2371,7 +2387,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<u>Hᴇʏ {user.mention}</u>\n\n"
                     f"<b><code>{content}</code>, Bᴇᴄᴀᴜsᴇ Yᴏᴜʀ Sᴘᴇʟʟɪɴɢ Wᴀs Wʀᴏɴɢ 😢\n\n"
                     f"#Wʀᴏɴɢ_Sᴘᴇʟʟɪɴɢ 😑\n\n"
-                    f"<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small></b>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2379,7 +2395,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("Not_Available_In_The_Hindi"):
         ident, from_user = query.data.split("#", 1)
-        if actor_id not in ADMINS:
+        if not _is_admin(actor_id):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         invite_url = await _get_reqst_invite_link(client)
         btn = [[
@@ -2394,7 +2410,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         user = await client.get_users(int(from_user))
         raw_text = query.message.text or ""
-        await query.message.edit_text(f"<b><strike>{_esc(raw_text)}</strike></b>")
+        await query.message.edit_text(f"<b><s>{_esc(raw_text)}</s></b>")
         await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
         await query.answer("Sᴇᴛ ᴛᴏ Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ Iɴ Hɪɴᴅɪ !")
         content = _esc(extract_request_content(raw_text))
@@ -2415,7 +2431,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<u>Hᴇʏ {user.mention}</u>\n\n"
                     f"<b><code>{content}</code> ɪs Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ ɪɴ Hɪɴᴅɪ ʀɪɢʜᴛ ɴᴏᴡ. Sᴏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs ᴄᴀɴ'ᴛ ᴜᴘʟᴏᴀᴅ ɪᴛ\n\n"
                     f"#Hɪɴᴅɪ_ɴᴏᴛ_ᴀᴠᴀɪʟᴀʙʟᴇ ❌\n\n"
-                    f"<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small></b>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2423,7 +2439,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("uploaded"):
         ident, from_user = query.data.split("#", 1)
-        if actor_id not in ADMINS:
+        if not _is_admin(actor_id):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         invite_url = await _get_reqst_invite_link(client)
         btn = [[
@@ -2438,7 +2454,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         user = await client.get_users(int(from_user))
         raw_text = query.message.text or ""
-        await query.message.edit_text(f"<b><strike>{_esc(raw_text)}</strike></b>")
+        await query.message.edit_text(f"<b><s>{_esc(raw_text)}</s></b>")
         await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
         await query.answer("Sᴇᴛ ᴛᴏ Uᴘʟᴏᴀᴅᴇᴅ !")
         content = _esc(extract_request_content(raw_text))
@@ -2461,7 +2477,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ʜᴀꜱ ʙᴇᴇɴ ᴜᴘʟᴏᴀᴅᴇᴅ ʙʏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs."
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Uᴘʟᴏᴀᴅᴇᴅ✅\n\n"
-                    f"<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2469,7 +2485,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("already_available"):
         ident, from_user = query.data.split("#", 1)
-        if actor_id not in ADMINS:
+        if not _is_admin(actor_id):
             return await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
         invite_url = await _get_reqst_invite_link(client)
         btn = [[
@@ -2484,7 +2500,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         user = await client.get_users(int(from_user))
         raw_text = query.message.text or ""
-        await query.message.edit_text(f"<b><strike>{_esc(raw_text)}</strike></b>")
+        await query.message.edit_text(f"<b><s>{_esc(raw_text)}</s></b>")
         await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
         await query.answer("Sᴇᴛ ᴛᴏ Aʟʀᴇᴀᴅʏ Aᴠᴀɪʟᴀʙʟᴇ !")
         content = _esc(extract_request_content(raw_text))
@@ -2507,7 +2523,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<u>{content}</u> Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ ᴏᴜʀ ʙᴏᴛ'ꜱ ᴅᴀᴛᴀʙᴀꜱᴇ.\n"
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Aᴠᴀɪʟᴀʙʟᴇ 💗\n"
-                    f"<small>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</small>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2672,39 +2688,65 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('⇍ ʙᴀᴄᴋ ⇏', callback_data='about')
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id,
-            query.message.id,
-            InputMediaPhoto('https://graph.org/file/99eebf5dbe8a134f548e0.jpg')
-        )
-        await query.message.edit_text(
-            text=script.DREAMXBOTZ_DONATION.format(mention, QR_CODE, OWNER_UPI_ID),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        donation_text = script.DREAMXBOTZ_DONATION.format(mention, QR_CODE, OWNER_UPI_ID)
+        try:
+            await client.edit_message_media(
+                query.message.chat.id,
+                query.message.id,
+                InputMediaPhoto(media='https://graph.org/file/99eebf5dbe8a134f548e0.jpg', caption=donation_text, parse_mode=enums.ParseMode.HTML),
+                reply_markup=reply_markup,
+            )
+        except Exception:
+            try:
+                await query.message.edit_caption(
+                    caption=donation_text,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML
+                )
+            except Exception:
+                await query.message.edit_text(
+                    text=donation_text,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML
+                )
         return await query.answer()
 
     elif query.data == "help":
         buttons = [[
             InlineKeyboardButton('⇋ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ⇋', callback_data='start')
         ]]
-        await query.message.edit_text(
-            text=script.HELP_TXT,
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=enums.ParseMode.HTML
-        )
+        try:
+            await query.message.edit_text(
+                text=script.HELP_TXT,
+                reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=enums.ParseMode.HTML
+            )
+        except Exception:
+            await query.message.edit_caption(
+                caption=script.HELP_TXT,
+                reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=enums.ParseMode.HTML
+            )
         return await query.answer()
 
     elif query.data == "about":
         buttons = [[
             InlineKeyboardButton('⇋ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ⇋', callback_data='start')
         ]]
-        await query.message.edit_text(
-            text=script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK),
-            reply_markup=InlineKeyboardMarkup(buttons),
-            disable_web_page_preview=True,
-            parse_mode=enums.ParseMode.HTML
-        )
+        about_text = script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK)
+        try:
+            await query.message.edit_text(
+                text=about_text,
+                reply_markup=InlineKeyboardMarkup(buttons),
+                disable_web_page_preview=True,
+                parse_mode=enums.ParseMode.HTML
+            )
+        except Exception:
+            await query.message.edit_caption(
+                caption=about_text,
+                reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=enums.ParseMode.HTML
+            )
         return await query.answer()
 
     elif query.data == "give_trial":
@@ -2723,7 +2765,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 photo="https://i.ibb.co/0jC8MSDZ/photo-2025-07-26-10-42-36-7531339283701956616.jpg",
                 caption=(
                     "<b>🥳 ᴄᴏɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ\n\n"
-                    "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀᴀɪʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰʀᴏᴍ ɴᴏᴡ !\n\n"
+                    "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀᴀɪʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰᴏʀᴍ ɴᴏᴡ !\n\n"
                     "ɴᴇᴇᴅ ᴘʀᴇᴍɪᴜᴍ 👉🏻 /plan</b>"
                 ),
                 parse_mode=enums.ParseMode.HTML,
@@ -2746,11 +2788,18 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('Source Code 📜', url='https://t.me/royalkrrishna'),
             InlineKeyboardButton('⇋ ʙᴀᴄᴋ ⇋', callback_data='about')
         ]]
-        await query.message.edit_text(
-            text=script.SOURCE_TXT,
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=enums.ParseMode.HTML
-        )
+        try:
+            await query.message.edit_text(
+                text=script.SOURCE_TXT,
+                reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=enums.ParseMode.HTML
+            )
+        except Exception:
+            await query.message.edit_caption(
+                caption=script.SOURCE_TXT,
+                reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=enums.ParseMode.HTML
+            )
         return await query.answer()
 
     elif query.data == "ref_point":
@@ -2760,11 +2809,18 @@ async def cb_handler(client: Client, query: CallbackQuery):
         btn = [[
             InlineKeyboardButton("⇋ ʙᴀᴄᴋ ⇋", callback_data="about")
         ]]
-        await query.message.edit_text(
-            text=(script.DISCLAIMER_TXT),
-            reply_markup=InlineKeyboardMarkup(btn),
-            parse_mode=enums.ParseMode.HTML
-        )
+        try:
+            await query.message.edit_text(
+                text=(script.DISCLAIMER_TXT),
+                reply_markup=InlineKeyboardMarkup(btn),
+                parse_mode=enums.ParseMode.HTML
+            )
+        except Exception:
+            await query.message.edit_caption(
+                caption=(script.DISCLAIMER_TXT),
+                reply_markup=InlineKeyboardMarkup(btn),
+                parse_mode=enums.ParseMode.HTML
+            )
         return await query.answer()
 
     elif query.data == "premium_info":
