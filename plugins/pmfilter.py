@@ -46,6 +46,7 @@ BASE_SEARCH_POOL_CACHE = {}
 
 MAX_CACHE_ENTRIES = 500
 DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
+PICKER_COLLECTION_NAME = "simplified_pickers"
 
 EPISODE_PATTERN = re.compile(
     r"(?:S(\d{1,3})\s*[-._ ]?\s*E(?:p(?:isode)?)?\s*(\d{1,3})\b|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})\b|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
@@ -173,6 +174,47 @@ def _store_temp_files(key: str, files: list):
             temp.GETALL[key] = files
     except Exception:
         temp.GETALL[key] = files
+
+
+async def _save_picker_to_db(token: str, query_text: str, entries: list[dict], chat_id: int | None):
+    payload = {
+        "_id": token,
+        "query_text": query_text,
+        "chat_id": chat_id,
+        "entries": [
+            {
+                "type": e.get("type"),
+                "title": e.get("title"),
+                "season": e.get("season"),
+                "year": e.get("year"),
+                "label": e.get("label"),
+                "search_query": e.get("search_query"),
+                "qualities": list(e.get("qualities") or []),
+            }
+            for e in entries
+        ],
+        "updated_at": datetime.utcnow(),
+    }
+    try:
+        if hasattr(db, "db") and db.db is not None:
+            await db.db[PICKER_COLLECTION_NAME].replace_one({"_id": token}, payload, upsert=True)
+    except Exception as e:
+        logger.warning("Failed to persist picker %s to DB: %s", token, e)
+
+
+async def _get_picker_data(token: str) -> dict | None:
+    cached = SIMPLIFIED_SEARCH_CACHE.get(token)
+    if cached:
+        return cached
+    try:
+        if hasattr(db, "db") and db.db is not None:
+            doc = await db.db[PICKER_COLLECTION_NAME].find_one({"_id": token})
+            if doc:
+                _cache_set(SIMPLIFIED_SEARCH_CACHE, token, doc)
+                return doc
+    except Exception as e:
+        logger.warning("Failed to fetch picker %s from DB: %s", token, e)
+    return None
 
 
 def _strip_quality_tokens(text: str) -> str:
@@ -636,6 +678,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
             "orig_message": message,
         },
     )
+    await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
 
     if len(entries) == 1:
         single_entry = entries[0]
@@ -1193,12 +1236,13 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     if not _is_owner_of_query(query, req_user_id):
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(token)
-    if not cached or idx < 0 or idx >= len(cached["entries"]):
+    cached = await _get_picker_data(token)
+    entries = (cached or {}).get("entries") or []
+    if idx < 0 or idx >= len(entries):
         return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
-    entry = cached["entries"][idx]
-    show_back = len(cached["entries"]) > 1
+    entry = entries[idx]
+    show_back = len(entries) > 1
 
     await query.message.edit_text(
         text=f"<b>{_esc(entry['label'])} — choose quality</b>",
@@ -1225,8 +1269,8 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
     if not _is_owner_of_query(query, req_user_id):
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(token)
-    if not cached:
+    cached = await _get_picker_data(token)
+    if not cached or not cached.get("entries"):
         return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
     await query.message.edit_text(
@@ -1239,7 +1283,6 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
 
 @Client.on_callback_query(filters.regex(r"^pickqual#"))
 async def pick_quality_callback(client: Client, query: CallbackQuery):
-    print("DEBUG PICKQUAL:", query.data, "| TEXT:", repr(getattr(query.message, "text", None)))
     try:
         _, token, idx_str, qual, req_user = query.data.split("#", 4)
         idx = int(idx_str)
@@ -1250,64 +1293,44 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     if not _is_owner_of_query(query, req_user_id):
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(token)
+    cached = await _get_picker_data(token)
     target_msg = (
-        (cached.get("orig_message") if cached else None)
+        (cached.get("orig_message") if isinstance(cached, dict) else None)
         or query.message.reply_to_message
         or query.message
     )
 
-    if cached and 0 <= idx < len(cached.get("entries") or []):
-        entry = cached["entries"][idx]
-        season_files = list(entry.get("files") or [])
+    entries = (cached or {}).get("entries") or []
+    entry = entries[idx] if 0 <= idx < len(entries) else None
 
-        if qual == "all":
-            filtered_files = season_files
-            final_query = entry["search_query"]
-            selected_qual = None
+    if entry:
+        if entry.get("search_query"):
+            search_base = entry["search_query"]
+        elif entry.get("season") is not None and entry.get("title"):
+            search_base = f"{entry['title']} S{int(entry['season']):02d}"
         else:
-            selected_qual = qual.lower().strip()
-            filtered_files = [
-                f for f in season_files
-                if (_extract_quality_from_file(f) or "").lower() == selected_qual
-            ]
-            final_query = f"{entry['search_query']} {selected_qual}".strip()
-
-        await query.answer(f"Searching: {final_query}")
-        try:
-            await query.message.delete()
-        except Exception:
-            pass
-        await auto_filter(
-            client,
-            target_msg,
-            skip_picker=True,
-            direct_search=final_query,
-            direct_files=sort_episode_files(filtered_files),
-            base_pool_files=season_files,
-            initial_quality=selected_qual,
-        )
-        return
-
-    picker_header = (query.message.text or query.message.caption or "").strip()
-    base_label = re.sub(r"\s*[—–-]\s*choose quality\s*$", "", picker_header, flags=re.IGNORECASE).strip()
-    if not base_label and cached:
-        base_label = (cached.get("query_text") or "").strip()
-    if not base_label and query.message.reply_to_message and query.message.reply_to_message.text:
-        base_label = query.message.reply_to_message.text.strip()
-
-    if not base_label:
-        return await query.answer("Could not read selection. Please search again.", show_alert=True)
-
-    season_match = re.search(r"\bSeason\s*0*(\d+)\b", base_label, flags=re.IGNORECASE)
-    if season_match:
-        s_num = int(season_match.group(1))
-        clean_title = re.sub(r"\bSeason\s*0*\d+\b", "", base_label, flags=re.IGNORECASE).strip()
-        search_base = f"{clean_title} S{s_num:02d}".strip()
-        strict_season = s_num
+            search_base = entry.get("label") or entry.get("title") or ""
+        strict_season = entry.get("season")
     else:
-        search_base = base_label
-        strict_season = None
+        picker_header = (query.message.text or query.message.caption or "").strip()
+        base_label = re.sub(r"\s*[—–-]\s*choose quality\s*$", "", picker_header, flags=re.IGNORECASE).strip()
+        if not base_label and isinstance(cached, dict):
+            base_label = (cached.get("query_text") or "").strip()
+        if not base_label and query.message.reply_to_message and query.message.reply_to_message.text:
+            base_label = query.message.reply_to_message.text.strip()
+
+        if not base_label:
+            return await query.answer("Could not read selection. Please search again.", show_alert=True)
+
+        season_match = re.search(r"\bSeason\s*0*(\d+)\b", base_label, flags=re.IGNORECASE)
+        if season_match:
+            s_num = int(season_match.group(1))
+            clean_title = re.sub(r"\bSeason\s*0*\d+\b", "", base_label, flags=re.IGNORECASE).strip()
+            search_base = f"{clean_title} S{s_num:02d}".strip()
+            strict_season = s_num
+        else:
+            search_base = base_label
+            strict_season = None
 
     if qual == "all":
         selected_qual = None
@@ -1317,6 +1340,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         final_query = f"{search_base} {selected_qual}".strip()
 
     await query.answer(f"Searching: {final_query}")
+
     pool_files = await _fetch_candidate_files(
         query.message.chat.id,
         search_base,
