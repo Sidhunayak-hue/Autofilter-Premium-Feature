@@ -543,6 +543,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
     return False
 
 
+
 def parse_file_entry(file) -> dict:
     raw = getattr(file, "file_name", None) or getattr(file, "caption", None) or ""
     raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
@@ -556,6 +557,7 @@ def parse_file_entry(file) -> dict:
     )
 
     season = None
+
     if sm := SEASON_EXTRACT_RE.search(normalized_raw):
         s_val = sm.group(1) or sm.group(2) or sm.group(3)
         if s_val:
@@ -566,12 +568,16 @@ def parse_file_entry(file) -> dict:
     quality = _extract_quality_from_file(file)
 
     cut_pattern = re.compile(
-        r"\b(?:s\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{1,3}\b|s\d{1,2}\b|season\s*\d+|ep(?:isode)?\s*\d{1,3}\b|"
-        r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
-        r"webdl|webrip|bluray|brrip|bdrip|hdrip|dvdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
-        r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
+        r"\bs\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{0,3}\b|"
+        r"\bs\d{1,2}\b|"
+        r"\bseason\s*\d+|"
+        r"\bep(?:isode)?\s*\d{1,3}\b|"
+        r"\b360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"\bwebdl|webrip|bluray|brrip|bdrip|hdrip|dvdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
+        r"\bhindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng\b",
         re.IGNORECASE,
     )
+
     m = cut_pattern.search(normalized_raw)
     head = normalized_raw[:m.start()] if m else normalized_raw
 
@@ -583,7 +589,11 @@ def parse_file_entry(file) -> dict:
         year = ym_any.group(1)
 
     head = _strip_season_tokens(head)
-    noise_plus_rip = SEARCH_NOISE_TOKENS | {"br", "bd", "hd", "dvd", "web", "rip", "dl", "scr"}
+
+    noise_plus_rip = SEARCH_NOISE_TOKENS | {
+        "br", "bd", "hd", "dvd", "web", "rip", "dl", "scr"
+    }
+
     words = [w for w in head.split() if w.lower() not in noise_plus_rip]
     clean_title = _smart_title_case(" ".join(words))
 
@@ -594,6 +604,7 @@ def parse_file_entry(file) -> dict:
         "season": season,
         "quality": quality,
     }
+
 
 
 def collect_entry_qualities(entry: dict) -> list[str]:
