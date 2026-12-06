@@ -61,6 +61,12 @@ SEASON_EXTRACT_RE = re.compile(
     re.IGNORECASE,
 )
 
+_ROMAN_NUMERALS_RE = re.compile(r"^(?:i{1,3}|iv|v|vi{0,3}|ix|x)$", re.IGNORECASE)
+_RIP_COMPOUND_RE = re.compile(
+    r"\b(?:br|bd|hd|dvd|web|cam|ts|tc|tv)[\s._-]*(?:rip|dl|scr|mux)\b",
+    re.IGNORECASE,
+)
+
 LANGUAGE_ALIASES = {
     "malayalam": {"malayalam", "mal", "ml"},
     "mal": {"malayalam", "mal", "ml"},
@@ -252,6 +258,18 @@ def _strip_season_tokens(text: str) -> str:
         flags=re.IGNORECASE,
     )
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _smart_title_case(text: str) -> str:
+    words = []
+    for w in (text or "").split():
+        if _ROMAN_NUMERALS_RE.fullmatch(w):
+            words.append(w.upper())
+        elif w.lower() in {"a", "an", "the", "of", "in", "on", "at", "to", "for", "and", "or"} and words:
+            words.append(w.lower())
+        else:
+            words.append(w.capitalize())
+    return " ".join(words).strip()
 
 
 def _resolve_season_query(search: str, season_number: int) -> str:
@@ -526,35 +544,42 @@ def parse_file_entry(file) -> dict:
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
     raw = re.sub(r"[._\-]+", " ", raw)
 
+    normalized_raw = _RIP_COMPOUND_RE.sub(
+        lambda m: re.sub(r"[\s._-]+", "", m.group(0)).lower(),
+        raw,
+    )
+
     season = None
-    if sm := SEASON_EXTRACT_RE.search(raw):
+    if sm := SEASON_EXTRACT_RE.search(normalized_raw):
         s_val = sm.group(1) or sm.group(2) or sm.group(3)
         if s_val:
             season = int(s_val)
-    elif re.search(r"\bep(?:isode)?\s*\d{1,3}\b", raw, re.IGNORECASE):
+    elif re.search(r"\bep(?:isode)?\s*\d{1,3}\b", normalized_raw, re.IGNORECASE):
         season = 1
 
     quality = _extract_quality_from_file(file)
 
-    year = ""
-    if ym := re.search(r"\b((?:19|20)\d{2})\b", raw):
-        year = ym.group(1)
-
     cut_pattern = re.compile(
         r"\b(?:s\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{1,3}\b|s\d{1,2}\b|season\s*\d+|ep(?:isode)?\s*\d{1,3}\b|"
         r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
-        r"web\s*dl|webrip|bluray|brrip|hdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
+        r"webdl|webrip|bluray|brrip|bdrip|hdrip|dvdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
         r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
         re.IGNORECASE,
     )
-    m = cut_pattern.search(raw)
-    head = raw[:m.start()] if m else raw
-    if year and head.strip().endswith(year):
-        head = head.strip()[: -len(year)]
+    m = cut_pattern.search(normalized_raw)
+    head = normalized_raw[:m.start()] if m else normalized_raw
+
+    year = ""
+    if ym := re.search(r"\b((?:19|20)\d{2})\b", head):
+        year = ym.group(1)
+        head = head[:ym.start()]
+    elif ym_any := re.search(r"\b((?:19|20)\d{2})\b", normalized_raw):
+        year = ym_any.group(1)
 
     head = _strip_season_tokens(head)
-    words = [w for w in head.split() if w.lower() not in SEARCH_NOISE_TOKENS]
-    clean_title = re.sub(r"\s+", " ", " ".join(words)).strip().title()
+    noise_plus_rip = SEARCH_NOISE_TOKENS | {"br", "bd", "hd", "dvd", "web", "rip", "dl", "scr"}
+    words = [w for w in head.split() if w.lower() not in noise_plus_rip]
+    clean_title = _smart_title_case(" ".join(words))
 
     return {
         "file": file,
@@ -608,14 +633,15 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         token_overlap = len(q_tokens & title_tokens)
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
 
+        canon_title = re.sub(r"\s+", " ", norm_title).strip()
         if info["season"] is not None:
-            key = ("series", title.lower(), info["season"])
+            key = ("series", canon_title, info["season"])
             year_part = f" {info['year']}" if info["year"] else ""
             label = f"{title}{year_part} Season {info['season']}"
             search_query = f"{title} S{info['season']:02d}"
         else:
             year_part = f" {info['year']}" if info["year"] else ""
-            key = ("movie", title.lower(), info["year"])
+            key = ("movie", canon_title, info["year"])
             label = f"{title}{year_part}".strip()
             search_query = label
 
