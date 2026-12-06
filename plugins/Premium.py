@@ -2165,7 +2165,7 @@ async def _get_reqst_invite_link(client: Client) -> str | None:
     return globals().get("GRP_LNK") or globals().get("UPDATE_CHNL_LNK")
 
 
-@Client.on_callback_query()
+@Client.on_callback_query(filters.regex(r"^(?!index#)"))
 async def cb_handler(client: Client, query: CallbackQuery):
     DreamxData = query.data
     actor_id = query.from_user.id if query.from_user else 0
