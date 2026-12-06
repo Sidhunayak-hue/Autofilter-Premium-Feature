@@ -559,46 +559,42 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     buckets = {}
 
     for f in files:
-        raw_text = f"{getattr(f, 'file_name', '') or ''} {getattr(f, 'caption', '') or ''}".lower()
-        norm_raw = simplify_search_query(raw_text)
         info = parse_file_entry(f)
         title = info["title"]
-        if not title and not norm_raw:
+        if not title:
             continue
 
         norm_title = simplify_search_query(title)
-        title_tokens = set(norm_title.split())
-
-        has_token = (
-            bool(q_tokens & title_tokens)
-            or (q in norm_title)
-            or (q in norm_raw)
-            or any(t.startswith(q) for t in title_tokens)
-        )
-        ratio = difflib.SequenceMatcher(None, q, norm_title or norm_raw).ratio()
-        if not has_token and ratio < 0.50:
+        if not norm_title:
             continue
 
-        display_title = title or norm_raw.title()
+        title_tokens = set(norm_title.split())
+        has_token = bool(q_tokens & title_tokens) or (q in norm_title) or any(
+            t.startswith(q) for t in title_tokens
+        )
+        ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
+        if not has_token and ratio < 0.55:
+            continue
+
         exact_match = int(norm_title == q or norm_title.startswith(q + " "))
         token_overlap = len(q_tokens & title_tokens)
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
 
         if info["season"] is not None:
-            key = ("series", display_title.lower(), info["season"])
+            key = ("series", title.lower(), info["season"])
             year_part = f" {info['year']}" if info["year"] else ""
-            label = f"{display_title}{year_part} Season {info['season']}"
-            search_query = f"{display_title} S{info['season']:02d}"
+            label = f"{title}{year_part} Season {info['season']}"
+            search_query = f"{title} S{info['season']:02d}"
         else:
             year_part = f" {info['year']}" if info["year"] else ""
-            key = ("movie", display_title.lower(), info["year"])
-            label = f"{display_title}{year_part}".strip()
+            key = ("movie", title.lower(), info["year"])
+            label = f"{title}{year_part}".strip()
             search_query = label
 
         if key not in buckets:
             buckets[key] = {
                 "type": "series" if info["season"] is not None else "movie",
-                "title": display_title,
+                "title": title,
                 "season": info["season"],
                 "year": info["year"],
                 "label": label,
@@ -662,61 +658,7 @@ def build_quality_picker_markup(
     return InlineKeyboardMarkup(buttons)
 
 
-async def _open_entry_directly(
-    client,
-    message,
-    entry: dict,
-    pool_files: list,
-    picker_msg=None,
-):
-    search_base = (
-        entry.get("search_query")
-        or (f"{entry['title']} S{int(entry['season']):02d}" if entry.get("season") is not None and entry.get("title") else None)
-        or entry.get("label")
-        or entry.get("title")
-        or ""
-    ).strip()
-    strict_season = entry.get("season")
-    target_msg = message
-    target_chat_id = target_msg.chat.id if getattr(target_msg, "chat", None) else (
-        picker_msg.chat.id if getattr(picker_msg, "chat", None) else 0
-    )
-
-    candidate_files = list(pool_files or [])
-    if not candidate_files and search_base:
-        candidate_files = await _fetch_candidate_files(
-            target_chat_id,
-            search_base,
-            strict_season=strict_season,
-        )
-    elif strict_season is not None:
-        season_scoped = [f for f in candidate_files if _file_matches_season(f, strict_season)]
-        if season_scoped:
-            candidate_files = season_scoped
-
-    if picker_msg is not None:
-        try:
-            await picker_msg.delete()
-        except Exception:
-            pass
-
-    await auto_filter(
-        client,
-        target_msg,
-        skip_picker=True,
-        direct_search=search_base or (target_msg.text or ""),
-        direct_files=sort_episode_files(candidate_files),
-        base_pool_files=candidate_files,
-        initial_quality=None,
-    )
-
-
 async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
-    """
-    When multiple distinct matches exist in the DB for the query, show them
-    directly in the standard main filter result view (matching the screenshot layout)
-    so users can see and choose from all matching movies/parts right away.
-    """
     try:
         all_files, _, _ = await get_search_results(
             message.chat.id,
@@ -728,31 +670,30 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     except Exception:
         all_files = files
 
-    pool = list(all_files or files or [])
-    if not pool:
+    pool = all_files or files
+    entries = build_search_entries(query_text, pool, limit=15)
+    if not entries:
         return False
 
-    entries = build_search_entries(query_text, pool, limit=15)
-    # Only show the separate picker menu when there is a single series entry
-    # with multiple qualities/seasons; for multiple movies/results, let auto_filter
-    # render the full main result list directly like the screenshot.
-    if len(entries) == 1 and entries[0].get("type") == "series":
-        user_id = message.from_user.id if message.from_user else 0
-        token = uuid.uuid4().hex[:10]
-        _cache_set(
-            SIMPLIFIED_SEARCH_CACHE,
-            token,
-            {
-                "query_text": query_text,
-                "entries": entries,
-                "orig_message": message,
-            },
-        )
-        await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
+    user_id = message.from_user.id if message.from_user else 0
+    token = uuid.uuid4().hex[:10]
+    _cache_set(
+        SIMPLIFIED_SEARCH_CACHE,
+        token,
+        {
+            "query_text": query_text,
+            "entries": entries,
+            "orig_message": message,
+        },
+    )
+    await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
+
+    if len(entries) == 1:
+        single_entry = entries[0]
         await message.reply_text(
-            text=f"<b>{_esc(entries[0]['label'])} — choose quality</b>",
+            text=f"<b>{_esc(single_entry['label'])} — choose quality</b>",
             reply_markup=build_quality_picker_markup(
-                entries[0],
+                single_entry,
                 token,
                 0,
                 user_id,
@@ -762,7 +703,12 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         )
         return True
 
-    return False
+    await message.reply_text(
+        text=f"<b>Multiple results found for:</b> <code>{_esc(query_text)}</code>",
+        reply_markup=build_entry_picker_markup(entries, token, user_id),
+        parse_mode=enums.ParseMode.HTML,
+    )
+    return True
 
 
 def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
@@ -929,9 +875,6 @@ async def _fetch_candidate_files(
                 if s_alt not in queries_to_try:
                     queries_to_try.append(s_alt)
 
-    merged_files = []
-    seen_ids = set()
-
     for q in queries_to_try:
         try:
             all_files, _, _ = await get_search_results(
@@ -952,23 +895,13 @@ async def _fetch_candidate_files(
             all_files = []
 
         if all_files:
-            for f in all_files:
-                fid = getattr(f, "file_id", None) or id(f)
-                if fid not in seen_ids:
-                    seen_ids.add(fid)
-                    merged_files.append(f)
-
-        if len(merged_files) >= 50:
-            break
-
-    if merged_files:
-        files_list = list(merged_files)
-        if strict_season is not None:
-            files_list = [f for f in files_list if _file_matches_season(f, strict_season)]
-        if files_list:
-            if key:
-                _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
-            return files_list
+            files_list = list(all_files)
+            if strict_season is not None:
+                files_list = [f for f in files_list if _file_matches_season(f, strict_season)]
+            if files_list:
+                if key:
+                    _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
+                return files_list
 
     if key and temp.GETALL.get(key):
         fallback = list(temp.GETALL[key])
@@ -1321,21 +1254,6 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
     entry = entries[idx]
-    if entry.get("type") != "series":
-        target_msg = (
-            (cached.get("orig_message") if isinstance(cached, dict) else None)
-            or query.message.reply_to_message
-            or query.message
-        )
-        await query.answer()
-        return await _open_entry_directly(
-            client,
-            target_msg,
-            entry,
-            list(entry.get("files") or []),
-            picker_msg=query.message,
-        )
-
     show_back = len(entries) > 1
 
     await query.message.edit_text(
@@ -2563,7 +2481,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ʜᴀꜱ ʙᴇᴇɴ ᴜᴘʟᴏᴀᴅᴇᴅ ʙʏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs."
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Uᴘʟᴏᴀᴅᴇᴅ✅\n\n"
-                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2609,7 +2527,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<u>{content}</u> Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ ᴏᴜʀ ʙᴏᴛ'ꜱ ᴅᴀᴛᴀʙᴀꜱᴇ.\n"
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Aᴠᴀɪʟᴀʙʟᴇ 💗\n"
-                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
