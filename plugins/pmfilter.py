@@ -1235,6 +1235,7 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^pickqual#"))
 async def pick_quality_callback(client: Client, query: CallbackQuery):
     try:
+            await query.answer(f"DEBUG pickqual: {query.data[:30]}", show_alert=True)
         _, token, idx_str, qual, req_user = query.data.split("#", 4)
         idx = int(idx_str)
         req_user_id = int(req_user)
