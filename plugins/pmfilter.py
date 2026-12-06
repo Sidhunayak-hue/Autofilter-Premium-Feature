@@ -658,6 +658,55 @@ def build_quality_picker_markup(
     return InlineKeyboardMarkup(buttons)
 
 
+async def _open_entry_directly(
+    client,
+    message,
+    entry: dict,
+    pool_files: list,
+    picker_msg=None,
+):
+    search_base = (
+        entry.get("search_query")
+        or (f"{entry['title']} S{int(entry['season']):02d}" if entry.get("season") is not None and entry.get("title") else None)
+        or entry.get("label")
+        or entry.get("title")
+        or ""
+    ).strip()
+    strict_season = entry.get("season")
+    target_msg = message
+    target_chat_id = target_msg.chat.id if getattr(target_msg, "chat", None) else (
+        picker_msg.chat.id if getattr(picker_msg, "chat", None) else 0
+    )
+
+    candidate_files = list(pool_files or [])
+    if not candidate_files and search_base:
+        candidate_files = await _fetch_candidate_files(
+            target_chat_id,
+            search_base,
+            strict_season=strict_season,
+        )
+    elif strict_season is not None:
+        season_scoped = [f for f in candidate_files if _file_matches_season(f, strict_season)]
+        if season_scoped:
+            candidate_files = season_scoped
+
+    if picker_msg is not None:
+        try:
+            await picker_msg.delete()
+        except Exception:
+            pass
+
+    await auto_filter(
+        client,
+        target_msg,
+        skip_picker=True,
+        direct_search=search_base or (target_msg.text or ""),
+        direct_files=sort_episode_files(candidate_files),
+        base_pool_files=candidate_files,
+        initial_quality=None,
+    )
+
+
 async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
     try:
         all_files, _, _ = await get_search_results(
@@ -673,6 +722,10 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     pool = all_files or files
     entries = build_search_entries(query_text, pool, limit=15)
     if not entries:
+        return False
+
+    series_entries = [e for e in entries if e.get("type") == "series"]
+    if not series_entries:
         return False
 
     user_id = message.from_user.id if message.from_user else 0
@@ -1254,6 +1307,21 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
     entry = entries[idx]
+    if entry.get("type") != "series":
+        target_msg = (
+            (cached.get("orig_message") if isinstance(cached, dict) else None)
+            or query.message.reply_to_message
+            or query.message
+        )
+        await query.answer()
+        return await _open_entry_directly(
+            client,
+            target_msg,
+            entry,
+            list(entry.get("files") or []),
+            picker_msg=query.message,
+        )
+
     show_back = len(entries) > 1
 
     await query.message.edit_text(
@@ -2481,7 +2549,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ʜᴀꜱ ʙᴇᴇɴ ᴜᴘʟᴏᴀᴅᴇᴅ ʙʏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs."
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Uᴘʟᴏᴀᴅᴇᴅ✅\n\n"
-                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2527,7 +2595,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<u>{content}</u> Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ ᴏᴜʀ ʙᴏᴛ'ꜱ ᴅᴀᴛᴀʙᴀꜱᴇ.\n"
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Aᴠᴀɪʟᴀʙʟᴇ 💗\n"
-                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
