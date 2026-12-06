@@ -56,10 +56,16 @@ EPISODE_PATTERN = re.compile(
 
 QUALITY_ORDER = ["360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k"]
 QUALITY_EXTRACT_RE = re.compile(r"\b(360p|480p|540p|720p|1080p|1440p|2160p|4k)\b", re.IGNORECASE)
+
 SEASON_EXTRACT_RE = re.compile(
-    r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E(?:p(?:isode)?)?\s*\d{1,3}\b|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
+    r"(?:"
+    r"\bS\s*(0?[1-9]|1[0-9]|20)\s*[-._ ]?\s*E(?:P|pisode)?\s*\d{0,3}\b"
+    r"|\bSeason\s*0*(0?[1-9]|1[0-9]|20)\b"
+    r"|\bS\s*(0?[1-9]|1[0-9]|20)\b"
+    r")",
     re.IGNORECASE,
 )
+
 
 _ROMAN_NUMERALS_RE = re.compile(r"^(?:i{1,3}|iv|v|vi{0,3}|ix|x)$", re.IGNORECASE)
 _RIP_COMPOUND_RE = re.compile(
