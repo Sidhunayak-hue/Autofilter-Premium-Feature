@@ -314,7 +314,7 @@ async def run_index_job(
         temp.CANCEL = False
 
 
-@Client.on_callback_query(filters.regex(r"^index#accept#"))
+@Client.on_callback_query(filters.regex(r"^index#accept#"), group=-1)
 async def index_accept_cb(client: Client, query: CallbackQuery):
     raw_data = query.data or ""
     logger.warning("Index YES callback received: %r", raw_data)
@@ -366,7 +366,7 @@ async def index_accept_cb(client: Client, query: CallbackQuery):
     )
 
 
-@Client.on_callback_query(filters.regex(r"^index#cancel$"))
+@Client.on_callback_query(filters.regex(r"^index#cancel$"), group=-1)
 async def index_cancel_cb(client: Client, query: CallbackQuery):
     actor_id = query.from_user.id if query.from_user else 0
     if not _is_admin(actor_id):
@@ -379,7 +379,7 @@ async def index_cancel_cb(client: Client, query: CallbackQuery):
     await query.answer("⛔ Cancelling indexing...", show_alert=False)
 
 
-@Client.on_callback_query(filters.regex(r"^index#close$"))
+@Client.on_callback_query(filters.regex(r"^index#close$"), group=-1)
 async def index_close_cb(client: Client, query: CallbackQuery):
     actor_id = query.from_user.id if query.from_user else 0
     if not _is_admin(actor_id):
