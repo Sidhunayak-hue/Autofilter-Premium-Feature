@@ -289,6 +289,25 @@ def _file_matches_season(file, season_number: int) -> bool:
     return s_num == int(season_number)
 
 
+def _file_matches_entry(file, entry: dict) -> bool:
+    info = parse_file_entry(file)
+    entry_title = simplify_search_query(entry.get("title") or "")
+    file_title = simplify_search_query(info.get("title") or "")
+    if entry_title and file_title != entry_title:
+        return False
+
+    entry_year = str(entry.get("year") or "").strip()
+    file_year = str(info.get("year") or "").strip()
+    if entry_year and file_year and entry_year != file_year:
+        return False
+
+    entry_season = entry.get("season")
+    if entry_season is not None and info.get("season") != int(entry_season):
+        return False
+
+    return True
+
+
 def _resolve_delete_seconds() -> int:
     try:
         val = int(globals().get("DELETE_TIME", DEFAULT_DELETE_SECONDS))
@@ -711,14 +730,16 @@ async def _open_entry_results_directly(
         selected_qual = None
         final_query = search_base
 
-    pool_files = await _fetch_candidate_files(
-        target_chat_id,
-        search_base,
-        key=target_key,
-        strict_season=strict_season,
-    )
-    if not pool_files and entry.get("files"):
+    if entry.get("files"):
         pool_files = list(entry["files"])
+    else:
+        raw_pool = await _fetch_candidate_files(
+            target_chat_id,
+            search_base,
+            key=target_key,
+            strict_season=strict_season,
+        )
+        pool_files = [f for f in raw_pool if _file_matches_entry(f, entry)] or raw_pool
 
     if selected_qual:
         matched_files = [
@@ -1462,12 +1483,20 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
 
     await query.answer(f"Searching: {final_query}")
 
-    pool_files = await _fetch_candidate_files(
-        target_chat_id,
-        search_base,
-        key=target_key,
-        strict_season=strict_season,
-    )
+    if entry and entry.get("files"):
+        pool_files = list(entry["files"])
+    else:
+        raw_pool = await _fetch_candidate_files(
+            target_chat_id,
+            search_base,
+            key=target_key,
+            strict_season=strict_season,
+        )
+        pool_files = (
+            [f for f in raw_pool if _file_matches_entry(f, entry)] or raw_pool
+            if entry else raw_pool
+        )
+
     if selected_qual:
         matched_files = [
             f for f in pool_files
