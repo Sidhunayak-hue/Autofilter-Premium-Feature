@@ -658,6 +658,82 @@ def build_quality_picker_markup(
     return InlineKeyboardMarkup(buttons)
 
 
+async def _open_entry_results_directly(
+    client,
+    query_or_msg,
+    entry: dict,
+    *,
+    quality: str | None = None,
+    picker_msg=None,
+    cached_data: dict | None = None,
+):
+    if isinstance(query_or_msg, CallbackQuery):
+        cached = cached_data
+        if cached is None and picker_msg is not None:
+            for item in SIMPLIFIED_SEARCH_CACHE.values():
+                if isinstance(item, dict) and item.get("orig_message") and item.get("entries"):
+                    if entry in item["entries"]:
+                        cached = item
+                        break
+        target_msg = (
+            (cached.get("orig_message") if isinstance(cached, dict) else None)
+            or query_or_msg.message.reply_to_message
+            or query_or_msg.message
+        )
+    else:
+        target_msg = query_or_msg
+
+    target_chat_id = target_msg.chat.id if getattr(target_msg, "chat", None) else query_or_msg.message.chat.id
+
+    if entry.get("search_query"):
+        search_base = entry["search_query"]
+    elif entry.get("season") is not None and entry.get("title"):
+        search_base = f"{entry['title']} S{int(entry['season']):02d}"
+    else:
+        search_base = entry.get("label") or entry.get("title") or ""
+
+    strict_season = entry.get("season")
+
+    if quality and quality.lower().strip() != "all":
+        selected_qual = quality.lower().strip()
+        final_query = f"{search_base} {selected_qual}".strip()
+    else:
+        selected_qual = None
+        final_query = search_base
+
+    pool_files = await _fetch_candidate_files(
+        target_chat_id,
+        search_base,
+        strict_season=strict_season,
+    )
+    if not pool_files and entry.get("files"):
+        pool_files = list(entry["files"])
+
+    if selected_qual:
+        matched_files = [
+            f for f in pool_files
+            if (_extract_quality_from_file(f) or "").lower() == selected_qual
+        ]
+    else:
+        matched_files = pool_files
+
+    if picker_msg is not None:
+        try:
+            await picker_msg.delete()
+        except Exception:
+            pass
+
+    await auto_filter(
+        client,
+        target_msg,
+        skip_picker=True,
+        direct_search=final_query,
+        direct_files=sort_episode_files(matched_files),
+        base_pool_files=pool_files,
+        initial_quality=selected_qual,
+    )
+
+
 async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
     try:
         all_files, _, _ = await get_search_results(
@@ -690,6 +766,10 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     if len(entries) == 1:
         single_entry = entries[0]
+        if single_entry.get("type") == "movie":
+            await _open_entry_results_directly(client, message, single_entry)
+            return True
+
         await message.reply_text(
             text=f"<b>{_esc(single_entry['label'])} — choose quality</b>",
             reply_markup=build_quality_picker_markup(
@@ -1254,6 +1334,17 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
     entry = entries[idx]
+    if entry.get("type") == "movie":
+        await query.answer(f"Loading: {entry.get('label') or entry.get('title')}")
+        await _open_entry_results_directly(
+            client,
+            query,
+            entry,
+            picker_msg=query.message,
+            cached_data=cached,
+        )
+        return
+
     show_back = len(entries) > 1
 
     await query.message.edit_text(
