@@ -544,6 +544,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
 
 
 
+
 def parse_file_entry(file) -> dict:
     raw = getattr(file, "file_name", None) or getattr(file, "caption", None) or ""
     raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
@@ -558,18 +559,37 @@ def parse_file_entry(file) -> dict:
 
     season = None
 
-    if sm := SEASON_EXTRACT_RE.search(normalized_raw):
-        s_val = sm.group(1) or sm.group(2) or sm.group(3)
-        if s_val:
-            season = int(s_val)
-    elif re.search(r"\bep(?:isode)?\s*\d{1,3}\b", normalized_raw, re.IGNORECASE):
+    # Detect seasons 1–20 with E or EP episode formats.
+    season_episode_re = re.compile(
+        r"\bs(?:0?[1-9]|1\d|20)\s*[-._ ]?\s*e(?:p)?\s*\d{1,3}\b",
+        re.IGNORECASE,
+    )
+
+    season_only_re = re.compile(
+        r"\bs(?:0?[1-9]|1\d|20)\b",
+        re.IGNORECASE,
+    )
+
+    if sm := season_episode_re.search(normalized_raw):
+        season_match = re.search(r"\d{1,2}", sm.group(0))
+        if season_match:
+            season = int(season_match.group(0))
+    elif sm := season_only_re.search(normalized_raw):
+        season_match = re.search(r"\d{1,2}", sm.group(0))
+        if season_match:
+            season = int(season_match.group(0))
+    elif re.search(
+        r"\bep(?:isode)?\s*\d{1,3}\b",
+        normalized_raw,
+        re.IGNORECASE,
+    ):
         season = 1
 
     quality = _extract_quality_from_file(file)
 
     cut_pattern = re.compile(
-        r"\bs\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{0,3}\b|"
-        r"\bs\d{1,2}\b|"
+        r"\bs(?:0?[1-9]|1\d|20)\s*[-._ ]?\s*e(?:p)?\s*\d{0,3}\b|"
+        r"\bs(?:0?[1-9]|1\d|20)\b|"
         r"\bseason\s*\d+|"
         r"\bep(?:isode)?\s*\d{1,3}\b|"
         r"\b360p|480p|540p|720p|1080p|1440p|2160p|4k|"
@@ -594,7 +614,11 @@ def parse_file_entry(file) -> dict:
         "br", "bd", "hd", "dvd", "web", "rip", "dl", "scr"
     }
 
-    words = [w for w in head.split() if w.lower() not in noise_plus_rip]
+    words = [
+        w for w in head.split()
+        if w.lower() not in noise_plus_rip
+    ]
+
     clean_title = _smart_title_case(" ".join(words))
 
     return {
@@ -604,6 +628,7 @@ def parse_file_entry(file) -> dict:
         "season": season,
         "quality": quality,
     }
+
 
 
 
