@@ -1195,7 +1195,7 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(token)
     if not cached or idx < 0 or idx >= len(cached["entries"]):
-        return await query.answer("Search list expired. Please search again.", show_alert=True)
+        return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
     entry = cached["entries"][idx]
     show_back = len(cached["entries"]) > 1
@@ -1227,7 +1227,7 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(token)
     if not cached:
-        return await query.answer("Search list expired. Please search again.", show_alert=True)
+        return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
     await query.message.edit_text(
         text=f"<b>Multiple results found for:</b> <code>{_esc(cached['query_text'])}</code>",
@@ -1239,6 +1239,7 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
 
 @Client.on_callback_query(filters.regex(r"^pickqual#"))
 async def pick_quality_callback(client: Client, query: CallbackQuery):
+    print("DEBUG PICKQUAL:", query.data, "| TEXT:", repr(getattr(query.message, "text", None)))
     try:
         _, token, idx_str, qual, req_user = query.data.split("#", 4)
         idx = int(idx_str)
