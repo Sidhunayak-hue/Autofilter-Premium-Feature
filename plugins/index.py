@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from pyrogram import Client, filters
+from pyrogram import Client, filters, enums
 from pyrogram.errors import (
     FloodWait,
     ChatAdminRequired,
@@ -9,14 +9,13 @@ from pyrogram.errors import (
     PeerIdInvalid,
     MessageNotModified,
 )
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, Message
 from info import ADMINS, MULTIPLE_DB, LOG_CHANNEL
 from database.ia_filterdb import Media, Media2
 from utils import temp
 
 logger = logging.getLogger(__name__)
 
-# Ensure control flags exist on `temp`
 if not hasattr(temp, "LOCK"):
     temp.LOCK = False
 if not hasattr(temp, "CANCEL"):
@@ -44,15 +43,32 @@ def _readable_time(seconds: float) -> str:
 
 
 def _get_reader_client(bot_client: Client) -> Client:
-    """Use a dedicated userbot/reader client on `temp.BOT` if present and running, else `bot_client`."""
     reader = getattr(temp, "BOT", None)
     if reader is not None and getattr(reader, "is_connected", True):
         return reader
     return bot_client
 
 
+def _extract_forward_source(message: Message) -> tuple[int | str | None, int | None]:
+    """Extract (source_chat_id_or_username, source_message_id) across Pyrogram/Pyrofork versions."""
+    fwd_chat = getattr(message, "forward_from_chat", None)
+    fwd_msg_id = getattr(message, "forward_from_message_id", None)
+    if fwd_chat is not None:
+        src_id = getattr(fwd_chat, "username", None) or getattr(fwd_chat, "id", None)
+        return src_id, fwd_msg_id
+
+    origin = getattr(message, "forward_origin", None)
+    if origin is not None:
+        chat = getattr(origin, "chat", None) or getattr(origin, "sender_chat", None)
+        msg_id = getattr(origin, "message_id", None) or fwd_msg_id
+        if chat is not None:
+            src_id = getattr(chat, "username", None) or getattr(chat, "id", None)
+            return src_id, msg_id
+
+    return None, None
+
+
 def _extract_media_doc(message) -> dict | None:
-    """Extract media metadata from a Pyrogram message for indexing."""
     if not message or getattr(message, "empty", False) or getattr(message, "service", None):
         return None
 
@@ -92,7 +108,6 @@ def _extract_media_doc(message) -> dict | None:
 
 
 async def _save_media_doc(doc: dict) -> str:
-    """Insert media document into MongoDB. Returns 'saved', 'duplicate', or 'error'."""
     file_id = doc.get("_id")
     if not file_id:
         return "error"
@@ -126,6 +141,56 @@ async def _save_media_doc(doc: dict) -> str:
         return "error"
 
 
+@Client.on_message(filters.private & filters.forwarded & filters.incoming)
+async def index_forwarded_prompt(client: Client, message: Message):
+    """Show confirmation prompt when an admin forwards a channel/group message in PM."""
+    user_id = message.from_user.id if message.from_user else 0
+    if not _is_admin(user_id):
+        return
+
+    src_chat, last_msg_id = _extract_forward_source(message)
+    if not src_chat or not last_msg_id:
+        return await message.reply_text(
+            "⚠️ <b>Could not read source channel/group details from this forwarded message.</b>\n"
+            "Try forwarding directly from a public/accessible channel or send the channel link/ID.",
+            parse_mode=enums.ParseMode.HTML,
+        )
+
+    reader = _get_reader_client(client)
+    resolved_chat_id = src_chat
+    chat_label = str(src_chat)
+    try:
+        chat_obj = await reader.get_chat(src_chat)
+        resolved_chat_id = getattr(chat_obj, "id", src_chat)
+        chat_label = getattr(chat_obj, "title", None) or getattr(chat_obj, "username", None) or str(resolved_chat_id)
+    except Exception as e:
+        logger.warning("Could not resolve forwarded chat %s: %s", src_chat, e)
+
+    skip = int(getattr(temp, "SKIP_NO", 0) or 0)
+    buttons = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "✅ Yes",
+                callback_data=f"index#accept#{resolved_chat_id}#{last_msg_id}#{skip}",
+            ),
+            InlineKeyboardButton(
+                "❌ Close",
+                callback_data="index#close",
+            ),
+        ]
+    ])
+
+    await message.reply_text(
+        f"<b>Do You Want To Index This Channel / Group ?</b>\n\n"
+        f"📌 <b>Chat:</b> <code>{chat_label}</code>\n"
+        f"🆔 <b>Chat ID:</b> <code>{resolved_chat_id}</code>\n"
+        f"📨 <b>Last Message ID:</b> <code>{last_msg_id}</code>\n"
+        f"⏭️ <b>Skip:</b> <code>{skip}</code>",
+        reply_markup=buttons,
+        parse_mode=enums.ParseMode.HTML,
+    )
+
+
 async def run_index_job(
     bot_client: Client,
     status_msg,
@@ -133,7 +198,6 @@ async def run_index_job(
     last_msg_id: int,
     skip: int = 0,
 ):
-    """Fetch messages from `skip + 1` to `last_msg_id` and save media files to DB."""
     reader = _get_reader_client(bot_client)
 
     saved_count = 0
@@ -155,7 +219,8 @@ async def run_index_job(
             await status_msg.edit_text(
                 f"❌ <b>Cannot access target chat</b> <code>{chat_id}</code>\n"
                 f"<b>Error:</b> <code>{e}</code>\n\n"
-                f"Ensure the bot/userbot is in the channel/group and has permission to view messages."
+                f"Ensure the bot/userbot is in the channel/group and has permission to view messages.",
+                parse_mode=enums.ParseMode.HTML,
             )
             return
         except Exception as e:
@@ -167,7 +232,8 @@ async def run_index_job(
 
         if start_id > end_id:
             await status_msg.edit_text(
-                f"⚠️ <b>Nothing to index:</b> start ID (<code>{start_id}</code>) is greater than last message ID (<code>{end_id}</code>)."
+                f"⚠️ <b>Nothing to index:</b> start ID (<code>{start_id}</code>) > last message ID (<code>{end_id}</code>).",
+                parse_mode=enums.ParseMode.HTML,
             )
             return
 
@@ -227,6 +293,7 @@ async def run_index_job(
                         f"✅ <b>Indexed:</b> <code>{saved_count}</code> | ♻️ <b>Dupes:</b> <code>{dup_count}</code> | ⚠️ <b>Errors:</b> <code>{err_count}</code>\n"
                         f"⏱️ <b>Elapsed:</b> <code>{elapsed}</code>",
                         reply_markup=cancel_kb,
+                        parse_mode=enums.ParseMode.HTML,
                     )
                 except FloodWait as fw:
                     await asyncio.sleep(int(getattr(fw, "value", 3)) + 1)
@@ -247,20 +314,20 @@ async def run_index_job(
             f"⏱️ <b>Duration:</b> <code>{elapsed}</code>"
         )
         try:
-            await status_msg.edit_text(summary)
+            await status_msg.edit_text(summary, parse_mode=enums.ParseMode.HTML)
         except Exception:
             pass
 
         if LOG_CHANNEL:
             try:
-                await bot_client.send_message(int(LOG_CHANNEL), summary)
+                await bot_client.send_message(int(LOG_CHANNEL), summary, parse_mode=enums.ParseMode.HTML)
             except Exception:
                 pass
 
     except Exception as e:
         logger.exception("Indexing job failed unexpectedly for chat %s: %s", chat_id, e)
         try:
-            await status_msg.edit_text(f"❌ <b>Indexing error:</b>\n<code>{e}</code>")
+            await status_msg.edit_text(f"❌ <b>Indexing error:</b>\n<code>{e}</code>", parse_mode=enums.ParseMode.HTML)
         except Exception:
             pass
     finally:
@@ -270,7 +337,6 @@ async def run_index_job(
 
 @Client.on_callback_query(filters.regex(r"^index#accept#"))
 async def index_accept_cb(client: Client, query: CallbackQuery):
-    """Start indexing when admin taps Yes on the index confirmation prompt."""
     actor_id = query.from_user.id if query.from_user else 0
     if not _is_admin(actor_id):
         return await query.answer("Only bot admins can start indexing.", show_alert=True)
@@ -281,9 +347,6 @@ async def index_accept_cb(client: Client, query: CallbackQuery):
             show_alert=True,
         )
 
-    # Supports:
-    # index#accept#<chat_id>#<last_msg_id>#<skip>
-    # index#accept#<chat_id>#<last_msg_id>
     parts = (query.data or "").split("#")
     if len(parts) < 4:
         return await query.answer("Invalid index callback data.", show_alert=True)
@@ -302,7 +365,8 @@ async def index_accept_cb(client: Client, query: CallbackQuery):
             f"⏳ <b>Starting index job...</b>\n"
             f"📌 <b>Chat ID:</b> <code>{chat_id}</code>\n"
             f"📨 <b>Last Message ID:</b> <code>{last_msg_id}</code>\n"
-            f"⏭️ <b>Skip:</b> <code>{skip}</code>"
+            f"⏭️ <b>Skip:</b> <code>{skip}</code>",
+            parse_mode=enums.ParseMode.HTML,
         )
     except Exception:
         status_msg = query.message
