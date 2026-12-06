@@ -43,35 +43,11 @@ SIMPLIFIED_SEARCH_CACHE = {}
 POSTER_CACHE = {}
 ACTIVE_RESULT_FILTERS = {}
 BASE_SEARCH_POOL_CACHE = {}
-IN_FLIGHT_PICKERS = set()
-ACTIVE_PICKER_BY_MSG = {}
 
 MAX_CACHE_ENTRIES = 500
 MAX_TELEGRAM_TEXT_LEN = 4096
 DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
 PICKER_COLLECTION_NAME = "simplified_pickers"
-
-ROMAN_NUMERALS = {"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
-
-QUALITY_TOKEN_MAP = [
-    (re.compile(r"\b(?:blu[\s._-]*ray|br[\s._-]*rip|bd[\s._-]*rip)\b", re.IGNORECASE), "bluray"),
-    (re.compile(r"\bweb[\s._-]*dl\b", re.IGNORECASE), "webdl"),
-    (re.compile(r"\bweb[\s._-]*rip\b", re.IGNORECASE), "webrip"),
-    (re.compile(r"\bhd[\s._-]*rip\b", re.IGNORECASE), "hdrip"),
-    (re.compile(r"\bdvd[\s._-]*rip\b", re.IGNORECASE), "dvdrip"),
-    (re.compile(r"\b(?:cam[\s._-]*rip|hdcam|hdtc|telesync|ts|tc)\b", re.IGNORECASE), "camrip"),
-]
-
-RELEASE_METADATA_RE = re.compile(
-    r"(?:\[[^\]]*\]|"
-    r"\b(?:360p|480p|540p|720p|1080p|1440p|2160p|4k|8k|uhd|fhd|hd)\b|"
-    r"\b(?:bluray|webdl|webrip|hdrip|dvdrip|camrip|hdtv|tvrip|dvdscr|predvd)\b|"
-    r"\b(?:x264|x265|h\.?264|h\.?265|hevc|av1|10bit|8bit|remux)\b|"
-    r"\b(?:aac|ac3|eac3|dd5\.?1|ddp5\.?1|dts(?:-?hd)?|truehd|atmos|flac|mp3|pcm)\b|"
-    r"\b\d+(?:\.\d+)?\s*(?:gb|mb|kb)\b|"
-    r"\b(?:esub|esubs|subs?|subtitle|subtitles|dub|dubbed|dual[\s._-]*audio|multi[\s._-]*audio|multi|uncut|extended|remastered|proper|repack|sample)\b)",
-    re.IGNORECASE,
-)
 
 EPISODE_PATTERN = re.compile(
     r"(?:S(\d{1,3})\s*[-._ ]?\s*E(?:p(?:isode)?)?\s*(\d{1,3})\b|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})\b|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
@@ -217,40 +193,6 @@ def _message_cache_key(msg) -> str | None:
     return None
 
 
-def _smart_title_case(text: str) -> str:
-    words = []
-    for token in (text or "").split():
-        low = token.lower()
-        if low in ROMAN_NUMERALS:
-            words.append(low.upper())
-        else:
-            words.append(low.capitalize())
-    return " ".join(words).strip()
-
-
-def normalize_release_quality_tokens(raw_text: str) -> str:
-    """Rule 1: Normalize BR Rip, BR-Rip, BRRip, Blu-Ray, WEB-DL, HD-Rip, etc. into canonical tokens."""
-    text = raw_text or ""
-    for pattern, canonical in QUALITY_TOKEN_MAP:
-        text = pattern.sub(f" {canonical} ", text)
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def strip_release_metadata(raw_text: str) -> str:
-    """Rule 2: Strip release metadata (resolutions, quality tokens, codecs, audio, sizes, tags)."""
-    text = normalize_release_quality_tokens(raw_text or "")
-    text = re.sub(r"@\S+|https?://\S+|www\.\S+", " ", text)
-    text = RELEASE_METADATA_RE.sub(" ", text)
-    # Remove parenthetical tags that only contain release metadata or extra duplicate years
-    text = re.sub(
-        r"\([^)]*\b(?:bluray|webdl|webrip|hdrip|dvdrip|camrip|360p|480p|540p|720p|1080p|1440p|2160p|4k|x264|x265|hevc|aac|dts|esub)\b[^)]*\)",
-        " ",
-        text,
-        flags=re.IGNORECASE,
-    )
-    return re.sub(r"\s+", " ", text).strip()
-
-
 async def _save_picker_to_db(token: str, query_text: str, entries: list[dict], chat_id: int | None):
     payload = {
         "_id": token,
@@ -260,7 +202,6 @@ async def _save_picker_to_db(token: str, query_text: str, entries: list[dict], c
             {
                 "type": e.get("type"),
                 "title": e.get("title"),
-                "norm_title": e.get("norm_title"),
                 "season": e.get("season"),
                 "year": e.get("year"),
                 "label": e.get("label"),
@@ -294,11 +235,10 @@ async def _get_picker_data(token: str) -> dict | None:
 
 
 def _strip_quality_tokens(text: str) -> str:
-    cleaned = normalize_release_quality_tokens(text or "")
     cleaned = re.sub(
-        r"\b(?:360p|480p|540p|720p|1080p|1440p|2160p|4k|uhd|bluray|webdl|webrip|hdrip|dvdrip|camrip)\b",
+        r"\b(?:360p|480p|540p|720p|1080p|1440p|2160p|4k|uhd)\b",
         " ",
-        cleaned,
+        text or "",
         flags=re.IGNORECASE,
     )
     return re.sub(r"\s+", " ", cleaned).strip()
@@ -351,8 +291,8 @@ def _file_matches_season(file, season_number: int) -> bool:
 
 def _file_matches_entry(file, entry: dict) -> bool:
     info = parse_file_entry(file)
-    entry_title = simplify_search_query(entry.get("norm_title") or entry.get("title") or "")
-    file_title = simplify_search_query(info.get("norm_title") or info.get("title") or "")
+    entry_title = simplify_search_query(entry.get("title") or "")
+    file_title = simplify_search_query(info.get("title") or "")
     if entry_title and file_title != entry_title:
         return False
 
@@ -412,12 +352,12 @@ def _build_welcome_caption(mention: str) -> str:
 
 
 def _clean_poster_title(raw_query: str) -> str:
-    q = strip_release_metadata(raw_query or "")
     q = re.sub(
         r"\b(s\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{1,3}|s\d{1,2}|season\s*\d+|ep(?:isode)?\s*\d{1,3}|"
-        r"hindi|tamil|telugu|malayalam|kannada|english)\b",
+        r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"web\s*dl|webrip|bluray|brrip|hdrip|esub|hindi|tamil|telugu|malayalam|kannada|english)\b",
         " ",
-        q,
+        raw_query or "",
         flags=re.IGNORECASE,
     )
     q = re.sub(r"\s+", " ", q).strip()
@@ -530,7 +470,8 @@ def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
 
 
 def simplify_search_query(raw_text: str) -> str:
-    text = strip_release_metadata((raw_text or "").strip().lower())
+    text = (raw_text or "").strip().lower()
+    text = re.sub(r"@\S+|https?://\S+|www\.\S+", " ", text)
     text = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", text)
     text = re.sub(r"[._\-:/\\()\[\]{}]+", " ", text)
     tokens = [t for t in text.split() if t and t not in SEARCH_NOISE_TOKENS]
@@ -583,48 +524,41 @@ def parse_file_entry(file) -> dict:
     raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
     raw = re.sub(r"\.(mkv|mp4|avi|mov|webm)$", "", raw, flags=re.IGNORECASE)
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
-
-    # Rule 1 & 2: Normalize release quality tokens and strip release metadata first
-    cleaned_meta = strip_release_metadata(raw)
-    cleaned_meta = re.sub(r"[._\-]+", " ", cleaned_meta)
-    cleaned_meta = re.sub(r"\s+", " ", cleaned_meta).strip()
+    raw = re.sub(r"[._\-]+", " ", raw)
 
     season = None
-    if sm := SEASON_EXTRACT_RE.search(cleaned_meta):
+    if sm := SEASON_EXTRACT_RE.search(raw):
         s_val = sm.group(1) or sm.group(2) or sm.group(3)
         if s_val:
             season = int(s_val)
-    elif re.search(r"\bep(?:isode)?\s*\d{1,3}\b", cleaned_meta, re.IGNORECASE):
+    elif re.search(r"\bep(?:isode)?\s*\d{1,3}\b", raw, re.IGNORECASE):
         season = 1
 
     quality = _extract_quality_from_file(file)
 
-    # Extract 4-digit year (1900-2099)
-    years = re.findall(r"\b((?:19|20)\d{2})\b", cleaned_meta)
-    year = years[-1] if years else ""
+    year = ""
+    if ym := re.search(r"\b((?:19|20)\d{2})\b", raw):
+        year = ym.group(1)
 
-    # Cut any remaining language/season/episode tail after title
     cut_pattern = re.compile(
         r"\b(?:s\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{1,3}\b|s\d{1,2}\b|season\s*\d+|ep(?:isode)?\s*\d{1,3}\b|"
+        r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"web\s*dl|webrip|bluray|brrip|hdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
         r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
         re.IGNORECASE,
     )
-    m = cut_pattern.search(cleaned_meta)
-    head = cleaned_meta[:m.start()] if m else cleaned_meta
+    m = cut_pattern.search(raw)
+    head = raw[:m.start()] if m else raw
+    if year and head.strip().endswith(year):
+        head = head.strip()[: -len(year)]
 
-    # Remove all 4-digit years from title portion so duplicate/trailing years never leak into title
-    head_no_years = re.sub(r"\b(?:19|20)\d{2}\b", " ", head)
-    head_no_years = _strip_season_tokens(head_no_years)
-    head_no_years = re.sub(r"[^\w\s]+", " ", head_no_years)
-
-    words = [w for w in head_no_years.split() if w.lower() not in SEARCH_NOISE_TOKENS]
-    norm_title = re.sub(r"\s+", " ", " ".join(words)).strip().lower()
-    clean_title = _smart_title_case(norm_title)
+    head = _strip_season_tokens(head)
+    words = [w for w in head.split() if w.lower() not in SEARCH_NOISE_TOKENS]
+    clean_title = re.sub(r"\s+", " ", " ".join(words)).strip().title()
 
     return {
         "file": file,
         "title": clean_title,
-        "norm_title": norm_title,
         "year": year,
         "season": season,
         "quality": quality,
@@ -645,7 +579,6 @@ def collect_entry_qualities(entry: dict) -> list[str]:
 
 
 def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]:
-    """Rules 3 & 4: Group files by (normalized_title, year) [and season for series] keeping distinct years & titles separate."""
     q = simplify_search_query(query)
     if not q or not files:
         return []
@@ -656,8 +589,11 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     for f in files:
         info = parse_file_entry(f)
         title = info["title"]
-        norm_title = info["norm_title"]
-        if not title or not norm_title:
+        if not title:
+            continue
+
+        norm_title = simplify_search_query(title)
+        if not norm_title:
             continue
 
         title_tokens = set(norm_title.split())
@@ -672,15 +608,14 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         token_overlap = len(q_tokens & title_tokens)
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
 
-        year_str = str(info["year"] or "").strip()
-        year_part = f" {year_str}" if year_str else ""
-
         if info["season"] is not None:
-            key = ("series", norm_title, year_str, int(info["season"]))
+            key = ("series", title.lower(), info["season"])
+            year_part = f" {info['year']}" if info["year"] else ""
             label = f"{title}{year_part} Season {info['season']}"
-            search_query = f"{title}{year_part} S{int(info['season']):02d}".strip()
+            search_query = f"{title} S{info['season']:02d}"
         else:
-            key = ("movie", norm_title, year_str)
+            year_part = f" {info['year']}" if info["year"] else ""
+            key = ("movie", title.lower(), info["year"])
             label = f"{title}{year_part}".strip()
             search_query = label
 
@@ -688,9 +623,8 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
             buckets[key] = {
                 "type": "series" if info["season"] is not None else "movie",
                 "title": title,
-                "norm_title": norm_title,
                 "season": info["season"],
-                "year": year_str,
+                "year": info["year"],
                 "label": label,
                 "search_query": search_query,
                 "qualities": set(),
@@ -712,7 +646,6 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         key=lambda e: (
             -round(e["score"], 2),
             e["season"] if e["season"] is not None else 999,
-            e["year"] or "9999",
             e["label"],
         )
     )
@@ -720,16 +653,10 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
 
 
 def build_entry_picker_markup(entries: list[dict], token: str, user_id: int) -> InlineKeyboardMarkup:
-    seen_labels = set()
-    buttons = []
-    for idx, entry in enumerate(entries):
-        lbl = entry["label"]
-        if lbl in seen_labels:
-            continue
-        seen_labels.add(lbl)
-        buttons.append([
-            InlineKeyboardButton(text=f"📁 {lbl}", callback_data=f"pickentry#{token}#{idx}#{user_id}")
-        ])
+    buttons = [
+        [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{token}#{idx}#{user_id}")]
+        for idx, entry in enumerate(entries)
+    ]
     buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
     return InlineKeyboardMarkup(buttons)
 
@@ -790,8 +717,7 @@ async def _open_entry_results_directly(
     if entry.get("search_query"):
         search_base = entry["search_query"]
     elif entry.get("season") is not None and entry.get("title"):
-        yr = f" {entry['year']}" if entry.get("year") else ""
-        search_base = f"{entry['title']}{yr} S{int(entry['season']):02d}".strip()
+        search_base = f"{entry['title']} S{int(entry['season']):02d}"
     else:
         search_base = entry.get("label") or entry.get("title") or ""
 
@@ -841,75 +767,60 @@ async def _open_entry_results_directly(
 
 
 async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
-    """Rule 5: Prevent duplicate result pickers per search message/query."""
-    msg_key = _message_cache_key(message)
-    if msg_key and (msg_key in IN_FLIGHT_PICKERS or msg_key in ACTIVE_PICKER_BY_MSG):
-        return True
-
-    if msg_key:
-        IN_FLIGHT_PICKERS.add(msg_key)
-
     try:
-        try:
-            all_files, _, _ = await get_search_results(
-                message.chat.id,
-                query_text,
-                offset=0,
-                max_results=500,
-                filter=True,
-            )
-        except Exception:
-            all_files = files
-
-        pool = all_files or files
-        entries = build_search_entries(query_text, pool, limit=15)
-        if not entries:
-            return False
-
-        if msg_key:
-            ACTIVE_PICKER_BY_MSG[msg_key] = True
-
-        user_id = message.from_user.id if message.from_user else 0
-        token = uuid.uuid4().hex[:10]
-        _cache_set(
-            SIMPLIFIED_SEARCH_CACHE,
-            token,
-            {
-                "query_text": query_text,
-                "entries": entries,
-                "orig_message": message,
-            },
+        all_files, _, _ = await get_search_results(
+            message.chat.id,
+            query_text,
+            offset=0,
+            max_results=500,
+            filter=True,
         )
-        await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
+    except Exception:
+        all_files = files
 
-        if len(entries) == 1:
-            single_entry = entries[0]
-            if single_entry.get("type") == "movie":
-                await _open_entry_results_directly(client, message, single_entry)
-                return True
+    pool = all_files or files
+    entries = build_search_entries(query_text, pool, limit=15)
+    if not entries:
+        return False
 
-            await message.reply_text(
-                text=f"<b>{_esc(single_entry['label'])} — choose quality</b>",
-                reply_markup=build_quality_picker_markup(
-                    single_entry,
-                    token,
-                    0,
-                    user_id,
-                    show_back=False,
-                ),
-                parse_mode=enums.ParseMode.HTML,
-            )
+    user_id = message.from_user.id if message.from_user else 0
+    token = uuid.uuid4().hex[:10]
+    _cache_set(
+        SIMPLIFIED_SEARCH_CACHE,
+        token,
+        {
+            "query_text": query_text,
+            "entries": entries,
+            "orig_message": message,
+        },
+    )
+    await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
+
+    if len(entries) == 1:
+        single_entry = entries[0]
+        if single_entry.get("type") == "movie":
+            await _open_entry_results_directly(client, message, single_entry)
             return True
 
         await message.reply_text(
-            text=f"<b>Multiple results found for:</b> <code>{_esc(query_text)}</code>",
-            reply_markup=build_entry_picker_markup(entries, token, user_id),
+            text=f"<b>{_esc(single_entry['label'])} — choose quality</b>",
+            reply_markup=build_quality_picker_markup(
+                single_entry,
+                token,
+                0,
+                user_id,
+                show_back=False,
+            ),
             parse_mode=enums.ParseMode.HTML,
         )
         return True
-    finally:
-        if msg_key:
-            IN_FLIGHT_PICKERS.discard(msg_key)
+
+    await message.reply_text(
+        text=f"<b>Multiple results found for:</b> <code>{_esc(query_text)}</code>",
+        reply_markup=build_entry_picker_markup(entries, token, user_id),
+        parse_mode=enums.ParseMode.HTML,
+    )
+    return True
 
 
 def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
@@ -1538,8 +1449,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         if entry.get("search_query"):
             search_base = entry["search_query"]
         elif entry.get("season") is not None and entry.get("title"):
-            yr = f" {entry['year']}" if entry.get("year") else ""
-            search_base = f"{entry['title']}{yr} S{int(entry['season']):02d}".strip()
+            search_base = f"{entry['title']} S{int(entry['season']):02d}"
         else:
             search_base = entry.get("label") or entry.get("title") or ""
         strict_season = entry.get("season")
@@ -2994,7 +2904,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 photo="https://i.ibb.co/0jC8MSDZ/photo-2025-07-26-10-42-36-7531339283701956616.jpg",
                 caption=(
                     "<b>🥳 ᴄᴏɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ\n\n"
-                    "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀɪᴀʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰᴏʀᴍ ɴᴏᴡ !\n\n"
+                    "🎉 ʏᴏᴜ ᴄᴀɴ ᴜsᴇ ꜰʀᴇᴇ ᴛʀᴀɪʟ ꜰᴏʀ <u>5 ᴍɪɴᴜᴛᴇs</u> ꜰʀᴏᴍ ɴᴏᴡ !\n\n"
                     "ɴᴇᴇᴅ ᴘʀᴇᴍɪᴜᴍ 👉🏻 /plan</b>"
                 ),
                 parse_mode=enums.ParseMode.HTML,
