@@ -20,6 +20,7 @@ from dreamxbotz.Bot import dreamxbotz
 from dreamxbotz.util.keepalive import ping_server
 from dreamxbotz.Bot.clients import initialize_clients
 from PIL import Image
+
 Image.MAX_IMAGE_PIXELS = 500_000_000
 
 import logging
@@ -35,67 +36,75 @@ logging.getLogger("pymongo").setLevel(logging.WARNING)
 
 botStartTime = time.time()
 ppath = "plugins/*.py"
-files = glob.glob(ppath)
+files = sorted(glob.glob(ppath))
+
 
 async def dreamxbotz_start():
-    print('\n\nInitalizing DreamxBotz')
+    print('\n\nInitializing DreamxBotz', flush=True)
     await dreamxbotz.start()
     bot_info = await dreamxbotz.get_me()
     dreamxbotz.username = bot_info.username
     await initialize_clients()
+
     for name in files:
-        with open(name) as a:
-            patt = Path(a.name)
-            plugin_name = patt.stem.replace(".py", "")
-            plugins_dir = Path(f"plugins/{plugin_name}.py")
-            import_path = "plugins.{}".format(plugin_name)
-            spec = importlib.util.spec_from_file_location(import_path, plugins_dir)
-            load = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(load)
-            sys.modules["plugins." + plugin_name] = load
-            print("DreamxBotz Imported => " + plugin_name)
+        patt = Path(name)
+        plugin_name = patt.stem
+        plugins_dir = Path(f"plugins/{plugin_name}.py")
+        import_path = f"plugins.{plugin_name}"
+        spec = importlib.util.spec_from_file_location(import_path, plugins_dir)
+        load = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(load)
+        sys.modules[import_path] = load
+        print(f"DreamxBotz Imported => {plugin_name}", flush=True)
+
     if ON_HEROKU:
-        asyncio.create_task(ping_server()) 
+        asyncio.create_task(ping_server())
+
     b_users, b_chats = await db.get_banned()
     temp.BANNED_USERS = b_users
     temp.BANNED_CHATS = b_chats
+
     await Media.ensure_indexes()
     if MULTIPLE_DB:
         await Media2.ensure_indexes()
-        print("Multiple Database Mode On. Now Files Will Be Save In Second DB If First DB Is Full")
+        print("Multiple Database Mode On. Now Files Will Be Save In Second DB If First DB Is Full", flush=True)
     else:
-        print("Single DB Mode On ! Files Will Be Save In First Database")
+        print("Single DB Mode On ! Files Will Be Save In First Database", flush=True)
+
     me = await dreamxbotz.get_me()
     temp.ME = me.id
     temp.U_NAME = me.username
     temp.B_NAME = me.first_name
     temp.B_LINK = me.mention
     dreamxbotz.username = '@' + me.username
+
     asyncio.create_task(check_expired_premium(dreamxbotz))
     logging.info(f"{me.first_name} with Pyrogram v{__version__} (Layer {layer}) started on {me.username}.")
     logging.info(LOG_STR)
     logging.info(script.LOGO)
+
     tz = pytz.timezone('Asia/Kolkata')
     today = date.today()
     now = datetime.now(tz)
-    time = now.strftime("%H:%M:%S %p")
-    await dreamxbotz.send_message(chat_id=LOG_CHANNEL, text=script.RESTART_TXT.format(temp.B_LINK, today, time))
+    now_time = now.strftime("%H:%M:%S %p")
+    await dreamxbotz.send_message(chat_id=LOG_CHANNEL, text=script.RESTART_TXT.format(temp.B_LINK, today, now_time))
+
     app = web.AppRunner(await web_server())
     await app.setup()
     bind_address = "0.0.0.0"
     await web.TCPSite(app, bind_address, PORT).start()
     asyncio.create_task(keep_alive())
     await idle()
-    
+
+
 if __name__ == '__main__':
-    loop = asyncio.get_event_loop()
     while True:
         try:
-            loop.run_until_complete(dreamxbotz_start())
-            break  
+            asyncio.run(dreamxbotz_start())
+            break
         except FloodWait as e:
-            print(f"FloodWait! Sleeping for {e.value} seconds.")
-            time.sleep(e.value) 
+            print(f"FloodWait! Sleeping for {e.value} seconds.", flush=True)
+            time.sleep(e.value)
         except KeyboardInterrupt:
             logging.info('Service Stopped Bye 👋')
             break
