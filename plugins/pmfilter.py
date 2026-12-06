@@ -1292,9 +1292,11 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     base_label = re.sub(r"\s*[—–-]\s*choose quality\s*$", "", picker_header, flags=re.IGNORECASE).strip()
     if not base_label and cached:
         base_label = (cached.get("query_text") or "").strip()
+    if not base_label and query.message.reply_to_message and query.message.reply_to_message.text:
+        base_label = query.message.reply_to_message.text.strip()
 
     if not base_label:
-        return await query.answer("Search list expired. Please search again.", show_alert=True)
+        return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
     season_match = re.search(r"\bSeason\s*0*(\d+)\b", base_label, flags=re.IGNORECASE)
     if season_match:
