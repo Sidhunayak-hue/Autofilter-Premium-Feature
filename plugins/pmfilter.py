@@ -48,14 +48,14 @@ MAX_CACHE_ENTRIES = 500
 DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
 
 EPISODE_PATTERN = re.compile(
-    r"(?:S(\d{1,3})\s*[-._ ]?\s*E(\d{1,3})|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
+    r"(?:S(\d{1,3})\s*[-._ ]?\s*E(?:p(?:isode)?)?\s*(\d{1,3})\b|Season\s*(\d{1,3}).*?Ep(?:isode)?\s*(\d{1,3})\b|\bEp(?:isode)?\s*(\d{1,3})\b|\bE(\d{1,3})\b)",
     re.IGNORECASE,
 )
 
 QUALITY_ORDER = ["360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k"]
 QUALITY_EXTRACT_RE = re.compile(r"\b(360p|480p|540p|720p|1080p|1440p|2160p|4k)\b", re.IGNORECASE)
 SEASON_EXTRACT_RE = re.compile(
-    r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E\d{1,3}|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
+    r"(?:\bS(\d{1,2})\s*[-._ ]?\s*E(?:p(?:isode)?)?\s*\d{1,3}\b|\bSeason\s*0*(\d{1,2})\b|\bS0*(\d{1,2})\b)",
     re.IGNORECASE,
 )
 
@@ -187,7 +187,7 @@ def _strip_quality_tokens(text: str) -> str:
 
 def _strip_season_tokens(text: str) -> str:
     cleaned = re.sub(
-        r"(?:\bseason\s*\d+\b|\bs\d{1,2}\b)",
+        r"(?:\bseason\s*\d+\b|\bs\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{1,3}\b|\bs\d{1,2}\b|\bep(?:isode)?\s*\d{1,3}\b)",
         " ",
         text or "",
         flags=re.IGNORECASE,
@@ -275,7 +275,8 @@ def _build_welcome_caption(mention: str) -> str:
 
 def _clean_poster_title(raw_query: str) -> str:
     q = re.sub(
-        r"\b(s\d{1,2}\s*e\d{1,3}|s\d{1,2}|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"\b(s\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{1,3}|s\d{1,2}|season\s*\d+|ep(?:isode)?\s*\d{1,3}|"
+        r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
         r"web\s*dl|webrip|bluray|brrip|hdrip|esub|hindi|tamil|telugu|malayalam|kannada|english)\b",
         " ",
         raw_query or "",
@@ -452,6 +453,8 @@ def parse_file_entry(file) -> dict:
         s_val = sm.group(1) or sm.group(2) or sm.group(3)
         if s_val:
             season = int(s_val)
+    elif re.search(r"\bep(?:isode)?\s*\d{1,3}\b", raw, re.IGNORECASE):
+        season = 1
 
     quality = _extract_quality_from_file(file)
 
@@ -460,7 +463,8 @@ def parse_file_entry(file) -> dict:
         year = ym.group(1)
 
     cut_pattern = re.compile(
-        r"\b(?:s\d{1,2}\s*e\d{1,3}|s\d{1,2}\b|season\s*\d+|360p|480p|540p|720p|1080p|1440p|2160p|4k|"
+        r"\b(?:s\d{1,2}\s*[-._ ]?\s*e(?:p(?:isode)?)?\s*\d{1,3}\b|s\d{1,2}\b|season\s*\d+|ep(?:isode)?\s*\d{1,3}\b|"
+        r"360p|480p|540p|720p|1080p|1440p|2160p|4k|"
         r"web\s*dl|webrip|bluray|brrip|hdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
         r"hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
         re.IGNORECASE,
@@ -470,6 +474,7 @@ def parse_file_entry(file) -> dict:
     if year and head.strip().endswith(year):
         head = head.strip()[: -len(year)]
 
+    head = _strip_season_tokens(head)
     words = [w for w in head.split() if w.lower() not in SEARCH_NOISE_TOKENS]
     clean_title = re.sub(r"\s+", " ", " ".join(words)).strip().title()
 
@@ -1235,7 +1240,6 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^pickqual#"))
 async def pick_quality_callback(client: Client, query: CallbackQuery):
     try:
-        await query.answer(f"DEBUG pickqual: {query.data[:30]}", show_alert=True)
         _, token, idx_str, qual, req_user = query.data.split("#", 4)
         idx = int(idx_str)
         req_user_id = int(req_user)
