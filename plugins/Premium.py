@@ -557,33 +557,41 @@ def parse_file_entry(file) -> dict:
         raw,
     )
 
+    
     season = None
 
-    # Detect seasons 1–20 with E or EP episode formats.
     season_episode_re = re.compile(
-        r"\bs(?:0?[1-9]|1\d|20)\s*[-._ ]?\s*e(?:p)?\s*\d{1,3}\b",
+        r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)"
+        r"\s*[-._ ]?\s*E(?:P)?\s*\d{0,3}(?!\d)",
         re.IGNORECASE,
     )
 
     season_only_re = re.compile(
-        r"\bs(?:0?[1-9]|1\d|20)\b",
+        r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)(?![A-Z0-9])",
         re.IGNORECASE,
     )
 
-    if sm := season_episode_re.search(normalized_raw):
-        season_match = re.search(r"\d{1,2}", sm.group(0))
-        if season_match:
-            season = int(season_match.group(0))
+    sm = season_episode_re.search(normalized_raw)
+
+    if sm:
+        season_number = re.search(
+            r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)",
+            sm.group(0),
+            re.IGNORECASE,
+        )
+        if season_number:
+            season = int(season_number.group(1))
     elif sm := season_only_re.search(normalized_raw):
-        season_match = re.search(r"\d{1,2}", sm.group(0))
-        if season_match:
-            season = int(season_match.group(0))
+        season_number = re.search(r"\d{1,2}", sm.group(0))
+        if season_number:
+            season = int(season_number.group(0))
     elif re.search(
         r"\bep(?:isode)?\s*\d{1,3}\b",
         normalized_raw,
         re.IGNORECASE,
     ):
         season = 1
+
 
     quality = _extract_quality_from_file(file)
 
