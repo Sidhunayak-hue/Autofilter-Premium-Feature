@@ -28,7 +28,7 @@ import math
 import random
 import uuid
 import pytz
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 lock = asyncio.Lock()
 
@@ -45,6 +45,7 @@ ACTIVE_RESULT_FILTERS = {}
 BASE_SEARCH_POOL_CACHE = {}
 
 MAX_CACHE_ENTRIES = 500
+MAX_TELEGRAM_TEXT_LEN = 4096
 DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
 PICKER_COLLECTION_NAME = "simplified_pickers"
 
@@ -184,6 +185,14 @@ def _store_temp_files(key: str, files: list):
         temp.GETALL[key] = files
 
 
+def _message_cache_key(msg) -> str | None:
+    chat = getattr(msg, "chat", None)
+    msg_id = getattr(msg, "id", None)
+    if chat is not None and getattr(chat, "id", None) is not None and msg_id is not None:
+        return f"{chat.id}-{msg_id}"
+    return None
+
+
 async def _save_picker_to_db(token: str, query_text: str, entries: list[dict], chat_id: int | None):
     payload = {
         "_id": token,
@@ -201,7 +210,7 @@ async def _save_picker_to_db(token: str, query_text: str, entries: list[dict], c
             }
             for e in entries
         ],
-        "updated_at": datetime.utcnow(),
+        "updated_at": datetime.now(timezone.utc),
     }
     try:
         if hasattr(db, "db") and db.db is not None:
@@ -684,6 +693,7 @@ async def _open_entry_results_directly(
         target_msg = query_or_msg
 
     target_chat_id = target_msg.chat.id if getattr(target_msg, "chat", None) else query_or_msg.message.chat.id
+    target_key = _message_cache_key(target_msg)
 
     if entry.get("search_query"):
         search_base = entry["search_query"]
@@ -704,6 +714,7 @@ async def _open_entry_results_directly(
     pool_files = await _fetch_candidate_files(
         target_chat_id,
         search_base,
+        key=target_key,
         strict_season=strict_season,
     )
     if not pool_files and entry.get("files"):
@@ -1202,14 +1213,19 @@ def build_result_caption(query: str, first_name: str, count: int, files=None, ch
         f"⬇️Select The Preferred Languages Form Below"
     )
     if not button_mode and files:
-        cap += "\n\n<b><u>Your Requested Files Are Here</u></b>\n\n"
+        header_addition = "\n\n<b><u>Your Requested Files Are Here</u></b>\n\n"
+        if len(cap) + len(header_addition) < MAX_TELEGRAM_TEXT_LEN:
+            cap += header_addition
         for idx, file in enumerate(files, start=start_index):
             fname = _esc(clean_filename(getattr(file, "file_name", None) or getattr(file, "caption", None) or "File"))
-            cap += (
+            line = (
                 f"<b>\n{idx}. <a href='https://telegram.me/{temp.U_NAME}"
                 f"?start=file_{chat_id}_{file.file_id}'>"
                 f"[{_esc(get_size(file.file_size))}] {fname}\n</a></b>"
             )
+            if len(cap) + len(line) > MAX_TELEGRAM_TEXT_LEN - 32:
+                break
+            cap += line
     return cap
 
 
@@ -1403,6 +1419,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         or query.message
     )
     target_chat_id = target_msg.chat.id if getattr(target_msg, "chat", None) else query.message.chat.id
+    target_key = _message_cache_key(target_msg)
 
     entries = (cached or {}).get("entries") or []
     entry = entries[idx] if 0 <= idx < len(entries) else None
@@ -1448,6 +1465,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     pool_files = await _fetch_candidate_files(
         target_chat_id,
         search_base,
+        key=target_key,
         strict_season=strict_season,
     )
     if selected_qual:
@@ -1840,23 +1858,20 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
     selected_quality = (state.get("quality") or state.get("locked_quality") or "").lower().strip()
     strict_season = state.get("season")
 
+    all_for_query = await _fetch_candidate_files(
+        chat_id,
+        _strip_quality_tokens(search_txt) or search_txt,
+        key=key,
+        strict_season=strict_season,
+    )
     if selected_quality or strict_season is not None:
-        all_for_query = await _fetch_candidate_files(
-            chat_id,
-            _strip_quality_tokens(search_txt) or search_txt,
-            key=key,
-            strict_season=strict_season,
-        )
-        qual_matched = _filter_files_by_quality_and_language(
+        pool_files = _filter_files_by_quality_and_language(
             all_for_query or pool_files,
             quality=selected_quality or None,
             lang_code=None,
         )
-        pool_files = qual_matched
-    elif not pool_files and search_txt:
-        pool_files = await _fetch_candidate_files(
-            chat_id, search_txt, key=key, strict_season=strict_season
-        )
+    elif all_for_query:
+        pool_files = all_for_query
 
     avail_codes = _get_available_language_codes(pool_files)
     items = list(LANGUAGES.items())
@@ -2179,7 +2194,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 return await query.answer("Tʜᴀᴛ's ɴᴏᴛ ғᴏʀ ʏᴏᴜ!!", show_alert=True)
         return
 
-    if query.data.startswith("file"):
+    if query.data.startswith("file#"):
         ident, file_id = query.data.split("#", 1)
         user = query.message.reply_to_message.from_user.id if (query.message.reply_to_message and query.message.reply_to_message.from_user) else actor_id
         if int(user) != 0 and actor_id != int(user):
@@ -2198,7 +2213,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             logger.exception(e)
             return await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=sendfiles4_{key}")
 
-    elif query.data.startswith("del"):
+    elif query.data.startswith("del#"):
         ident, file_id = query.data.split("#", 1)
         files_ = await get_file_details(file_id)
         if not files_:
@@ -2572,7 +2587,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ʜᴀꜱ ʙᴇᴇɴ ᴜᴘʟᴏᴀᴅᴇᴅ ʙʏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs."
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Uᴘʟᴏᴀᴅᴇᴅ✅\n\n"
-                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
@@ -2618,7 +2633,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     f"<u>{content}</u> Yᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ ᴏᴜʀ ʙᴏᴛ'ꜱ ᴅᴀᴛᴀʙᴀꜱᴇ.\n"
                     f"Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>\n\n"
                     f"#Aᴠᴀɪʟᴀʙʟᴇ 💗\n"
-                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i>"
+                    f"<i>Bʟᴏᴄᴋᴇᴅ? Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ᴍᴇꜱꜱᴀɢᴇꜱ.</i></b>"
                 ),
                 reply_markup=InlineKeyboardMarkup(btn2)
             )
