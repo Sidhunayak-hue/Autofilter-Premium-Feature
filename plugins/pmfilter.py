@@ -836,7 +836,19 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         clear_best_match = query_covered and (len(entries) == 1 or score_lead >= 8.0)
 
         if len(entries) == 1 or clear_best_match:
-            await _open_entry_results_directly(client, message, best_entry)
+            if best_entry.get("type") == "series":
+                # A clear series match should skip the title-disambiguation
+                # message, but still offer quality selection before listing
+                # episodes. Movies intentionally go straight to their files.
+                await message.reply_text(
+                    text=f"<b>{_esc(best_entry.get('label') or best_entry.get('title') or query_text)} — choose quality</b>",
+                    reply_markup=build_quality_picker_markup(
+                        best_entry, token, 0, user_id, show_back=False
+                    ),
+                    parse_mode=enums.ParseMode.HTML,
+                )
+            else:
+                await _open_entry_results_directly(client, message, best_entry)
             return True
 
     await message.reply_text(
