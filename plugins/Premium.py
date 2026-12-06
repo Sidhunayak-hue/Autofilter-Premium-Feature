@@ -822,24 +822,22 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     )
     await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
 
-    if len(entries) == 1:
-        single_entry = entries[0]
-        if single_entry.get("type") == "movie":
-            await _open_entry_results_directly(client, message, single_entry)
-            return True
+    if entries:
+        # Auto-open a clear best match instead of showing the intermediate
+        # "Multiple results" picker. Keep the picker when the top candidates
+        # are genuinely ambiguous (similar scores).
+        best_entry = entries[0]
+        query_tokens = set(simplify_search_query(query_text).split())
+        best_title_tokens = set(simplify_search_query(best_entry.get("title") or "").split())
+        best_score = float(best_entry.get("score", 0) or 0)
+        second_score = float(entries[1].get("score", 0) or 0) if len(entries) > 1 else 0.0
+        query_covered = bool(query_tokens) and query_tokens.issubset(best_title_tokens)
+        score_lead = best_score - second_score
+        clear_best_match = query_covered and (len(entries) == 1 or score_lead >= 8.0)
 
-        await message.reply_text(
-            text=f"<b>{_esc(single_entry['label'])} — choose quality</b>",
-            reply_markup=build_quality_picker_markup(
-                single_entry,
-                token,
-                0,
-                user_id,
-                show_back=False,
-            ),
-            parse_mode=enums.ParseMode.HTML,
-        )
-        return True
+        if len(entries) == 1 or clear_best_match:
+            await _open_entry_results_directly(client, message, best_entry)
+            return True
 
     await message.reply_text(
         text=f"<b>Multiple results found for:</b> <code>{_esc(query_text)}</code>",
