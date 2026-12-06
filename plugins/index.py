@@ -141,6 +141,16 @@ async def _save_media_doc(doc: dict) -> str:
         return "error"
 
 
+@Client.on_message(filters.command("resetlock") & filters.private)
+async def reset_index_lock_cmd(client: Client, message: Message):
+    user_id = message.from_user.id if message.from_user else 0
+    if not _is_admin(user_id):
+        return
+    temp.LOCK = False
+    temp.CANCEL = False
+    await message.reply_text("🔓 <b>Index lock reset.</b>", parse_mode=enums.ParseMode.HTML)
+
+
 @Client.on_message(filters.private & filters.forwarded & filters.incoming)
 async def index_forwarded_prompt(client: Client, message: Message):
     """Show confirmation prompt when an admin forwards a channel/group message in PM."""
@@ -162,7 +172,11 @@ async def index_forwarded_prompt(client: Client, message: Message):
     try:
         chat_obj = await reader.get_chat(src_chat)
         resolved_chat_id = getattr(chat_obj, "id", src_chat)
-        chat_label = getattr(chat_obj, "title", None) or getattr(chat_obj, "username", None) or str(resolved_chat_id)
+        chat_label = (
+            getattr(chat_obj, "title", None)
+            or getattr(chat_obj, "username", None)
+            or str(resolved_chat_id)
+        )
     except Exception as e:
         logger.warning("Could not resolve forwarded chat %s: %s", src_chat, e)
 
@@ -198,6 +212,7 @@ async def run_index_job(
     last_msg_id: int,
     skip: int = 0,
 ):
+    """Fetch messages from `skip + 1` to `last_msg_id` and save media files to DB."""
     reader = _get_reader_client(bot_client)
 
     saved_count = 0
@@ -214,7 +229,11 @@ async def run_index_job(
     try:
         try:
             chat = await reader.get_chat(chat_id)
-            chat_title = getattr(chat, "title", None) or getattr(chat, "first_name", None) or str(chat_id)
+            chat_title = (
+                getattr(chat, "title", None)
+                or getattr(chat, "first_name", None)
+                or str(chat_id)
+            )
         except (ChatAdminRequired, ChannelPrivate, PeerIdInvalid) as e:
             await status_msg.edit_text(
                 f"❌ <b>Cannot access target chat</b> <code>{chat_id}</code>\n"
@@ -335,8 +354,11 @@ async def run_index_job(
         temp.CANCEL = False
 
 
-@Client.on_callback_query(filters.regex(r"^index#accept#"))
+@Client.on_callback_query(filters.regex(r"^(?:index#(?:accept|yes)#|(?:accept|yes)#)"))
 async def index_accept_cb(client: Client, query: CallbackQuery):
+    raw_data = query.data or ""
+    logger.warning("Index YES clicked: data=%r user=%s", raw_data, query.from_user.id if query.from_user else None)
+
     actor_id = query.from_user.id if query.from_user else 0
     if not _is_admin(actor_id):
         return await query.answer("Only bot admins can start indexing.", show_alert=True)
@@ -347,14 +369,16 @@ async def index_accept_cb(client: Client, query: CallbackQuery):
             show_alert=True,
         )
 
-    parts = (query.data or "").split("#")
-    if len(parts) < 4:
-        return await query.answer("Invalid index callback data.", show_alert=True)
+    parts = raw_data.split("#")
+    numeric_parts = [p for p in parts[1:] if p.lstrip("-").isdigit()]
+
+    if len(numeric_parts) < 2:
+        return await query.answer(f"Could not parse payload: {raw_data}", show_alert=True)
 
     try:
-        chat_id = int(parts[2])
-        last_msg_id = int(parts[3])
-        skip = int(parts[4]) if len(parts) >= 5 and parts[4].lstrip("-").isdigit() else 0
+        chat_id = int(numeric_parts[0])
+        last_msg_id = int(numeric_parts[1])
+        skip = int(numeric_parts[2]) if len(numeric_parts) >= 3 else int(getattr(temp, "SKIP_NO", 0) or 0)
     except ValueError:
         return await query.answer("Invalid chat ID or message ID.", show_alert=True)
 
