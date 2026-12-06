@@ -1245,37 +1245,95 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         return await query.answer("This is not your search request.", show_alert=True)
 
     cached = SIMPLIFIED_SEARCH_CACHE.get(token)
-    if not cached or idx < 0 or idx >= len(cached["entries"]):
+    target_msg = (
+        (cached.get("orig_message") if cached else None)
+        or query.message.reply_to_message
+        or query.message
+    )
+
+    if cached and 0 <= idx < len(cached.get("entries") or []):
+        entry = cached["entries"][idx]
+        season_files = list(entry.get("files") or [])
+
+        if qual == "all":
+            filtered_files = season_files
+            final_query = entry["search_query"]
+            selected_qual = None
+        else:
+            selected_qual = qual.lower().strip()
+            filtered_files = [
+                f for f in season_files
+                if (_extract_quality_from_file(f) or "").lower() == selected_qual
+            ]
+            final_query = f"{entry['search_query']} {selected_qual}".strip()
+
+        await query.answer(f"Searching: {final_query}")
+        try:
+            await query.message.delete()
+        except Exception:
+            pass
+        await auto_filter(
+            client,
+            target_msg,
+            skip_picker=True,
+            direct_search=final_query,
+            direct_files=sort_episode_files(filtered_files),
+            base_pool_files=season_files,
+            initial_quality=selected_qual,
+        )
+        return
+
+    picker_header = (query.message.text or query.message.caption or "").strip()
+    base_label = re.sub(r"\s*[—–-]\s*choose quality\s*$", "", picker_header, flags=re.IGNORECASE).strip()
+    if not base_label and cached:
+        base_label = (cached.get("query_text") or "").strip()
+
+    if not base_label:
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
-    entry = cached["entries"][idx]
-    season_files = list(entry.get("files") or [])
+    season_match = re.search(r"\bSeason\s*0*(\d+)\b", base_label, flags=re.IGNORECASE)
+    if season_match:
+        s_num = int(season_match.group(1))
+        clean_title = re.sub(r"\bSeason\s*0*\d+\b", "", base_label, flags=re.IGNORECASE).strip()
+        search_base = f"{clean_title} S{s_num:02d}".strip()
+        strict_season = s_num
+    else:
+        search_base = base_label
+        strict_season = None
 
     if qual == "all":
-        filtered_files = season_files
-        final_query = entry["search_query"]
         selected_qual = None
+        final_query = search_base
     else:
         selected_qual = qual.lower().strip()
-        filtered_files = [
-            f for f in season_files
-            if (_extract_quality_from_file(f) or "").lower() == selected_qual
-        ]
-        final_query = f"{entry['search_query']} {selected_qual}"
+        final_query = f"{search_base} {selected_qual}".strip()
 
     await query.answer(f"Searching: {final_query}")
-    target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
+    pool_files = await _fetch_candidate_files(
+        query.message.chat.id,
+        search_base,
+        strict_season=strict_season,
+    )
+    if selected_qual:
+        matched_files = [
+            f for f in pool_files
+            if (_extract_quality_from_file(f) or "").lower() == selected_qual
+        ]
+    else:
+        matched_files = pool_files
+
     try:
         await query.message.delete()
     except Exception:
         pass
+
     await auto_filter(
         client,
         target_msg,
         skip_picker=True,
         direct_search=final_query,
-        direct_files=sort_episode_files(filtered_files),
-        base_pool_files=season_files,
+        direct_files=sort_episode_files(matched_files),
+        base_pool_files=pool_files,
         initial_quality=selected_qual,
     )
 
