@@ -404,8 +404,10 @@ async def get_search_poster_url(query_text: str) -> str | None:
     return poster_url
 
 
+
 async def send_result_message(message, query_text: str, caption: str, reply_markup):
     poster_url = await get_search_poster_url(query_text)
+
     if poster_url and len(caption) <= 1024:
         try:
             return await message.reply_photo(
@@ -415,14 +417,18 @@ async def send_result_message(message, query_text: str, caption: str, reply_mark
                 parse_mode=enums.ParseMode.HTML,
             )
         except Exception as e:
-            logger.warning("reply_photo failed for '%s', falling back to text: %s", query_text, e)
+            logger.warning(
+                "reply_photo failed for '%s', falling back to text: %s",
+                query_text,
+                e
+            )
 
     return await message.reply_text(
         text=caption,
         reply_markup=reply_markup,
-        disable_web_page_preview=True,
         parse_mode=enums.ParseMode.HTML,
     )
+
 
 
 def format_autopost_qualities(raw_qualities) -> str:
