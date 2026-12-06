@@ -314,9 +314,11 @@ async def run_index_job(
         temp.CANCEL = False
 
 
-@Client.on_callback_query(filters.regex(r"^(?:index#(?:accept|yes)#|(?:accept|yes)#)"))
+@Client.on_callback_query(filters.regex(r"^index#accept#"))
 async def index_accept_cb(client: Client, query: CallbackQuery):
     raw_data = query.data or ""
+    logger.warning("Index YES callback received: %r", raw_data)
+
     actor_id = query.from_user.id if query.from_user else 0
     if not _is_admin(actor_id):
         return await query.answer("Only bot admins can start indexing.", show_alert=True)
@@ -328,7 +330,7 @@ async def index_accept_cb(client: Client, query: CallbackQuery):
         )
 
     parts = raw_data.split("#")
-    numeric_parts = [p for p in parts[1:] if p.lstrip("-").isdigit()]
+    numeric_parts = [p for p in parts[2:] if p.lstrip("-").isdigit()]
 
     if len(numeric_parts) < 2:
         return await query.answer(f"Could not parse payload: {raw_data}", show_alert=True)
