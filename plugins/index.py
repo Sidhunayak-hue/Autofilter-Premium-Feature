@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from types import SimpleNamespace
 from pyrogram import Client, filters, enums
 from pyrogram.errors import (
     FloodWait,
@@ -10,8 +11,8 @@ from pyrogram.errors import (
     MessageNotModified,
 )
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, Message
-from info import ADMINS, MULTIPLE_DB, LOG_CHANNEL
-from database.ia_filterdb import Media, Media2
+from info import ADMINS, LOG_CHANNEL
+from database.ia_filterdb import save_file
 from utils import temp
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,9 @@ if not hasattr(temp, "CURRENT"):
 
 def _is_admin(user_id: int) -> bool:
     try:
-        return int(user_id) in {int(a) for a in (ADMINS or []) if str(a).lstrip("-").isdigit()}
+        return int(user_id) in {
+            int(a) for a in (ADMINS or []) if str(a).lstrip("-").isdigit()
+        }
     except Exception:
         return False
 
@@ -68,77 +71,36 @@ def _extract_forward_source(message: Message) -> tuple[int | str | None, int | N
     return None, None
 
 
-def _extract_media_doc(message) -> dict | None:
+def _build_save_file_payload(message: Message):
+    """Build a media object compatible with `database.ia_filterdb.save_file(media)`."""
     if not message or getattr(message, "empty", False) or getattr(message, "service", None):
         return None
 
-    media = (
-        getattr(message, "document", None)
-        or getattr(message, "video", None)
-        or getattr(message, "audio", None)
-    )
-    if not media:
-        return None
+    for attr_name, file_type in (
+        ("document", "document"),
+        ("video", "video"),
+        ("audio", "audio"),
+    ):
+        media = getattr(message, attr_name, None)
+        if media and getattr(media, "file_id", None):
+            raw_name = (
+                getattr(media, "file_name", None)
+                or getattr(message, "caption", None)
+                or f"{file_type}_file"
+            )
+            if hasattr(raw_name, "html"):
+                raw_name = raw_name.html
 
-    file_id = getattr(media, "file_id", None)
-    if not file_id:
-        return None
+            return SimpleNamespace(
+                file_id=media.file_id,
+                file_name=str(raw_name),
+                file_size=int(getattr(media, "file_size", 0) or 0),
+                file_type=file_type,
+                mime_type=str(getattr(media, "mime_type", None) or ""),
+                caption=getattr(message, "caption", None),
+            )
 
-    raw_name = (
-        getattr(media, "file_name", None)
-        or getattr(message, "caption", None)
-        or "media_file"
-    )
-    if hasattr(raw_name, "html"):
-        raw_name = raw_name.html
-
-    caption = getattr(message, "caption", None) or ""
-    if hasattr(caption, "html"):
-        caption = caption.html
-
-    return {
-        "_id": file_id,
-        "file_id": file_id,
-        "file_unique_id": getattr(media, "file_unique_id", None),
-        "file_name": str(raw_name),
-        "file_size": int(getattr(media, "file_size", 0) or 0),
-        "mime_type": str(getattr(media, "mime_type", None) or ""),
-        "caption": str(caption),
-    }
-
-
-async def _save_media_doc(doc: dict) -> str:
-    file_id = doc.get("_id")
-    if not file_id:
-        return "error"
-
-    try:
-        existing = await Media.collection.find_one({"_id": file_id}, {"_id": 1})
-        if existing:
-            return "duplicate"
-        await Media.collection.update_one(
-            {"_id": file_id},
-            {"$setOnInsert": doc},
-            upsert=True,
-        )
-        return "saved"
-    except Exception as e:
-        if MULTIPLE_DB and getattr(Media2, "collection", None) is not None:
-            try:
-                existing2 = await Media2.collection.find_one({"_id": file_id}, {"_id": 1})
-                if existing2:
-                    return "duplicate"
-                await Media2.collection.update_one(
-                    {"_id": file_id},
-                    {"$setOnInsert": doc},
-                    upsert=True,
-                )
-                return "saved"
-            except Exception as e2:
-                logger.exception("Failed saving media %s to Media2: %s", file_id, e2)
-                return "error"
-        logger.exception("Failed saving media %s to Media: %s", file_id, e)
-        return "error"
+    return None
 
 
 @Client.on_message(filters.command("resetlock") & filters.private)
@@ -161,8 +123,7 @@ async def index_forwarded_prompt(client: Client, message: Message):
     src_chat, last_msg_id = _extract_forward_source(message)
     if not src_chat or not last_msg_id:
         return await message.reply_text(
-            "⚠️ <b>Could not read source channel/group details from this forwarded message.</b>\n"
-            "Try forwarding directly from a public/accessible channel or send the channel link/ID.",
+            "⚠️ <b>Could not read source channel/group details from this forwarded message.</b>",
             parse_mode=enums.ParseMode.HTML,
         )
 
@@ -212,7 +173,7 @@ async def run_index_job(
     last_msg_id: int,
     skip: int = 0,
 ):
-    """Fetch messages from `skip + 1` to `last_msg_id` and save media files to DB."""
+    """Fetch messages from `skip + 1` to `last_msg_id` and save media via `save_file()`."""
     reader = _get_reader_client(bot_client)
 
     saved_count = 0
@@ -237,8 +198,7 @@ async def run_index_job(
         except (ChatAdminRequired, ChannelPrivate, PeerIdInvalid) as e:
             await status_msg.edit_text(
                 f"❌ <b>Cannot access target chat</b> <code>{chat_id}</code>\n"
-                f"<b>Error:</b> <code>{e}</code>\n\n"
-                f"Ensure the bot/userbot is in the channel/group and has permission to view messages.",
+                f"<b>Error:</b> <code>{e}</code>",
                 parse_mode=enums.ParseMode.HTML,
             )
             return
@@ -288,14 +248,14 @@ async def run_index_job(
                 checked_count += 1
                 temp.CURRENT = getattr(msg, "id", batch_start)
 
-                doc = _extract_media_doc(msg)
-                if not doc:
+                payload = _build_save_file_payload(msg)
+                if not payload:
                     continue
 
-                status = await _save_media_doc(doc)
-                if status == "saved":
+                _ok, code = await save_file(payload)
+                if code == 1:
                     saved_count += 1
-                elif status == "duplicate":
+                elif code == 0:
                     dup_count += 1
                 else:
                     err_count += 1
@@ -357,8 +317,6 @@ async def run_index_job(
 @Client.on_callback_query(filters.regex(r"^(?:index#(?:accept|yes)#|(?:accept|yes)#)"))
 async def index_accept_cb(client: Client, query: CallbackQuery):
     raw_data = query.data or ""
-    logger.warning("Index YES clicked: data=%r user=%s", raw_data, query.from_user.id if query.from_user else None)
-
     actor_id = query.from_user.id if query.from_user else 0
     if not _is_admin(actor_id):
         return await query.answer("Only bot admins can start indexing.", show_alert=True)
