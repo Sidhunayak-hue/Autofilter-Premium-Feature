@@ -26,6 +26,7 @@ import html
 import re
 import math
 import random
+import uuid
 import pytz
 from datetime import datetime, timedelta
 
@@ -568,9 +569,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     return entries[:limit]
 
 
-def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int) -> InlineKeyboardMarkup:
+def build_entry_picker_markup(entries: list[dict], token: str, user_id: int) -> InlineKeyboardMarkup:
     buttons = [
-        [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{cache_key}#{idx}#{user_id}")]
+        [InlineKeyboardButton(text=f"📁 {entry['label']}", callback_data=f"pickentry#{token}#{idx}#{user_id}")]
         for idx, entry in enumerate(entries)
     ]
     buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
@@ -579,7 +580,7 @@ def build_entry_picker_markup(entries: list[dict], cache_key: str, user_id: int)
 
 def build_quality_picker_markup(
     entry: dict,
-    cache_key: str,
+    token: str,
     idx: int,
     user_id: int,
     *,
@@ -590,14 +591,14 @@ def build_quality_picker_markup(
     all_label = "📁 All Episodes" if entry.get("type") == "series" else "📁 All Files"
 
     buttons = [
-        [InlineKeyboardButton(text=all_label, callback_data=f"pickqual#{cache_key}#{idx}#all#{user_id}")]
+        [InlineKeyboardButton(text=all_label, callback_data=f"pickqual#{token}#{idx}#all#{user_id}")]
     ]
     for q in available_quals:
         buttons.append([
-            InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{cache_key}#{idx}#{q}#{user_id}")
+            InlineKeyboardButton(text=f"📁 {q}", callback_data=f"pickqual#{token}#{idx}#{q}#{user_id}")
         ])
     if show_back:
-        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{cache_key}#{user_id}")])
+        buttons.append([InlineKeyboardButton(text="⬅️ BACK", callback_data=f"pickback#{token}#{user_id}")])
     buttons.append([_colored_button("✕ CLOSE RESULTS", style="danger", callback_data="close_data")])
     return InlineKeyboardMarkup(buttons)
 
@@ -620,10 +621,10 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         return False
 
     user_id = message.from_user.id if message.from_user else 0
-    cache_key = f"{message.chat.id}:{message.id}:{user_id}"
+    token = uuid.uuid4().hex[:10]
     _cache_set(
         SIMPLIFIED_SEARCH_CACHE,
-        cache_key,
+        token,
         {
             "query_text": query_text,
             "entries": entries,
@@ -631,14 +632,13 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         },
     )
 
-    # Single result found (one season or one movie/entry): skip multi-choice and go straight to quality picker
     if len(entries) == 1:
         single_entry = entries[0]
         await message.reply_text(
             text=f"<b>{_esc(single_entry['label'])} — choose quality</b>",
             reply_markup=build_quality_picker_markup(
                 single_entry,
-                cache_key,
+                token,
                 0,
                 user_id,
                 show_back=False,
@@ -649,7 +649,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     await message.reply_text(
         text=f"<b>Multiple results found for:</b> <code>{_esc(query_text)}</code>",
-        reply_markup=build_entry_picker_markup(entries, cache_key, user_id),
+        reply_markup=build_entry_picker_markup(entries, token, user_id),
         parse_mode=enums.ParseMode.HTML,
     )
     return True
@@ -989,7 +989,6 @@ def build_result_buttons(page_files, key: str, offset: int, next_offset, total: 
 
     btn = [[format_file_button(file)] for file in page_files] if settings.get("button", True) else []
 
-    # Bottom/middle action block matching the 2nd video flow
     btn.append([InlineKeyboardButton("🍉 send all files 🍉", callback_data=f"sendfiles#{key}")])
     btn.append(_filter_buttons_row(key))
     btn.append([InlineKeyboardButton("¶ select options here ¶", callback_data="pages")])
@@ -1180,7 +1179,7 @@ def _is_owner_of_query(query: CallbackQuery, explicit_user_id: int | None = None
 @Client.on_callback_query(filters.regex(r"^pickentry#"))
 async def pick_entry_callback(client: Client, query: CallbackQuery):
     try:
-        _, cache_key, idx_str, req_user = query.data.split("#", 3)
+        _, token, idx_str, req_user = query.data.split("#", 3)
         idx = int(idx_str)
         req_user_id = int(req_user)
     except Exception:
@@ -1189,7 +1188,7 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     if not _is_owner_of_query(query, req_user_id):
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    cached = SIMPLIFIED_SEARCH_CACHE.get(token)
     if not cached or idx < 0 or idx >= len(cached["entries"]):
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
@@ -1200,7 +1199,7 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         text=f"<b>{_esc(entry['label'])} — choose quality</b>",
         reply_markup=build_quality_picker_markup(
             entry,
-            cache_key,
+            token,
             idx,
             req_user_id,
             show_back=show_back,
@@ -1213,7 +1212,7 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^pickback#"))
 async def pick_back_callback(client: Client, query: CallbackQuery):
     try:
-        _, cache_key, req_user = query.data.split("#", 2)
+        _, token, req_user = query.data.split("#", 2)
         req_user_id = int(req_user)
     except Exception:
         return await query.answer("Invalid action.", show_alert=True)
@@ -1221,13 +1220,13 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
     if not _is_owner_of_query(query, req_user_id):
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    cached = SIMPLIFIED_SEARCH_CACHE.get(token)
     if not cached:
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
     await query.message.edit_text(
         text=f"<b>Multiple results found for:</b> <code>{_esc(cached['query_text'])}</code>",
-        reply_markup=build_entry_picker_markup(cached["entries"], cache_key, req_user_id),
+        reply_markup=build_entry_picker_markup(cached["entries"], token, req_user_id),
         parse_mode=enums.ParseMode.HTML,
     )
     await query.answer()
@@ -1236,7 +1235,7 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
 @Client.on_callback_query(filters.regex(r"^pickqual#"))
 async def pick_quality_callback(client: Client, query: CallbackQuery):
     try:
-        _, cache_key, idx_str, qual, req_user = query.data.split("#", 4)
+        _, token, idx_str, qual, req_user = query.data.split("#", 4)
         idx = int(idx_str)
         req_user_id = int(req_user)
     except Exception:
@@ -1245,7 +1244,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     if not _is_owner_of_query(query, req_user_id):
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    cached = SIMPLIFIED_SEARCH_CACHE.get(token)
     if not cached or idx < 0 or idx >= len(cached["entries"]):
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
@@ -2004,7 +2003,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         if not files_:
             return await query.answer('Nᴏ sᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛ.')
         files = files_[0]
-        return await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
+        return await query.answer(url=f"https://t.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{files.file_id}")
 
     elif query.data.startswith("autofilter_delete"):
         await Media.collection.drop()
