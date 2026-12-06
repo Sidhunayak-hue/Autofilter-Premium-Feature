@@ -28,6 +28,8 @@ import math
 import random
 import pytz
 from datetime import datetime, timedelta
+from types import SimpleNamespace
+
 lock = asyncio.Lock()
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,7 @@ SIMPLIFIED_SEARCH_CACHE = {}
 POSTER_CACHE = {}
 ORDERED_CACHE = {}
 
+PICKER_COLLECTION = "simplified_pickers"
 MAX_CACHE_ENTRIES = 500
 DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
 
@@ -161,6 +164,75 @@ def _cache_set(cache: dict, key, value):
         oldest_key = next(iter(cache))
         cache.pop(oldest_key, None)
     cache[key] = value
+
+
+async def save_picker_state(cache_key: str, data: dict):
+    _cache_set(SIMPLIFIED_SEARCH_CACHE, cache_key, data)
+    if hasattr(db, "db") and db.db is not None:
+        try:
+            serializable_entries = [
+                {
+                    "type": e.get("type"),
+                    "title": e.get("title"),
+                    "season": e.get("season"),
+                    "year": e.get("year"),
+                    "label": e.get("label"),
+                    "search_query": e.get("search_query"),
+                    "qualities": list(e.get("qualities") or []),
+                }
+                for e in (data.get("entries") or [])
+            ]
+            await db.db[PICKER_COLLECTION].replace_one(
+                {"_id": cache_key},
+                {
+                    "_id": cache_key,
+                    "query_text": data.get("query_text", ""),
+                    "entries": serializable_entries,
+                    "updated_at": datetime.utcnow(),
+                },
+                upsert=True,
+            )
+        except Exception as e:
+            logger.warning("Failed to persist picker state '%s': %s", cache_key, e)
+
+
+async def load_picker_state(cache_key: str):
+    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    if cached:
+        return cached
+    if hasattr(db, "db") and db.db is not None:
+        try:
+            doc = await db.db[PICKER_COLLECTION].find_one({"_id": cache_key})
+            if doc:
+                entries = []
+                for e in (doc.get("entries") or []):
+                    item = dict(e)
+                    item["qualities"] = set(item.get("qualities") or [])
+                    item["files"] = []
+                    entries.append(item)
+                restored = {
+                    "query_text": doc.get("query_text", ""),
+                    "entries": entries,
+                }
+                _cache_set(SIMPLIFIED_SEARCH_CACHE, cache_key, restored)
+                return restored
+        except Exception as e:
+            logger.warning("Failed to load picker state '%s': %s", cache_key, e)
+    return None
+
+
+def _build_fallback_target_msg(query: CallbackQuery):
+    chat = SimpleNamespace(
+        id=query.message.chat.id,
+        type=getattr(query.message.chat, "type", enums.ChatType.PRIVATE),
+        title=getattr(query.message.chat, "title", ""),
+    )
+    return SimpleNamespace(
+        chat=chat,
+        id=query.message.id,
+        from_user=query.from_user,
+        text="",
+    )
 
 
 def _strip_quality_tokens(text: str) -> str:
@@ -569,8 +641,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
 
     user_id = message.from_user.id if message.from_user else 0
     cache_key = f"{message.chat.id}:{message.id}:{user_id}"
-    _cache_set(
-        SIMPLIFIED_SEARCH_CACHE,
+    await save_picker_state(
         cache_key,
         {
             "query_text": query_text,
@@ -1010,11 +1081,23 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
     if req_user_id != 0 and query.from_user.id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
-    if not cached or idx < 0 or idx >= len(cached["entries"]):
+    cached = await load_picker_state(cache_key)
+    if not cached or idx < 0 or idx >= len(cached.get("entries") or []):
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
     entry = cached["entries"][idx]
+
+    if not entry.get("files"):
+        rebuilt = build_search_entries(
+            entry.get("search_query") or cached.get("query_text") or "",
+            await _fetch_candidate_files(query.message.chat.id, entry.get("search_query") or cached.get("query_text") or ""),
+            limit=15,
+        )
+        for item in rebuilt:
+            if item.get("label") == entry.get("label"):
+                entry["files"] = item.get("files") or []
+                entry["qualities"] = set(item.get("qualities") or ())
+                break
 
     if entry["type"] == "series":
         available_quals = collect_entry_qualities(entry)
@@ -1037,7 +1120,7 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         return await query.answer()
 
     await query.answer(f"Searching: {entry['label']}")
-    target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
+    target_msg = cached.get("orig_message") or query.message.reply_to_message or _build_fallback_target_msg(query)
     try:
         await query.message.delete()
     except Exception:
@@ -1062,7 +1145,7 @@ async def pick_back_callback(client: Client, query: CallbackQuery):
     if req_user_id != 0 and query.from_user.id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
+    cached = await load_picker_state(cache_key)
     if not cached:
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
@@ -1086,12 +1169,27 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
     if req_user_id != 0 and query.from_user.id != req_user_id:
         return await query.answer("This is not your search request.", show_alert=True)
 
-    cached = SIMPLIFIED_SEARCH_CACHE.get(cache_key)
-    if not cached or idx < 0 or idx >= len(cached["entries"]):
+    cached = await load_picker_state(cache_key)
+    if not cached or idx < 0 or idx >= len(cached.get("entries") or []):
         return await query.answer("Search list expired. Please search again.", show_alert=True)
 
     entry = cached["entries"][idx]
     season_files = list(entry.get("files") or [])
+
+    if not season_files:
+        candidate_pool = await _fetch_candidate_files(
+            query.message.chat.id,
+            entry.get("search_query") or cached.get("query_text") or "",
+        )
+        rebuilt = build_search_entries(
+            entry.get("search_query") or cached.get("query_text") or "",
+            candidate_pool,
+            limit=15,
+        )
+        for item in rebuilt:
+            if item.get("label") == entry.get("label"):
+                season_files = list(item.get("files") or [])
+                break
 
     if qual == "all":
         filtered_files = season_files
@@ -1111,7 +1209,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         final_query = f"{entry['search_query']} {selected_qual}"
 
     await query.answer(f"Searching: {final_query}")
-    target_msg = cached.get("orig_message") or query.message.reply_to_message or query.message
+    target_msg = cached.get("orig_message") or query.message.reply_to_message or _build_fallback_target_msg(query)
     try:
         await query.message.delete()
     except Exception:
@@ -2804,8 +2902,9 @@ async def auto_filter(
         key = f"{message.chat.id}-{message.id}"
         _cache_set(FRESH, key, search)
         temp.GETALL[key] = files
-        temp.SHORT[message.from_user.id] = message.chat.id
         req_user_id = message.from_user.id if message.from_user else 0
+        if req_user_id:
+            temp.SHORT[req_user_id] = message.chat.id
 
         if base_pool_files:
             _cache_set(BASE_SEARCH_POOL_CACHE, key, list(base_pool_files))
@@ -2841,7 +2940,8 @@ async def auto_filter(
             button_mode=bool(settings.get('button', True)),
             start_index=1,
         )
-        temp.IMDB_CAP[message.from_user.id] = cap
+        if req_user_id:
+            temp.IMDB_CAP[req_user_id] = cap
 
         markup = InlineKeyboardMarkup(btn)
         sent = None
