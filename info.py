@@ -164,6 +164,16 @@ BUTTON_MODE = is_enabled((environ.get('BUTTON_MODE', "False")), False) # pm & Gr
 STREAM_MODE = bool(environ.get('STREAM_MODE', False)) # Set Stream mode True or False
 PREMIUM_STREAM_MODE = bool(environ.get('PREMIUM_STREAM_MODE', False)) # Set Stream mode True or False only for premium users
 
+# ============================
+# ThunderF2L Streaming Integration
+# ============================
+
+THUNDER_API_URL = environ.get(
+    "THUNDER_API_URL",
+    "https://filetolink-de40.onrender.com"
+).rstrip("/")
+
+THUNDER_API_KEY = environ.get("THUNDER_API_KEY", "")
 
 # ============================
 # Bot Configuration
