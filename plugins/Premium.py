@@ -1258,83 +1258,117 @@ def format_file_button(file, index: int | None = None) -> InlineKeyboardButton:
     )
 
 
+
 def _filter_buttons_row(key: str) -> list[InlineKeyboardButton]:
     return [
-        _colored_button("ʟᴀɴɢᴜᴀɢᴇ", style="danger", callback_data=f"languages#{key}"),
-        _colored_button("ꜱᴇᴀꜱᴏɴ", style="primary", callback_data=f"seasons#{key}"),
+        _colored_button(
+            "QUALITY",
+            style="success",
+            callback_data=f"qualities#{key}",
+        ),
+        _colored_button(
+            "LANGUAGE",
+            style="danger",
+            callback_data=f"languages#{key}",
+        ),
+        _colored_button(
+            "SEASON",
+            style="primary",
+            callback_data=f"seasons#{key}",
+        ),
     ]
 
 
-def build_result_buttons(page_files, key: str, offset: int, next_offset, total: int, req: int, settings: dict):
+def build_result_buttons(
+    page_files, key: str, offset: int, next_offset,
+    total: int, req: int, settings: dict
+):
     settings = settings or {}
-    page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
+    page_size = 10 if (
+        ULTRA_FAST_MODE or settings.get("max_btn", True)
+    ) else int(MAX_B_TN)
 
-    top_btn: list[list[InlineKeyboardButton]] = [
-        [_colored_button("♨️ ꜱᴇɴᴅ ᴀʟʟ ꜰɪʟᴇꜱ ♨️", style="success", callback_data=f"sendfiles#{key}")],
+    top_btn = [
+        [
+            InlineKeyboardButton(
+                "♨️ ꜱᴇɴᴅ ᴀʟʟ ꜰɪʟᴇꜱ ♨️",
+                callback_data=f"sendfiles#{key}",
+            )
+        ],
         _filter_buttons_row(key),
-        [_colored_button("¶ ꜱᴇʟᴇᴄᴛ ᴏᴘᴛɪᴏɴꜱ ʜᴇʀᴇ ¶", style="success", callback_data="pages")],
+        [
+            InlineKeyboardButton(
+                "¶ ꜱᴇʟᴇᴄᴛ ᴏᴘᴛɪᴏɴꜱ ʜᴇʀᴇ ¶",
+                callback_data="pages",
+            )
+        ],
     ]
 
-    file_btn = [[format_file_button(file)] for file in page_files] if settings.get("button", True) else []
+    file_btn = (
+        [[format_file_button(file)] for file in page_files]
+        if settings.get("button", True) else []
+    )
 
-    bottom_btn: list[list[InlineKeyboardButton]] = []
+    bottom_btn = []
+
     if next_offset != "":
-        if ULTRA_FAST_MODE:
-            if 0 < offset <= page_size:
-                off_set = 0
-            elif offset == 0:
-                off_set = None
-            else:
-                off_set = offset - page_size
+        total_pages = max(1, math.ceil(int(total) / page_size))
+        current_page = (offset // page_size) + 1
 
-            if next_offset == 0:
-                bottom_btn.append([
-                    _colored_button("⋞ ʙᴀᴄᴋ", style="success", callback_data=f"next_{req}_{key}_{off_set}"),
-                    _colored_button(f"{math.ceil(offset / page_size) + 1}", style="success", callback_data="pages"),
-                ])
-            elif off_set is None:
-                bottom_btn.append([
-                    _colored_button("ᴘᴀɢᴇ", style="success", callback_data="pages"),
-                    _colored_button(f"{math.ceil(offset / page_size) + 1}", style="success", callback_data="pages"),
-                    _colored_button("ɴᴇxᴛ ⋟", style="success", callback_data=f"next_{req}_{key}_{next_offset}"),
-                ])
-            else:
-                bottom_btn.append([
-                    _colored_button("⋞ ʙᴀᴄᴋ", style="success", callback_data=f"next_{req}_{key}_{off_set}"),
-                    _colored_button(f"{math.ceil(offset / page_size) + 1}", style="success", callback_data="pages"),
-                    _colored_button("ɴᴇxᴛ ⋟", style="success", callback_data=f"next_{req}_{key}_{next_offset}"),
-                ])
+        if offset == 0:
+            bottom_btn.append([
+                InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"),
+                InlineKeyboardButton(
+                    f"{current_page}/{total_pages}",
+                    callback_data="pages",
+                ),
+                InlineKeyboardButton(
+                    "ɴᴇxᴛ ⋟",
+                    callback_data=f"next_{req}_{key}_{next_offset}",
+                ),
+            ])
         else:
-            total_pages = max(1, math.ceil(int(total) / page_size))
-            current_page = (offset // page_size) + 1
-            if offset == 0:
-                bottom_btn.append([
-                    _colored_button("ᴘᴀɢᴇ", style="success", callback_data="pages"),
-                    _colored_button(f"{current_page}/{total_pages}", style="success", callback_data="pages"),
-                    _colored_button("ɴᴇxᴛ ⋟", style="success", callback_data=f"next_{req}_{key}_{next_offset}"),
-                ])
-            else:
-                prev_offset = max(0, offset - page_size)
-                bottom_btn.append([
-                    _colored_button("⋞ ʙᴀᴄᴋ", style="success", callback_data=f"next_{req}_{key}_{prev_offset}"),
-                    _colored_button(f"{current_page}/{total_pages}", style="success", callback_data="pages"),
-                    _colored_button("ɴᴇxᴛ ⋟", style="success", callback_data=f"next_{req}_{key}_{next_offset}"),
-                ])
+            prev_offset = max(0, offset - page_size)
+            bottom_btn.append([
+                InlineKeyboardButton(
+                    "⋞ ʙᴀᴄᴋ",
+                    callback_data=f"next_{req}_{key}_{prev_offset}",
+                ),
+                InlineKeyboardButton(
+                    f"{current_page}/{total_pages}",
+                    callback_data="pages",
+                ),
+                InlineKeyboardButton(
+                    "ɴᴇxᴛ ⋟",
+                    callback_data=f"next_{req}_{key}_{next_offset}",
+                ),
+            ])
     else:
         if offset > 0:
             total_pages = max(1, math.ceil(int(total) / page_size))
             current_page = (offset // page_size) + 1
             prev_offset = max(0, offset - page_size)
+
             bottom_btn.append([
-                _colored_button("⋞ ʙᴀᴄᴋ", style="success", callback_data=f"next_{req}_{key}_{prev_offset}"),
-                _colored_button(f"{current_page}/{total_pages}", style="success", callback_data="pages"),
+                InlineKeyboardButton(
+                    "⋞ ʙᴀᴄᴋ",
+                    callback_data=f"next_{req}_{key}_{prev_offset}",
+                ),
+                InlineKeyboardButton(
+                    f"{current_page}/{total_pages}",
+                    callback_data="pages",
+                ),
             ])
         else:
             bottom_btn.append([
-                _colored_button("« ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ »", style="success", callback_data="pages")
+                InlineKeyboardButton(
+                    "« ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ »",
+                    callback_data="pages",
+                )
             ])
 
     return top_btn + file_btn + bottom_btn
+
 
 
 def build_result_caption(query: str, first_name: str, count: int, files=None, chat_id=None, button_mode: bool = True, start_index: int = 1) -> str:
