@@ -564,7 +564,7 @@ def parse_file_entry(file) -> dict:
     )
 
     
-    season = None
+        season = None
 
     season_episode_re = re.compile(
         r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)"
@@ -574,6 +574,11 @@ def parse_file_entry(file) -> dict:
 
     season_only_re = re.compile(
         r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)(?![A-Z0-9])",
+        re.IGNORECASE,
+    )
+
+    season_word_re = re.compile(
+        r"\bSeason\s*0*(0?[1-9]|1[0-9]|20)\b",
         re.IGNORECASE,
     )
 
@@ -587,10 +592,15 @@ def parse_file_entry(file) -> dict:
         )
         if season_number:
             season = int(season_number.group(1))
+
+    elif sm := season_word_re.search(normalized_raw):
+        season = int(sm.group(1))
+
     elif sm := season_only_re.search(normalized_raw):
         season_number = re.search(r"\d{1,2}", sm.group(0))
         if season_number:
             season = int(season_number.group(0))
+
     elif re.search(
         r"\bep(?:isode)?\s*\d{1,3}\b",
         normalized_raw,
