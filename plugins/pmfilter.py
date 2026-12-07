@@ -677,13 +677,32 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         if not norm_title:
             continue
 
-        title_tokens = set(norm_title.split())
-        has_token = bool(q_tokens & title_tokens) or (q in norm_title) or any(
-            t.startswith(q) for t in title_tokens
+        
+title_tokens = set(norm_title.split())
+
+# Strict phrase matching for searches containing multiple words.
+# Example: "With Love" must appear together and in that order.
+if len(q.split()) > 1:
+    phrase_match = bool(
+        re.search(
+            rf"(?<![a-z0-9]){re.escape(q)}(?![a-z0-9])",
+            norm_title,
+            re.IGNORECASE,
         )
-        ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
-        if not has_token and ratio < 0.55:
-            continue
+    )
+    if not phrase_match:
+        continue
+    has_token = True
+else:
+    has_token = bool(q_tokens & title_tokens) or (q in norm_title) or any(
+        t.startswith(q) for t in title_tokens
+    )
+
+ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
+
+if not has_token and ratio < 0.55:
+    continue
+
 
         exact_match = int(norm_title == q or norm_title.startswith(q + " "))
         token_overlap = len(q_tokens & title_tokens)
