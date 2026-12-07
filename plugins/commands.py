@@ -520,20 +520,18 @@ async def log_file(bot, message):
         await message.reply(str(e))
 
 
-@Client.on_message(filters.command("delete"))
+@Client.on_message(filters.command("delete") & filters.user(ADMINS))
 async def delete(bot, message):
+    reply = message.reply_to_message
 
-    is_admin = (
-        message.from_user
-        and message.from_user.id in ADMINS
-    )
-
-    is_database_channel = (
-        message.chat.id == DATABASE_CHANNEL
-    )
-
-    if not (is_admin or is_database_channel):
+    if not (reply and reply.media):
+        await message.reply_text(
+            "Reply to a file with /delete to delete it."
+        )
         return
+
+    # Your existing file identification and
+    # MongoDB deletion logic goes here.
 
     # Keep the rest of your existing delete function here.
 
