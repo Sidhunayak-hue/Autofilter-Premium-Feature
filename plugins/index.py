@@ -220,7 +220,23 @@ async def run_index_job(
             [InlineKeyboardButton("⛔ Cancel Indexing", callback_data="index#cancel")]
         ])
 
+        # Fetch Telegram messages in batches and save media concurrently.
+        # A limit of 10 keeps MongoDB writes fast without flooding Telegram/Atlas.
         batch_size = 100
+        save_semaphore = asyncio.Semaphore(10)
+
+        async def save_one(payload, message_id):
+            async with save_semaphore:
+                try:
+                    return await save_file(
+                        payload,
+                        source_chat_id=chat_id,
+                        source_message_id=message_id
+                    )
+                except Exception:
+                    logger.exception("Failed indexing message %s", message_id)
+                    return False, 3
+
         for batch_start in range(start_id, end_id + 1, batch_size):
             if temp.CANCEL:
                 break
@@ -241,28 +257,33 @@ async def run_index_job(
             if not isinstance(messages, list):
                 messages = [messages] if messages else []
 
+            checked_count += len(messages)
+            payload_jobs = []
             for msg in messages:
+                msg_id = getattr(msg, "id", None)
+                if msg_id:
+                    temp.CURRENT = max(int(temp.CURRENT or 0), int(msg_id))
+
                 if temp.CANCEL:
                     break
 
-                checked_count += 1
-                temp.CURRENT = getattr(msg, "id", batch_start)
-
                 payload = _build_save_file_payload(msg)
-                if not payload:
-                    continue
+                if payload:
+                    payload_jobs.append(save_one(payload, msg_id))
 
-                _ok, code = await save_file(
-                    payload,
-                    source_chat_id=chat_id,
-                    source_message_id=msg.id
-                )
-                if code == 1:
-                    saved_count += 1
-                elif code == 0:
-                    dup_count += 1
-                else:
-                    err_count += 1
+            if payload_jobs:
+                outcomes = await asyncio.gather(*payload_jobs, return_exceptions=True)
+                for outcome in outcomes:
+                    if isinstance(outcome, Exception):
+                        err_count += 1
+                    else:
+                        _ok, code = outcome
+                        if code == 1:
+                            saved_count += 1
+                        elif code == 0:
+                            dup_count += 1
+                        else:
+                            err_count += 1
 
             now = time.monotonic()
             if now - last_edit_time >= 3.0 or batch_end == end_id:
