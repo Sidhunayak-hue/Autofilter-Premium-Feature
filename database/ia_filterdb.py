@@ -117,7 +117,8 @@ class Media(Document):
     file_type = fields.StrField(allow_none=True)
     mime_type = fields.StrField(allow_none=True)
     caption = fields.StrField(allow_none=True)
-
+    source_chat_id = fields.IntField(allow_none=True)
+source_message_id = fields.IntField(allow_none=True)
     class Meta:
         indexes = ("$file_name",)
         collection_name = COLLECTION_NAME
@@ -133,7 +134,8 @@ class Media2(Document):
     file_type = fields.StrField(allow_none=True)
     mime_type = fields.StrField(allow_none=True)
     caption = fields.StrField(allow_none=True)
-
+    source_chat_id = fields.IntField(allow_none=True)
+source_message_id = fields.IntField(allow_none=True)
     class Meta:
         indexes = ("$file_name",)
         collection_name = COLLECTION_NAME
@@ -225,12 +227,10 @@ def unpack_new_file_id(new_file_id):
 # SAVE FILE
 # =========================================================
 
-async def save_file(media):
-
-    """Save Telegram media with filename and optional caption."""
+async def save_file(media, source_chat_id=None, source_message_id=None):
+    """Save Telegram media with its original source message reference."""
 
     try:
-
         file_id, file_ref = unpack_new_file_id(media.file_id)
 
         file_name = re.sub(
@@ -240,14 +240,11 @@ async def save_file(media):
         )
 
         file_name = re.sub(r"\s+", " ", file_name).strip()
-
         save_media = Media
         target_db = "Primary"
 
         if MULTIPLE_DB:
-
             try:
-
                 exists = await Media.count_documents(
                     {"file_id": file_id},
                     limit=1
@@ -260,22 +257,16 @@ async def save_file(media):
                     return False, 0
 
                 primary_size = await check_db_size(db)
-
                 if primary_size >= 407:
                     save_media = Media2
                     target_db = "Secondary"
 
-                    logger.warning(
-                        "Switching to Secondary DB."
-                    )
+                    logger.warning("Switching to Secondary DB.")
 
             except Exception:
-                logger.exception(
-                    "Multiple DB check failed."
-                )
+                logger.exception("Multiple DB check failed.")
 
         caption = None
-
         if media.caption and INDEX_CAPTION:
             try:
                 caption = media.caption.html
@@ -289,26 +280,30 @@ async def save_file(media):
             file_size=media.file_size,
             file_type=media.file_type,
             mime_type=media.mime_type,
-            caption=caption
+            caption=caption,
+            source_chat_id=source_chat_id,
+            source_message_id=source_message_id
         )
 
         try:
-
             await record.commit()
-
         except DuplicateKeyError:
-
-            logger.info(
-                f"[SKIP] Duplicate file: '{file_name}'."
-            )
+            logger.info(f"[SKIP] Duplicate file: '{file_name}'.")
             return False, 0
-
         except Exception:
-
-            logger.exception(
-                f"[ERROR] Failed saving '{file_name}'."
-            )
+            logger.exception(f"[ERROR] Failed saving '{file_name}'.")
             return False, 3
+
+        logger.info(f"[SUCCESS] '{file_name}' saved to {target_db} DB.")
+        return True, 1
+
+    except ValidationError:
+        logger.exception("File validation failed.")
+        return False, 2
+
+    except Exception:
+        logger.exception("Unexpected error while saving file.")
+        return False, 3
 
         logger.info(
             f"[SUCCESS] '{file_name}' saved to {target_db} DB."
