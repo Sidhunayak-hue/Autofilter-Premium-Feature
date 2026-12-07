@@ -2572,40 +2572,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
             )
 
 
-    try:
-        timeout = aiohttp.ClientTimeout(total=60)
-
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(
-                f"{THUNDER_API_URL}/api/v1/stream-link",
-                headers={
-                    "X-API-Key": THUNDER_API_KEY
-                },
-                json={
-                    "source_chat_id": source_chat_id,
-                    "source_message_id": source_message_id
-                }
-            ) as response:
-
-                result = await response.json(content_type=None)
-
-                if response.status != 200 or not result.get("success"):
-                    logger.error("Thunder API error: %s", result)
-                    return await query.answer(
-                        "Unable to generate stream link. Try again later.",
-                        show_alert=True
-                    )
-
-                stream_link = result.get("stream_link")
-
-                if not stream_link:
-                    return await query.answer(
-                        "Thunder did not return a streaming link.",
-                        show_alert=True
-                    )
-
-                return await query.answer(url=stream_link)
-
    
     if query.data.startswith("file#"):
         ident, file_id = query.data.split("#", 1)
