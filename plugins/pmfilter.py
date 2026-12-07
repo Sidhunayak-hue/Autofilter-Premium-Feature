@@ -2606,12 +2606,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
                 return await query.answer(url=stream_link)
 
-    except Exception:
-        logger.exception("Thunder streaming request failed")
-        return await query.answer(
-            "Streaming server is temporarily unavailable.",
-            show_alert=True
-        )
+   
     if query.data.startswith("file#"):
         ident, file_id = query.data.split("#", 1)
         user = query.message.reply_to_message.from_user.id if (query.message.reply_to_message and query.message.reply_to_message.from_user) else actor_id
