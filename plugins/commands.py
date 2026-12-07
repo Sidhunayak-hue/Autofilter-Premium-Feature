@@ -520,75 +520,81 @@ async def log_file(bot, message):
         await message.reply(str(e))
 
 
+
 @Client.on_message(filters.command("delete") & filters.user(ADMINS))
 async def delete(bot, message):
     reply = message.reply_to_message
 
-    if not (reply and reply.media):
-        await message.reply_text(
-            "Reply to a file with /delete to delete it."
+    if not reply or not reply.media:
+        return await message.reply_text(
+            "Reply to a database file with /delete."
         )
-        return
 
-    # Your existing file identification and
-    # MongoDB deletion logic goes here.
-
-    # Keep the rest of your existing delete function here.
+    media = None
 
     for file_type in ("document", "video", "audio"):
         media = getattr(reply, file_type, None)
-        if media is not None:
+        if media:
             break
-    else:
-        await message.reply('Tʜɪs ɪs ɴᴏᴛ sᴜᴘᴘᴏʀᴛᴇᴅ ғɪʟᴇ ғᴏʀᴍᴀᴛ', quote=True)
-        return
-    
-    file_id, file_ref = unpack_new_file_id(media.file_id)
-    if await Media.count_documents({'file_id': file_id}):
-        result = await Media.collection.delete_one({
-            '_id': file_id,
-        })
-    else:
-        result = await Media2.collection.delete_one({
-            '_id': file_id,
-        })
-    if result.deleted_count:
-        await message.reply('Fɪʟᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ ✅', quote=True)
-    else:
-        file_name = re.sub(r"(_|\-|\.|\+)", " ", str(media.file_name))
-        result = await Media.collection.delete_many({
-            'file_name': file_name,
-            'file_size': media.file_size,
-            'mime_type': media.mime_type
-            })
-        if result.deleted_count:
-            await message.reply('Fɪʟᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ ✅', quote=True)
-        else:
-            result = await Media2.collection.delete_many({
-                'file_name': file_name,
-                'file_size': media.file_size,
-                'mime_type': media.mime_type
-            })
-            if result.deleted_count:
-                await message.reply('Fɪʟᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ', quote=True)
-            else:
-                result = await Media.collection.delete_many({
-                    'file_name': media.file_name,
-                    'file_size': media.file_size,
-                    'mime_type': media.mime_type
-                })
-                if result.deleted_count:
-                    await message.reply('Fɪʟᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ ✅', quote=True)
-                else:
-                    result = await Media2.collection.delete_many({
-                        'file_name': media.file_name,
-                        'file_size': media.file_size,
-                        'mime_type': media.mime_type
-                    })
+
+    if not media:
+        return await message.reply_text(
+            "Unsupported file format."
+        )
+
+    try:
+        file_id, file_ref = unpack_new_file_id(media.file_id)
+
+        # First try the exact indexed file ID.
+        result = await Media.collection.delete_one(
+            {"_id": file_id}
+        )
+
+        if not result.deleted_count:
+            result = await Media2.collection.delete_one(
+                {"_id": file_id}
+            )
+
+        # Fallback: find one matching file by metadata.
+        if not result.deleted_count:
+            file_name = re.sub(
+                r"(_|\-|\.|\+)",
+                " ",
+                str(media.file_name)
+            )
+
+            query = {
+                "file_size": media.file_size,
+                "mime_type": media.mime_type,
+            }
+
+            for name in (file_name, media.file_name):
+                if name:
+                    query["file_name"] = name
+
+                    result = await Media.collection.delete_one(query)
+
+                    if not result.deleted_count:
+                        result = await Media2.collection.delete_one(query)
+
                     if result.deleted_count:
-                        await message.reply('Fɪʟᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ ✅', quote=True)
-                    else:
-                        await message.reply('Fɪʟᴇ ɴᴏᴛ ғᴏᴜɴᴅ ɪɴ ᴅᴀᴛᴀʙᴀsᴇ ❌', quote=True)
+                        break
+
+        if result.deleted_count:
+            await message.reply_text(
+                "Fɪʟᴇ sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ғʀᴏᴍ ᴅᴀᴛᴀʙᴀsᴇ ✅"
+            )
+        else:
+            await message.reply_text(
+                "Fɪʟᴇ ɴᴏᴛ ғᴏᴜɴᴅ ɪɴ ᴅᴀᴛᴀʙᴀsᴇ ❌"
+            )
+
+    except Exception as e:
+        logger.exception("Delete file error: %s", e)
+        await message.reply_text(
+            "An error occurred while deleting the file. Check Render logs."
+        )
+
 
 
 @Client.on_message(filters.command('deleteall') & filters.user(ADMINS))
