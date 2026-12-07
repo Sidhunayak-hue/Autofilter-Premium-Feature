@@ -2488,48 +2488,89 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 return await query.answer("Tʜᴀᴛ's ɴᴏᴛ ғᴏʀ ʏᴏᴜ!!", show_alert=True)
         return
 
+    
     if query.data.startswith("stream#"):
-    _, file_id = query.data.split("#", 1)
+        _, file_id = query.data.split("#", 1)
 
-    user = (
-        query.message.reply_to_message.from_user.id
-        if (
-            query.message.reply_to_message
-            and query.message.reply_to_message.from_user
-        )
-        else actor_id
-    )
-
-    if int(user) != 0 and actor_id != int(user):
-        return await query.answer(
-            script.ALRT_TXT.format(first_name),
-            show_alert=True
+        user = (
+            query.message.reply_to_message.from_user.id
+            if (
+                query.message.reply_to_message
+                and query.message.reply_to_message.from_user
+            )
+            else actor_id
         )
 
-    if not THUNDER_API_KEY:
-        return await query.answer(
-            "Streaming connection is not configured.",
-            show_alert=True
-        )
+        if int(user) != 0 and actor_id != int(user):
+            return await query.answer(
+                script.ALRT_TXT.format(first_name),
+                show_alert=True
+            )
 
-    files_ = await get_file_details(file_id)
+        if not THUNDER_API_KEY:
+            return await query.answer(
+                "Streaming connection is not configured.",
+                show_alert=True
+            )
 
-    if not files_:
-        return await query.answer(
-            "File not found.",
-            show_alert=True
-        )
+        files_ = await get_file_details(file_id)
 
-    file = files_[0]
+        if not files_:
+            return await query.answer(
+                "File not found.",
+                show_alert=True
+            )
 
-    source_chat_id = getattr(file, "source_chat_id", None)
-    source_message_id = getattr(file, "source_message_id", None)
+        file = files_[0]
 
-    if not source_chat_id or not source_message_id:
-        return await query.answer(
-            "Streaming reference unavailable. Please re-index this file.",
-            show_alert=True
-        )
+        source_chat_id = getattr(file, "source_chat_id", None)
+        source_message_id = getattr(file, "source_message_id", None)
+
+        if not source_chat_id or not source_message_id:
+            return await query.answer(
+                "Streaming reference unavailable. Please re-index this file.",
+                show_alert=True
+            )
+
+        try:
+            timeout = aiohttp.ClientTimeout(total=60)
+
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    f"{THUNDER_API_URL}/api/v1/stream-link",
+                    headers={"X-API-Key": THUNDER_API_KEY},
+                    json={
+                        "source_chat_id": source_chat_id,
+                        "source_message_id": source_message_id
+                    }
+                ) as response:
+
+                    result = await response.json(content_type=None)
+
+                    if response.status != 200 or not result.get("success"):
+                        logger.error("Thunder API error: %s", result)
+                        return await query.answer(
+                            "Unable to generate stream link. Try again later.",
+                            show_alert=True
+                        )
+
+                    stream_link = result.get("stream_link")
+
+                    if not stream_link:
+                        return await query.answer(
+                            "Thunder did not return a streaming link.",
+                            show_alert=True
+                        )
+
+                    return await query.answer(url=stream_link)
+
+        except Exception as e:
+            logger.exception("Thunder streaming error: %s", e)
+            return await query.answer(
+                "Streaming service temporarily unavailable.",
+                show_alert=True
+            )
+
 
     try:
         timeout = aiohttp.ClientTimeout(total=60)
