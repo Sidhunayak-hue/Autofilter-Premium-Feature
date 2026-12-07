@@ -671,12 +671,12 @@ def collect_entry_qualities(entry: dict) -> list[str]:
     )
 
 
+
 def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]:
     q = simplify_search_query(query)
     if not q or not files:
         return []
 
-    
     q_tokens = set(q.split())
     buckets = {}
 
@@ -700,14 +700,16 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
                     re.IGNORECASE,
                 )
             )
+
             if not phrase_match:
                 continue
+
             has_token = True
-                else:
+
+        else:
             query_token = next(iter(q_tokens))
 
             if len(query_token) <= 2:
-                # Short titles must match a complete title word.
                 has_token = query_token in title_tokens
             else:
                 has_token = (
@@ -717,11 +719,15 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
 
         ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
 
-                if len(q) <= 2:
+        if len(q) <= 2:
             if not has_token:
                 continue
         elif not has_token and ratio < 0.55:
             continue
+
+        # Keep the remaining original build_search_entries()
+        # grouping, scoring and return logic below this point.
+
 
         exact_match = int(
             norm_title == q or norm_title.startswith(q + " ")
