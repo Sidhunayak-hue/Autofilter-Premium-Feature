@@ -520,12 +520,22 @@ async def log_file(bot, message):
         await message.reply(str(e))
 
 
-@Client.on_message(filters.command('delete') & filters.user(ADMINS))
+@Client.on_message(filters.command("delete"))
 async def delete(bot, message):
-    reply = message.reply_to_message
-    if not (reply and reply.media):
-        await message.reply('Rᴇᴘʟʏ ᴛᴏ ғɪʟᴇ ᴡɪᴛʜ /delete ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴇʟᴇᴛᴇ', quote=True)
+
+    is_admin = (
+        message.from_user
+        and message.from_user.id in ADMINS
+    )
+
+    is_database_channel = (
+        message.chat.id == DATABASE_CHANNEL
+    )
+
+    if not (is_admin or is_database_channel):
         return
+
+    # Keep the rest of your existing delete function here.
 
     for file_type in ("document", "video", "audio"):
         media = getattr(reply, file_type, None)
