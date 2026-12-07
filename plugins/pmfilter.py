@@ -1421,8 +1421,17 @@ def build_result_buttons(
         ],
     ]
 
-    file_btn = (
-        [[format_file_button(file)] for file in page_files]
+        file_btn = (
+        [
+            [
+                InlineKeyboardButton(
+                    "▶️ Stream",
+                    callback_data=f"stream#{file.file_id}"
+                ),
+                format_file_button(file)
+            ]
+            for file in page_files
+        ]
         if settings.get("button", True) else []
     )
 
@@ -2560,6 +2569,34 @@ async def cb_handler(client: Client, query: CallbackQuery):
                         return await query.answer(
                             "Thunder did not return a streaming link.",
                             show_alert=True
+                        )
+
+                                        rows = []
+                    updated = False
+
+                    for row in query.message.reply_markup.inline_keyboard:
+                        new_row = []
+
+                        for button in row:
+                            if button.callback_data == f"stream#{file_id}":
+                                new_row.append(
+                                    InlineKeyboardButton(
+                                        "▶️ Watch Online",
+                                        url=stream_link
+                                    )
+                                )
+                                updated = True
+                            else:
+                                new_row.append(button)
+
+                        rows.append(new_row)
+
+                    if updated:
+                        await query.message.edit_reply_markup(
+                            reply_markup=InlineKeyboardMarkup(rows)
+                        )
+                        return await query.answer(
+                            "Streaming link is ready! Tap Watch Online."
                         )
 
                     return await query.answer(url=stream_link)
