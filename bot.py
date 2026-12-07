@@ -39,6 +39,7 @@ ppath = "plugins/*.py"
 files = sorted(glob.glob(ppath))
 
 
+
 async def dreamxbotz_start():
     print('\n\nInitializing DreamxBotz', flush=True)
     await dreamxbotz.start()
@@ -46,23 +47,29 @@ async def dreamxbotz_start():
     dreamxbotz.username = bot_info.username
     await initialize_clients()
 
+    
     for name in plugins:
         patt = Path(name)
         plugin_name = patt.stem
 
-    # Premium.py is the active filter plugin.
-    # Avoid loading duplicate handlers from pmfilter.py.
-    if plugin_name.lower() == "pmfilter":
-        print("Skipping duplicate plugin: pmfilter", flush=True)
-        continue
+        # Premium.py is the active filter plugin.
+        # Avoid loading duplicate handlers from pmfilter.py.
+        if plugin_name.lower() == "pmfilter":
+            print("Skipping duplicate plugin: pmfilter", flush=True)
+            continue
 
-    plugins_dir = Path(f"plugins/{plugin_name}.py")
-    import_path = f"plugins.{plugin_name}"
-    spec = importlib.util.spec_from_file_location(import_path, plugins_dir)
-    load = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(load)
-    sys.modules[import_path] = load
-    print(f"DreamxBotz Imported => {plugin_name}", flush=True)
+        plugins_dir = Path(f"plugins/{plugin_name}.py")
+        import_path = f"plugins.{plugin_name}"
+
+        spec = importlib.util.spec_from_file_location(
+            import_path, plugins_dir
+        )
+        load = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(load)
+        sys.modules[import_path] = load
+
+        print(f"DreamxBotz Imported => {plugin_name}", flush=True)
+
 
     if ON_HEROKU:
         asyncio.create_task(ping_server())
