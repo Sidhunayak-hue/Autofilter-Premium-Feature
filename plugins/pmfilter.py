@@ -564,7 +564,8 @@ def parse_file_entry(file) -> dict:
     )
 
     
-        season = None
+        
+    season = None
 
     season_episode_re = re.compile(
         r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)"
@@ -607,6 +608,7 @@ def parse_file_entry(file) -> dict:
         re.IGNORECASE,
     ):
         season = 1
+
 
 
     quality = _extract_quality_from_file(file)
