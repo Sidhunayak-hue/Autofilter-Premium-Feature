@@ -46,9 +46,9 @@ async def dreamxbotz_start():
     dreamxbotz.username = bot_info.username
     await initialize_clients()
 
-    for name in files:
-    patt = Path(name)
-    plugin_name = patt.stem
+    for name in plugins:
+        patt = Path(name)
+        plugin_name = patt.stem
 
     # Premium.py is the active filter plugin.
     # Avoid loading duplicate handlers from pmfilter.py.
