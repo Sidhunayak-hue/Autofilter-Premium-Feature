@@ -252,7 +252,11 @@ async def run_index_job(
                 if not payload:
                     continue
 
-                _ok, code = await save_file(payload)
+                _ok, code = await save_file(
+                    payload,
+                    source_chat_id=chat_id,
+                    source_message_id=msg.id
+                )
                 if code == 1:
                     saved_count += 1
                 elif code == 0:
