@@ -296,15 +296,36 @@ def _resolve_season_query(search: str, season_number: int) -> str:
 
 
 def _extract_file_season(file) -> int | None:
-    se = extract_season_episode(file)
-    if se is not None:
-        return se[0]
-    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
-    sm = SEASON_EXTRACT_RE.search(text)
-    if sm:
-        s_val = sm.group(1) or sm.group(2) or sm.group(3)
-        if s_val:
-            return int(s_val)
+    episode_info = extract_season_episode(file)
+
+    if episode_info is not None:
+        return episode_info[0]
+
+    file_name = getattr(file, "file_name", None) or ""
+    caption = getattr(file, "caption", None) or ""
+
+    text = _clean_picker_source_text(
+        f"{file_name} {caption}"
+    )
+
+    match = re.search(
+        r"\bSeason\s*0*(\d{1,2})\b",
+        text,
+        re.IGNORECASE,
+    )
+
+    if not match:
+        match = re.search(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})(?![A-Z0-9])",
+            text,
+            re.IGNORECASE,
+        )
+
+    if match:
+        number = int(match.group(1))
+        if 1 <= number <= 20:
+            return number
+
     return None
 
 
@@ -551,10 +572,44 @@ def _file_matches_language(file, lang_code: str) -> bool:
 
 
 
+def _clean_picker_source_text(value) -> str:
+    """Remove HTML tags and uploader prefixes from a filename/caption."""
+    text = str(value or "")
+
+    # Decode HTML entities and remove literal HTML tags.
+    text = html.unescape(text)
+    text = re.sub(r"<[^>]*>", " ", text)
+
+    # Remove uploader tags such as @TrollerMawa_Ofcl or @trollermawa Ofcl.
+    text = re.sub(
+        r"^\s*@[\w.]+(?:\s+ofcl)?\s*[-–—:|]?\s*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def parse_file_entry(file) -> dict:
-    raw = getattr(file, "caption", None) or getattr(file, "file_name", None) or ""
-    raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
-    raw = re.sub(r"\.(mkv|mp4|avi|mov|webm)$", "", raw, flags=re.IGNORECASE)
+    file_name = getattr(file, "file_name", None) or ""
+    caption = getattr(file, "caption", None) or ""
+
+    # Clean both sources. Use the filename for the displayed title where possible.
+    clean_name = _clean_picker_source_text(file_name)
+    clean_caption = _clean_picker_source_text(caption)
+
+    raw = clean_name or clean_caption
+
+    # Use both filename and caption for season detection.
+    season_source = f"{clean_name} {clean_caption}".strip()
+
+    raw = re.sub(
+        r"\.(mkv|mp4|avi|mov|webm)$",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    )
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
     raw = re.sub(r"[._\-]+", " ", raw)
 
@@ -563,76 +618,81 @@ def parse_file_entry(file) -> dict:
         raw,
     )
 
-    
-        
+    # ---------------- SEASON DETECTION ----------------
+
     season = None
 
-    season_episode_re = re.compile(
-        r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)"
-        r"\s*[-._ ]?\s*E(?:P)?\s*\d{0,3}(?!\d)",
-        re.IGNORECASE,
+    season_text = re.sub(
+        r"\(((?:19|20)\d{2})\)",
+        r" \1 ",
+        season_source,
     )
+    season_text = re.sub(r"[._\-]+", " ", season_text)
 
-    season_only_re = re.compile(
-        r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)(?![A-Z0-9])",
-        re.IGNORECASE,
-    )
+    season_patterns = [
+        # S01E01, S1 EP01, S01 EP 01
+        r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
+        r"\s*E(?:P|PISODE)?\s*[\[(]?\s*\d{1,3}",
 
-    season_word_re = re.compile(
-        r"\bSeason\s*0*(0?[1-9]|1[0-9]|20)\b",
-        re.IGNORECASE,
-    )
+        # Season 1 Episode 1
+        r"\bSeason\s*0*(\d{1,2})\b",
 
-    sm = season_episode_re.search(normalized_raw)
+        # S01, S1, including combined episode filenames
+        r"(?<![A-Z0-9])S\s*0*(\d{1,2})(?![A-Z0-9])",
+    ]
 
-    if sm:
-        season_number = re.search(
-            r"(?<![A-Z0-9])S\s*(0?[1-9]|1[0-9]|20)",
-            sm.group(0),
-            re.IGNORECASE,
-        )
-        if season_number:
-            season = int(season_number.group(1))
+    for pattern in season_patterns:
+        match = re.search(pattern, season_text, re.IGNORECASE)
+        if match:
+            try:
+                number = int(match.group(1))
+                if 1 <= number <= 20:
+                    season = number
+                    break
+            except (ValueError, IndexError):
+                pass
 
-    elif sm := season_word_re.search(normalized_raw):
-        season = int(sm.group(1))
-
-    elif sm := season_only_re.search(normalized_raw):
-        season_number = re.search(r"\d{1,2}", sm.group(0))
-        if season_number:
-            season = int(season_number.group(0))
-
-    elif re.search(
-        r"\bep(?:isode)?\s*\d{1,3}\b",
-        normalized_raw,
+    # If only an episode number is present, assume Season 1.
+    if season is None and re.search(
+        r"\bEP(?:ISODE)?\s*[\[(]?\s*\d{1,3}\b",
+        season_text,
         re.IGNORECASE,
     ):
         season = 1
 
-
+    # ---------------- QUALITY DETECTION ----------------
 
     quality = _extract_quality_from_file(file)
 
+    # ---------------- TITLE AND YEAR DETECTION ----------------
+
     cut_pattern = re.compile(
-        r"\bs(?:0?[1-9]|1\d|20)\s*[-._ ]?\s*e(?:p)?\s*\d{0,3}\b|"
-        r"\bs(?:0?[1-9]|1\d|20)\b|"
-        r"\bseason\s*\d+|"
-        r"\bep(?:isode)?\s*\d{1,3}\b|"
-        r"\b360p|480p|540p|720p|1080p|1440p|2160p|4k|"
-        r"\bwebdl|webrip|bluray|brrip|bdrip|hdrip|dvdrip|hdcam|hevc|x264|x265|aac|dd5|esub|"
-        r"\bhindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng\b",
+        r"\bS\s*0*(?:[1-9]|1\d|20)\s*[- ]?\s*E(?:P)?\s*\d{0,3}\b|"
+        r"\bS\s*0*(?:[1-9]|1\d|20)\b|"
+        r"\bSeason\s*0*\d+\b|"
+        r"\bEP(?:ISODE)?\s*\d{1,3}\b|"
+        r"\b(?:360p|480p|540p|720p|1080p|1440p|2160p|4k)\b|"
+        r"\b(?:webdl|webrip|bluray|brrip|bdrip|hdrip|dvdrip|hdcam|hevc|x264|x265|aac|dd5|esub)\b|"
+        r"\b(?:hindi|tamil|telugu|malayalam|kannada|english|hin|tam|tel|mal|kan|eng)\b",
         re.IGNORECASE,
     )
 
-    m = cut_pattern.search(normalized_raw)
-    head = normalized_raw[:m.start()] if m else normalized_raw
+    match = cut_pattern.search(normalized_raw)
+    head = normalized_raw[:match.start()] if match else normalized_raw
 
     year = ""
-    if ym := re.search(r"\b((?:19|20)\d{2})\b", head):
-        year = ym.group(1)
-        head = head[:ym.start()]
-    elif ym_any := re.search(r"\b((?:19|20)\d{2})\b", normalized_raw):
-        year = ym_any.group(1)
+
+    year_match = re.search(r"\b((?:19|20)\d{2})\b", head)
+    if year_match:
+        year = year_match.group(1)
+        head = head[:year_match.start()]
+    else:
+        year_match = re.search(
+            r"\b((?:19|20)\d{2})\b",
+            normalized_raw,
+        )
+        if year_match:
+            year = year_match.group(1)
 
     head = _strip_season_tokens(head)
 
@@ -641,8 +701,9 @@ def parse_file_entry(file) -> dict:
     }
 
     words = [
-        w for w in head.split()
-        if w.lower() not in noise_plus_rip
+        word
+        for word in head.split()
+        if word.lower() not in noise_plus_rip
     ]
 
     clean_title = _smart_title_case(" ".join(words))
@@ -1011,18 +1072,45 @@ async def send_no_files_log(client, message, query_text: str):
 
 
 def extract_season_episode(file) -> tuple[int, int] | None:
-    text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
-    match = EPISODE_PATTERN.search(text)
-    if not match:
-        return None
-    if match.group(1) and match.group(2):
-        return (int(match.group(1)), int(match.group(2)))
-    if match.group(3) and match.group(4):
-        return (int(match.group(3)), int(match.group(4)))
-    if match.group(5):
-        return (1, int(match.group(5)))
-    if match.group(6):
-        return (1, int(match.group(6)))
+    file_name = getattr(file, "file_name", None) or ""
+    caption = getattr(file, "caption", None) or ""
+
+    text = _clean_picker_source_text(
+        f"{file_name} {caption}"
+    )
+
+    # S01E01, S01 EP01, S1 Episode 1
+    match = re.search(
+        r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
+        r"\s*[-._ ]?\s*E(?:P|PISODE)?\s*[\[(]?\s*(\d{1,3})",
+        text,
+        re.IGNORECASE,
+    )
+
+    if match:
+        return int(match.group(1)), int(match.group(2))
+
+    # Season 1 Episode 1
+    match = re.search(
+        r"\bSeason\s*0*(\d{1,2}).*?"
+        r"\bEP(?:ISODE)?\s*[\[(]?\s*(\d{1,3})",
+        text,
+        re.IGNORECASE,
+    )
+
+    if match:
+        return int(match.group(1)), int(match.group(2))
+
+    # Episode-only filename: assume Season 1.
+    match = re.search(
+        r"\bEP(?:ISODE)?\s*[\[(]?\s*(\d{1,3})",
+        text,
+        re.IGNORECASE,
+    )
+
+    if match:
+        return 1, int(match.group(1))
+
     return None
 
 
