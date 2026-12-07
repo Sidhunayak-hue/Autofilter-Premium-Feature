@@ -676,6 +676,7 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     if not q or not files:
         return []
 
+    
     q_tokens = set(q.split())
     buckets = {}
 
@@ -689,13 +690,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         if not norm_title:
             continue
 
-        
-
         title_tokens = set(norm_title.split())
 
-        # Strict phrase matching for searches containing multiple words.
-        # Example: "With Love" must appear together and in that order.
-        if len(q.split()) > 1:
+        if len(q_tokens) > 1:
             phrase_match = bool(
                 re.search(
                     rf"(?<![a-z0-9]){re.escape(q)}(?![a-z0-9])",
@@ -707,18 +704,28 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
                 continue
             has_token = True
         else:
-            has_token = bool(q_tokens & title_tokens) or (q in norm_title) or any(
-                t.startswith(q) for t in title_tokens
-            )
+            query_token = next(iter(q_tokens))
+
+            if len(query_token) <= 2:
+                # Short titles must match a complete word.
+                has_token = query_token in title_tokens
+            else:
+                has_token = (
+                    query_token in title_tokens
+                    or any(t.startswith(query_token) for t in title_tokens)
+                )
 
         ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
 
         if not has_token and ratio < 0.55:
             continue
 
-        exact_match = int(norm_title == q or norm_title.startswith(q + " "))
+        exact_match = int(
+            norm_title == q or norm_title.startswith(q + " ")
+        )
         token_overlap = len(q_tokens & title_tokens)
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
+
 
         canon_title = re.sub(r"\s+", " ", norm_title).strip()
         if info["season"] is not None:
