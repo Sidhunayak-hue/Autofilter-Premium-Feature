@@ -257,8 +257,16 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
                 )
 
                 if exists:
+                    if source_chat_id is not None and source_message_id is not None:
+                        await Media.collection.update_one(
+                            {"_id": file_id},
+                            {"$set": {
+                                "source_chat_id": int(source_chat_id),
+                                "source_message_id": int(source_message_id)
+                            }}
+                        )
                     logger.info(
-                        f"[SKIP] '{file_name}' already in Primary DB."
+                        f"[SKIP] '{file_name}' already in Primary DB; source reference refreshed."
                     )
                     return False, 0
 
@@ -294,7 +302,20 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
         try:
             await record.commit()
         except DuplicateKeyError:
-            logger.info(f"[SKIP] Duplicate file: '{file_name}'.")
+            if source_chat_id is not None and source_message_id is not None:
+                source_update = {
+                    "$set": {
+                        "source_chat_id": int(source_chat_id),
+                        "source_message_id": int(source_message_id)
+                    }
+                }
+                try:
+                    await Media.collection.update_one({"_id": file_id}, source_update)
+                    if MULTIPLE_DB:
+                        await Media2.collection.update_one({"_id": file_id}, source_update)
+                except Exception:
+                    logger.exception("Failed refreshing source reference for duplicate file.")
+            logger.info(f"[SKIP] Duplicate file: '{file_name}'; source reference refreshed when matched.")
             return False, 0
         except Exception:
             logger.exception(f"[ERROR] Failed saving '{file_name}'.")
