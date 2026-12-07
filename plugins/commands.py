@@ -56,9 +56,25 @@ async def _get_thunder_watch_markup(file_id):
                     "source_message_id": source_message_id
                 }
             ) as response:
-                result = await response.json(content_type=None)
+                response_text = await response.text()
+                try:
+                    result = json.loads(response_text)
+                except json.JSONDecodeError:
+                    logger.error(
+                        "Thunder API returned non-JSON response. HTTP %s, "
+                        "Content-Type: %s, Body: %s",
+                        response.status,
+                        response.headers.get("Content-Type", "unknown"),
+                        response_text[:1000]
+                    )
+                    return None
+
                 if response.status != 200 or not result.get("success"):
-                    logger.error("Thunder API error while delivering file: %s", result)
+                    logger.error(
+                        "Thunder API error while delivering file. HTTP %s: %s",
+                        response.status,
+                        result
+                    )
                     return None
 
                 stream_link = result.get("stream_link")
