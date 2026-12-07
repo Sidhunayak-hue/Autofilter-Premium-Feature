@@ -2565,13 +2565,14 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
                     stream_link = result.get("stream_link")
 
+                    
                     if not stream_link:
                         return await query.answer(
                             "Thunder did not return a streaming link.",
                             show_alert=True
                         )
 
-                                        rows = []
+                    rows = []
                     updated = False
 
                     for row in query.message.reply_markup.inline_keyboard:
@@ -2590,6 +2591,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                                 new_row.append(button)
 
                         rows.append(new_row)
+
 
                     if updated:
                         await query.message.edit_reply_markup(
