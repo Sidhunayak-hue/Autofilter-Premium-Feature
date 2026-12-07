@@ -1423,13 +1423,7 @@ def build_result_buttons(
 
     file_btn = (
         [
-            [
-                InlineKeyboardButton(
-                    "▶️ Stream",
-                    callback_data=f"stream#{file.file_id}"
-                ),
-                format_file_button(file)
-            ]
+            [format_file_button(file)]
             for file in page_files
         ]
         if settings.get("button", True) else []
