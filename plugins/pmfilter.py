@@ -119,7 +119,7 @@ SEARCH_NOISE_TOKENS = {
     "hdcam", "hdtc", "camrip", "ts", "tc", "telesync", "dvdscr", "dvdrip", "predvd",
     "webrip", "web-dl", "webdl", "tvrip", "hdtv", "bluray", "brrip", "bdrip", "hdrip",
     "360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k",
-    "hin", "hindi", "tam", "tamil", "kan", "kannada", "tel", "telugu",
+    "", "", "tam", "tamil", "kan", "kannada", "tel", "telugu",
     "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali",
     "mar", "marathi", "guj", "gujarati", "kor", "korean", "jpn", "japanese",
     "nf", "netflix", "sonyliv", "amzn", "prime", "hotstar", "zee5", "jio", "aha",
@@ -703,11 +703,11 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
             if not phrase_match:
                 continue
             has_token = True
-        else:
+                else:
             query_token = next(iter(q_tokens))
 
             if len(query_token) <= 2:
-                # Short titles must match a complete word.
+                # Short titles must match a complete title word.
                 has_token = query_token in title_tokens
             else:
                 has_token = (
@@ -717,7 +717,10 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
 
         ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
 
-        if not has_token and ratio < 0.55:
+                if len(q) <= 2:
+            if not has_token:
+                continue
+        elif not has_token and ratio < 0.55:
             continue
 
         exact_match = int(
