@@ -250,30 +250,46 @@ def extract_media_info(filename: str, caption: str):
     }
 
 
+
 @Client.on_message(filters.chat(CHANNELS) & MEDIA_FILTER)
 async def media_handler(bot, message):
     media = next(
-        (getattr(message, ft) for ft in ("document", "video", "audio")
-         if getattr(message, ft, None)),
+        (
+            getattr(message, ft)
+            for ft in ("document", "video", "audio")
+            if getattr(message, ft, None)
+        ),
         None
     )
+
     if not media:
         return
 
-    media.file_type = next(ft for ft in ("document", "video", "audio") if hasattr(message, ft))
+    media.file_type = next(
+        ft for ft in ("document", "video", "audio")
+        if getattr(message, ft, None)
+    )
     media.caption = message.caption or ""
+
     success, info = await save_file(
-    media,
-    source_chat_id=message.chat.id,
-    source_message_id=message.id
-)
+        media,
+        source_chat_id=message.chat.id,
+        source_message_id=message.id
+    )
+
+    if not success:
         return
 
     try:
         if await db.movie_update_status(bot.me.id):
-            await process_and_send_update(bot, media.file_name, media.caption)
+            await process_and_send_update(
+                bot,
+                media.file_name,
+                media.caption
+            )
     except Exception:
         logger.exception("Error processing media")
+
 
 
 async def process_and_send_update(bot, filename, caption):
