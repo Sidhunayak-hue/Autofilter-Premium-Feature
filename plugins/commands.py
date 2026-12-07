@@ -21,11 +21,57 @@ from database.users_chats_db import db
 from info import *
 from utils import get_settings, save_group_settings, is_subscribed, is_req_subscribed, get_size, get_shortlink, is_check_admin, temp, get_readable_time, get_time, generate_settings_text, log_error, clean_filename
 import time
+import aiohttp
 
 
 
 logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
+
+
+async def _get_thunder_watch_markup(file_id):
+    """Create a Watch Online button for an indexed file, if ThunderF2L can resolve it."""
+    if not THUNDER_API_KEY:
+        return None
+
+    try:
+        file_details = await get_file_details(file_id)
+        if not file_details:
+            return None
+
+        file_record = file_details[0]
+        source_chat_id = getattr(file_record, "source_chat_id", None)
+        source_message_id = getattr(file_record, "source_message_id", None)
+
+        if not source_chat_id or not source_message_id:
+            return None
+
+        timeout = aiohttp.ClientTimeout(total=60)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                f"{THUNDER_API_URL}/api/v1/stream-link",
+                headers={"X-API-Key": THUNDER_API_KEY},
+                json={
+                    "source_chat_id": source_chat_id,
+                    "source_message_id": source_message_id
+                }
+            ) as response:
+                result = await response.json(content_type=None)
+                if response.status != 200 or not result.get("success"):
+                    logger.error("Thunder API error while delivering file: %s", result)
+                    return None
+
+                stream_link = result.get("stream_link")
+                if not stream_link:
+                    return None
+
+                return InlineKeyboardMarkup([[
+                    InlineKeyboardButton("▶️ Watch Online", url=stream_link)
+                ]])
+
+    except Exception:
+        logger.exception("Could not create ThunderF2L Watch Online button")
+        return None
 
 TIMEZONE = "Asia/Kolkata"
 BATCH_FILES = {}
@@ -443,7 +489,7 @@ async def start(client, message):
                     file_id=file_id,
                     caption=f_caption,
                     protect_content=settings.get('file_secure', PROTECT_CONTENT),
-                    reply_markup=None
+                    reply_markup=await _get_thunder_watch_markup(file_id)
                 )
                 filesarr.append(msg)
             await _schedule_file_auto_delete(
@@ -501,7 +547,7 @@ async def start(client, message):
         file_id=file_id,
         caption=f_caption,
         protect_content=settings.get('file_secure', PROTECT_CONTENT),
-        reply_markup=None
+        reply_markup=await _get_thunder_watch_markup(file_id)
     )
     await _schedule_file_auto_delete(
         client,
