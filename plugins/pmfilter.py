@@ -2525,24 +2525,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         source_chat_id = getattr(file, "source_chat_id", None)
         source_message_id = getattr(file, "source_message_id", None)
-                files_ = await get_file_details(file_id)
-
-        if not files_:
-            return await query.answer(
-                "File not found in database.",
-                show_alert=True
-            )
-
-        file = files_[0]
-
-        source_chat_id = getattr(file, "source_chat_id", None)
-        source_message_id = getattr(file, "source_message_id", None)
-
-        if not source_chat_id or not source_message_id:
-            return await query.answer(
-                "Streaming reference unavailable. Please re-index this file.",
-                show_alert=True
-            )
 
         if not source_chat_id or not source_message_id:
             return await query.answer(
