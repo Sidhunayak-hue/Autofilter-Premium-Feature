@@ -39,7 +39,8 @@ ppath = "plugins/*.py"
 files = sorted(glob.glob(ppath))
 
 
-
+ppath = "plugins/*.py"
+files = sorted(glob.glob(ppath))
 async def dreamxbotz_start():
     print('\n\nInitializing DreamxBotz', flush=True)
     await dreamxbotz.start()
@@ -48,7 +49,8 @@ async def dreamxbotz_start():
     await initialize_clients()
 
     
-    for name in plugins:
+    
+    for name in files:
         patt = Path(name)
         plugin_name = patt.stem
 
@@ -58,7 +60,7 @@ async def dreamxbotz_start():
             print("Skipping duplicate plugin: pmfilter", flush=True)
             continue
 
-        plugins_dir = Path(f"plugins/{plugin_name}.py")
+        plugins_dir = Path(name)
         import_path = f"plugins.{plugin_name}"
 
         spec = importlib.util.spec_from_file_location(
@@ -69,6 +71,7 @@ async def dreamxbotz_start():
         sys.modules[import_path] = load
 
         print(f"DreamxBotz Imported => {plugin_name}", flush=True)
+
 
 
     if ON_HEROKU:
