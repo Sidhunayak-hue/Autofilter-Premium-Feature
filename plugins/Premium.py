@@ -552,7 +552,7 @@ def _file_matches_language(file, lang_code: str) -> bool:
 
 
 def parse_file_entry(file) -> dict:
-    raw = getattr(file, "file_name", None) or getattr(file, "caption", None) or ""
+    raw = getattr(file, "caption", None) or getattr(file, "file_name", None) or ""
     raw = re.sub(r"^@\S+\s*[-–—:|]?\s*", "", raw)
     raw = re.sub(r"\.(mkv|mp4|avi|mov|webm)$", "", raw, flags=re.IGNORECASE)
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
