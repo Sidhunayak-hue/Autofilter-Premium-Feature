@@ -129,6 +129,8 @@ SEARCH_NOISE_TOKENS = {
 
 ALLOWED_AUTOPOST_QUALITIES = ("480p", "720p", "1080p")
 
+NO_RESULTS_IMAGE = "https://yourimageshare.com/ib/MoDCIl3yS9.png"
+
 NO_RESULTS_TEXT = (
     "<blockquote><b>❗ No Results Found</b>\n\n"
     "<b>Please check the spelling,\n"
@@ -3677,16 +3679,18 @@ async def advantage_spell_chok(client, message):
     try:
         movies = await get_poster(search, bulk=True)
     except Exception:
-        k = await message.reply(
-            NO_RESULTS_TEXT,
+        k = await message.reply_photo(
+            photo=NO_RESULTS_IMAGE,
+            caption=NO_RESULTS_TEXT,
             reply_markup=build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
         asyncio.create_task(_delete_pair(k, message, 60))
         return
     if not movies:
-        k = await message.reply_text(
-            text=NO_RESULTS_TEXT,
+        k = await message.reply_photo(
+            photo=NO_RESULTS_IMAGE,
+            caption=NO_RESULTS_TEXT,
             reply_markup=build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
