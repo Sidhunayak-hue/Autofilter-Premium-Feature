@@ -1893,16 +1893,15 @@ async def show_trending_searches(client, message):
         count = int(row.get("count") or 0)
         lines.append(f"\n<b>{index}.</b> <code>{title}</code> ({count} searches)")
         raw_query = str(row.get("query") or "")
-        callback_value = quote_plus(raw_query)
         buttons.append([
             InlineKeyboardButton(
                 text=f"{index}. {raw_query[:48]}",
-                callback_data=f"trend:{callback_value}",
+                callback_data=f"trend:{index - 1}",
             )
         ])
 
     await message.reply_text(
-        "\\n".join(lines),
+        "\n".join(lines),
         reply_markup=InlineKeyboardMarkup(buttons),
         parse_mode=enums.ParseMode.HTML,
         disable_web_page_preview=True,
@@ -1912,9 +1911,17 @@ async def show_trending_searches(client, message):
 @Client.on_callback_query(filters.regex(r"^trend:"))
 async def run_trending_search(client, query):
     try:
-        search_text = __import__("urllib.parse", fromlist=["unquote_plus"]).unquote_plus(
-            query.data.split(":", 1)[1]
-        )
+        row_index = int(query.data.split(":", 1)[1])
+        day = _trending_day_key()
+        cursor = db.db[TRENDING_COLLECTION].find({"day": day}).sort(
+            [("count", -1), ("query", 1)]
+        ).skip(row_index).limit(1)
+        rows = await cursor.to_list(length=1)
+        if not rows:
+            return await query.answer("This trending item is no longer available.", show_alert=True)
+        search_text = str(rows[0].get("query") or "").strip()
+        if not search_text:
+            return await query.answer("This search is unavailable.", show_alert=True)
         await query.answer("Searching…")
         search_message = await query.message.reply_text(search_text)
         await auto_filter(client, search_message)
