@@ -24,6 +24,7 @@ from database.users_chats_db import db
 import asyncio
 import difflib
 import html
+import hashlib
 import re
 import math
 import random
@@ -1886,22 +1887,23 @@ async def show_trending_searches(client, message):
         return await message.reply_text("🔥 No searches have been recorded today yet.")
 
     lines = ["🔥 <b>Today Trending Searches:</b>"]
-    buttons = []
+    link_collection = db.db["trending_search_links"]
+    bot_username = str(temp.U_NAME).lstrip("@")
     for index, row in enumerate(rows, 1):
-        title = html.escape(str(row.get("query") or "Unknown"), quote=False)
+        raw_query = str(row.get("query") or "Unknown").strip()
+        title = html.escape(raw_query, quote=True)
         count = int(row.get("count") or 0)
-        lines.append(f"\n<b>{index}.</b> <code>{title}</code> ({count} searches)")
-        raw_query = str(row.get("query") or "")
-        buttons.append([
-            InlineKeyboardButton(
-                text=f"{index}. {raw_query[:48]}",
-                callback_data=f"trend:{index - 1}",
-            )
-        ])
+        token = hashlib.sha256(f"{day}:{raw_query.casefold()}".encode("utf-8")).hexdigest()[:16]
+        await link_collection.update_one(
+            {"_id": token},
+            {"$set": {"query": raw_query, "day": day}},
+            upsert=True,
+        )
+        search_url = f"https://t.me/{bot_username}?start=trend_{token}"
+        lines.append(f"\n<b>{index}.</b> <a href=\"{search_url}\">{title}</a> ({count} searches)")
 
     await message.reply_text(
         "\n".join(lines),
-        reply_markup=InlineKeyboardMarkup(buttons),
         parse_mode=enums.ParseMode.HTML,
     )
 
