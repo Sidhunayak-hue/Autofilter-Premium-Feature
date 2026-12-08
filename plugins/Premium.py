@@ -1613,8 +1613,7 @@ async def _render_result_page(
                 await query.message.edit_text(
                     text=cap,
                     reply_markup=InlineKeyboardMarkup(btn),
-                    disable_web_page_preview=True,
-                    parse_mode=enums.ParseMode.HTML,
+                                parse_mode=enums.ParseMode.HTML,
                 )
         else:
             await query.message.edit_text(
@@ -1870,7 +1869,7 @@ async def give_filter(client, message):
         )
 
 
-@Client.on_message(filters.command("trending"))
+@Client.on_message(filters.command("trending"), group=-1)
 async def show_trending_searches(client, message):
     day = _trending_day_key()
     try:
