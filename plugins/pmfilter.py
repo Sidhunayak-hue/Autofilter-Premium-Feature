@@ -961,18 +961,27 @@ async def _open_entry_results_directly(
 
 
 async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
-    try:
-        all_files, _, _ = await get_search_results(
-            message.chat.id,
-            query_text,
-            offset=0,
-            max_results=500,
-            filter=True,
-        )
-    except Exception:
-        all_files = files
+    # auto_filter has already fetched the full candidate pool (up to 500 files)
+    # and cached it under the message key. Reuse it instead of querying MongoDB
+    # a second time for the same search.
+    message_key = _message_cache_key(message)
+    cached_pool = BASE_SEARCH_POOL_CACHE.get(message_key) if message_key else None
 
-    pool = all_files or files
+    if cached_pool is not None:
+        pool = cached_pool
+    else:
+        try:
+            all_files, _, _ = await get_search_results(
+                message.chat.id,
+                query_text,
+                offset=0,
+                max_results=500,
+                filter=True,
+            )
+            pool = all_files or files
+        except Exception:
+            pool = files
+
     entries = build_search_entries(query_text, pool, limit=15)
     if not entries:
         return False
@@ -988,7 +997,12 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
             "orig_message": message,
         },
     )
-    await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
+    # A single movie result opens directly and never needs a persisted picker.
+    # Series quality pickers and multi-result pickers still retain DB fallback.
+    if len(entries) > 1 or entries[0].get("type") == "series":
+        await _save_picker_to_db(
+            token, query_text, entries, message.chat.id if message.chat else None
+        )
 
     if entries:
         # Auto-open a clear best match instead of showing the intermediate
