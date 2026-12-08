@@ -303,6 +303,22 @@ async def start(client, message):
         await db.add_user(message.from_user.id, message.from_user.first_name)
         await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention))
     
+    if len(message.command) == 2 and message.command[1].startswith("trend_"):
+        token = message.command[1].split("_", 1)[1]
+        try:
+            link_data = await db.db["trending_search_links"].find_one(
+                {"_id": token, "day": datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m-%d")}
+            )
+            search_text = str((link_data or {}).get("query") or "").strip()
+            if not search_text:
+                return await message.reply_text("⚠️ This trending search link has expired. Please run /trending again.")
+            message.text = search_text
+            await auto_filter(client, message)
+        except Exception:
+            logger.exception("Failed to open trending search link")
+            await message.reply_text("⚠️ Couldn't start that search. Please try again.")
+        return
+
     if len(message.command) != 2:
         buttons = [[
             _colored_button("About", style="success", callback_data="about"),
