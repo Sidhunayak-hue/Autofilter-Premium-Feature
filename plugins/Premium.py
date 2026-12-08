@@ -58,7 +58,7 @@ def _trending_day_key():
 
 async def record_trending_search(query_text: str):
     """Count every actual search attempt, including searches with zero results."""
-    query = re.sub(r"\\s+", " ", str(query_text or "")).strip()
+    query = re.sub(r"\s+", " ", str(query_text or "")).strip()
     if not query:
         return
     normalized = query.casefold()
