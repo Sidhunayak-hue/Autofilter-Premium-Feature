@@ -46,6 +46,43 @@ ACTIVE_RESULT_FILTERS = {}
 BASE_SEARCH_POOL_CACHE = {}
 
 MAX_CACHE_ENTRIES = 500
+
+TRENDING_COLLECTION = "daily_trending_searches"
+TRENDING_LIMIT = 10
+TRENDING_TZ = pytz.timezone("Asia/Kolkata")
+
+
+def _trending_day_key():
+    return datetime.now(TRENDING_TZ).strftime("%Y-%m-%d")
+
+
+async def record_trending_search(query_text: str):
+    """Count every actual search attempt, including searches with zero results."""
+    query = re.sub(r"\\s+", " ", str(query_text or "")).strip()
+    if not query:
+        return
+    normalized = query.casefold()
+    day = _trending_day_key()
+    doc_id = f"{day}:{normalized}"
+    try:
+        collection = db.db[TRENDING_COLLECTION]
+        await collection.update_one(
+            {"_id": doc_id},
+            {
+                "$inc": {"count": 1},
+                "$setOnInsert": {
+                    "day": day,
+                    "query": query,
+                    "normalized_query": normalized,
+                },
+                "$set": {"updated_at": datetime.now(timezone.utc)},
+            },
+            upsert=True,
+        )
+    except Exception as e:
+        logger.warning("Could not record trending search '%s': %s", query, e)
+
+
 MAX_TELEGRAM_TEXT_LEN = 4096
 DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
 PICKER_COLLECTION_NAME = "simplified_pickers"
@@ -1816,6 +1853,7 @@ async def give_filter(client, message):
             pass
     else:
         search = message.text
+        await record_trending_search(search)
         _, _, total_results = await get_search_results(chat_id=message.chat.id, query=search.lower(), offset=0, filter=True)
         if total_results == 0:
             return
@@ -1830,6 +1868,62 @@ async def give_filter(client, message):
             reply_markup=InlineKeyboardMarkup(
                 [[InlineKeyboardButton("🔍 ᴊᴏɪɴ ᴀɴᴅ ꜱᴇᴀʀᴄʜ ʜᴇʀᴇ 🔎", url=GRP_LNK)]])
         )
+
+
+@Client.on_message(filters.command("trending"))
+async def show_trending_searches(client, message):
+    day = _trending_day_key()
+    try:
+        collection = db.db[TRENDING_COLLECTION]
+        cursor = collection.find({"day": day}).sort(
+            [("count", -1), ("query", 1)]
+        ).limit(TRENDING_LIMIT)
+        rows = await cursor.to_list(length=TRENDING_LIMIT)
+    except Exception as e:
+        logger.exception("Failed to load trending searches: %s", e)
+        return await message.reply_text("⚠️ Trending searches are temporarily unavailable.")
+
+    if not rows:
+        return await message.reply_text("🔥 No searches have been recorded today yet.")
+
+    lines = ["🔥 <b>Today Trending Searches:</b>"]
+    buttons = []
+    for index, row in enumerate(rows, 1):
+        title = html.escape(str(row.get("query") or "Unknown"), quote=False)
+        count = int(row.get("count") or 0)
+        lines.append(f"\n<b>{index}.</b> <code>{title}</code> ({count} searches)")
+        raw_query = str(row.get("query") or "")
+        callback_value = quote_plus(raw_query)
+        buttons.append([
+            InlineKeyboardButton(
+                text=f"{index}. {raw_query[:48]}",
+                callback_data=f"trend:{callback_value}",
+            )
+        ])
+
+    await message.reply_text(
+        "\\n".join(lines),
+        reply_markup=InlineKeyboardMarkup(buttons),
+        parse_mode=enums.ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+@Client.on_callback_query(filters.regex(r"^trend:"))
+async def run_trending_search(client, query):
+    try:
+        search_text = __import__("urllib.parse", fromlist=["unquote_plus"]).unquote_plus(
+            query.data.split(":", 1)[1]
+        )
+        await query.answer("Searching…")
+        search_message = await query.message.reply_text(search_text)
+        await auto_filter(client, search_message)
+    except Exception as e:
+        logger.exception("Trending search callback failed: %s", e)
+        try:
+            await query.answer("Could not start this search.", show_alert=True)
+        except Exception:
+            pass
 
 
 @Client.on_message(filters.private & filters.text & filters.incoming & ~filters.regex(r"^/"))
@@ -3529,6 +3623,9 @@ async def auto_filter(
                     search = re.sub(r"\s+", " ", search).strip()
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
+
+                    # Count the attempt before searching so zero-result queries count too.
+                    await record_trending_search(search or message_text)
 
                     try:
                         settings = await get_settings(message.chat.id) or {}
