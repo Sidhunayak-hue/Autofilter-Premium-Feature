@@ -1903,7 +1903,6 @@ async def show_trending_searches(client, message):
         "\n".join(lines),
         reply_markup=InlineKeyboardMarkup(buttons),
         parse_mode=enums.ParseMode.HTML,
-        disable_web_page_preview=True,
     )
 
 
