@@ -321,8 +321,8 @@ async def start(client, message):
 
     if len(message.command) != 2:
         buttons = [[
-            _colored_button("About", style="success", callback_data="about"),
-            _colored_button("Close", style="danger", callback_data="close_data"),
+            _colored_button("𝙰𝚋𝚘𝚞𝚝", style="success", callback_data="about"),
+            _colored_button("𝙲𝚕𝚘𝚜𝚎", style="danger", callback_data="close_data"),
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
 
@@ -336,8 +336,8 @@ async def start(client, message):
 
     if len(message.command) == 2 and message.command[1] in ["subscribe", "error", "okay", "help"]:
         buttons = [[
-            _colored_button("About", style="success", callback_data="about"),
-            _colored_button("Close", style="danger", callback_data="close_data"),
+            _colored_button("𝙰𝚋𝚘𝚞𝚝", style="success", callback_data="about"),
+            _colored_button("𝙲𝚕𝚘𝚜𝚎", style="danger", callback_data="close_data"),
         ]]
         reply_markup = InlineKeyboardMarkup(buttons)
 
