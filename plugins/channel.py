@@ -10,6 +10,7 @@ from pyrogram.enums import ButtonStyle
 from info import CHANNELS, MOVIE_UPDATE_CHANNEL, LINK_PREVIEW, ABOVE_PREVIEW, BAD_WORDS, LANDSCAPE_POSTER, TMDB_POSTER
 from Script import script
 from database.ia_filterdb import save_file
+from database.language_autopost import post_language_movie_update
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from utils import temp
 from pymongo.errors import PyMongoError, DuplicateKeyError
@@ -279,6 +280,22 @@ async def media_handler(bot, message):
 
     if not success:
         return
+
+    # Independent language-channel routing. This does not depend on or alter
+    # the existing single-channel movie-update setting.
+    try:
+        language_media_info = extract_media_info(
+            media.file_name or "",
+            media.caption,
+        )
+        await post_language_movie_update(
+            bot,
+            language_media_info,
+            message.chat.id,
+            message.id,
+        )
+    except Exception:
+        logger.exception("Independent language movie autopost failed")
 
     try:
         if await db.movie_update_status(bot.me.id):
