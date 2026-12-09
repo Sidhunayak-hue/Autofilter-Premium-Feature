@@ -1848,6 +1848,8 @@ async def give_filter(client, message):
                     if message.from_user and await is_check_admin(client, message.chat.id, message.from_user.id):
                         return
                     return await message.delete()
+                # Count this group search in the shared daily trending collection.
+                await record_trending_search(message.text)
                 await auto_filter(client, message)
         except KeyError:
             pass
@@ -1954,6 +1956,8 @@ async def pm_text(bot, message):
             await mdb.update_top_messages(user_id, content)
         pm_search = await db.pm_search_status(bot_id)
         if pm_search:
+            # Count private-chat searches in the same collection used by every group.
+            await record_trending_search(content)
             await auto_filter(bot, message)
         else:
             await message.reply_text(
@@ -3630,9 +3634,6 @@ async def auto_filter(
                     search = re.sub(r"\s+", " ", search).strip()
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
-
-                    # Count the attempt before searching so zero-result queries count too.
-                    await record_trending_search(search or message_text)
 
                     try:
                         settings = await get_settings(message.chat.id) or {}
