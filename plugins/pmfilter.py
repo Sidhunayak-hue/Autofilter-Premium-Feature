@@ -1395,17 +1395,17 @@ def format_file_button(file, index: int | None = None) -> InlineKeyboardButton:
 def _filter_buttons_row(key: str) -> list[InlineKeyboardButton]:
     return [
         _colored_button(
-            "QUALITY",
+            "quality",
             style="success",
             callback_data=f"qualities#{key}",
         ),
         _colored_button(
-            "LANGUAGE",
+            "language",
             style="danger",
             callback_data=f"languages#{key}",
         ),
         _colored_button(
-            "SEASON",
+            "season",
             style="primary",
             callback_data=f"seasons#{key}",
         ),
@@ -1424,14 +1424,14 @@ def build_result_buttons(
     top_btn = [
         [
             InlineKeyboardButton(
-                "🔥 SEND ALL FILES 🔥",
+                "♨️ send all files ♨️",
                 callback_data=f"sendfiles#{key}",
             )
         ],
         _filter_buttons_row(key),
         [
             InlineKeyboardButton(
-                "⬇️ SELECT OPTIONS HERE ⬇️",
+                "⇈ select options here ⇈",
                 callback_data="pages",
             )
         ],
@@ -1498,7 +1498,7 @@ def build_result_buttons(
         else:
             bottom_btn.append([
                 InlineKeyboardButton(
-                    "« NO MORE PAGES AVAILABLE »",
+                    "↭ no more pages available ↭",
                     callback_data="pages",
                 )
             ])
