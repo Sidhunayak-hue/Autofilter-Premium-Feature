@@ -640,7 +640,23 @@ def parse_file_entry(file) -> dict:
     clean_name = _clean_picker_source_text(file_name)
     clean_caption = _clean_picker_source_text(caption)
 
-    raw = clean_name or clean_caption
+    # Prefer the caption as the title source when the stored filename is
+    # only a generic/one-character label (for example "X.mkv"). This avoids
+    # collapsing many differently titled movies into one false "X" result.
+    name_stem = re.sub(
+        r"\.(mkv|mp4|avi|mov|webm)$",
+        "",
+        clean_name,
+        flags=re.IGNORECASE,
+    ).strip()
+    name_tokens = simplify_search_query(name_stem).split()
+    caption_tokens = simplify_search_query(clean_caption).split()
+    generic_name = (
+        not name_tokens
+        or (len(name_tokens) == 1 and len(name_tokens[0]) <= 2)
+        or name_tokens[0] in {"movie", "video", "file"}
+    )
+    raw = clean_caption if generic_name and len(caption_tokens) > len(name_tokens) else (clean_name or clean_caption)
 
     # Use both filename and caption for season detection.
     season_source = f"{clean_name} {clean_caption}".strip()
@@ -1041,9 +1057,20 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         score_lead = best_score - second_score
         clear_best_match = query_covered and (len(entries) == 1 or score_lead >= 8.0)
 
-    # Only open directly when exactly one distinct title exists.
-    # Multiple movies/years must always be shown for user selection.
-    if len(entries) == 1:
+    # Short searches are ambiguous by nature. If a short query matches
+    # a longer title (e.g. "X" -> "X-Men"), show the title picker instead
+    # of jumping straight into every file for that title. Exact full-title
+    # matches can still open directly.
+    query_norm = simplify_search_query(query_text)
+    query_word_count = len(query_norm.split())
+    single_entry_title = simplify_search_query(
+        entries[0].get("title") or entries[0].get("label") or ""
+    ) if len(entries) == 1 else ""
+    single_entry_exact = bool(query_norm and single_entry_title == query_norm)
+
+    # Only open directly when there is one distinct title and the query
+    # identifies that title exactly. Multiple/partial matches use the picker.
+    if len(entries) == 1 and (query_word_count > 3 or single_entry_exact):
         best_entry = entries[0]
 
         if best_entry.get("type") == "series":
