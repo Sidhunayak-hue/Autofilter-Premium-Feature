@@ -63,12 +63,23 @@ def _configured_channels():
         return {}
 
 
-def _get_languages(language_text):
+def _get_languages(*texts):
+    # Match complete language names/codes only. Substring matching would
+    # incorrectly classify titles such as "Hotel Del Luna" as Telugu.
+    import re
+
     found = set()
-    for item in str(language_text or "").split(","):
-        canonical = _LANGUAGE_ALIASES.get(item.strip().lower())
-        if canonical:
-            found.add(canonical)
+    for text in texts:
+        source = str(text or "")
+        for alias, canonical in _LANGUAGE_ALIASES.items():
+            if len(alias) < 3:
+                continue
+            if re.search(
+                rf"(?<![A-Za-z]){re.escape(alias)}(?![A-Za-z])",
+                source,
+                re.IGNORECASE,
+            ):
+                found.add(canonical)
     return sorted(found)
 
 
@@ -87,7 +98,7 @@ def _post_text(doc):
     )
 
 
-async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id):
+async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id, filename="", caption=""):
     """Post/update one movie card in each configured detected-language channel."""
     if not isinstance(media_info, dict) or media_info.get("tag") != "#MOVIE":
         return
@@ -96,7 +107,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
     if not channels:
         return
 
-    languages = _get_languages(media_info.get("language"))
+    languages = _get_languages(filename, caption)
     if not languages:
         logger.info("Skipping language autopost: no language detected for %s", media_info.get("base_name"))
         return
