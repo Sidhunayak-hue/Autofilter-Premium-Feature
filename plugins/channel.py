@@ -293,6 +293,8 @@ async def media_handler(bot, message):
             language_media_info,
             message.chat.id,
             message.id,
+            media.file_name or "",
+            media.caption,
         )
     except Exception:
         logger.exception("Independent language movie autopost failed")
