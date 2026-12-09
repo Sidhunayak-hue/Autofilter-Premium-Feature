@@ -1,0 +1,202 @@
+"""Independent language-based movie update routing.
+
+Configure Render env var LANGUAGE_UPDATE_CHANNELS as JSON, for example:
+{"telugu": -1001111111111, "tamil": -1002222222222}
+Only configured languages are posted. Unknown languages are skipped.
+"""
+import asyncio
+import html
+import json
+import logging
+import os
+from urllib.parse import quote
+
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.errors import FloodWait, MessageNotModified, MessageIdInvalid
+
+from database.users_chats_db import db
+from utils import temp
+
+logger = logging.getLogger(__name__)
+
+_COLLECTION = "language_movie_updates"
+_LOCKS = {}
+_LANGUAGE_ALIASES = {
+    "telugu": "telugu", "tel": "telugu", "te": "telugu",
+    "tamil": "tamil", "tam": "tamil", "ta": "tamil",
+    "malayalam": "malayalam", "mal": "malayalam", "ml": "malayalam",
+    "kannada": "kannada", "kan": "kannada", "kn": "kannada",
+    "hindi": "hindi", "hin": "hindi", "hi": "hindi",
+    "english": "english", "eng": "english", "en": "english",
+    "bengali": "bengali", "ben": "bengali", "bn": "bengali",
+    "marathi": "marathi", "mar": "marathi", "mr": "marathi",
+    "punjabi": "punjabi", "pun": "punjabi", "pa": "punjabi",
+    "gujarati": "gujarati", "guj": "gujarati", "gu": "gujarati",
+    "urdu": "urdu", "urd": "urdu",
+    "korean": "korean", "kor": "korean", "ko": "korean",
+    "japanese": "japanese", "jpn": "japanese", "ja": "japanese",
+}
+_QUALITY_ORDER = ("480p", "540p", "720p", "1080p", "1440p", "2160p", "4k")
+
+
+def _configured_channels():
+    raw = os.getenv("LANGUAGE_UPDATE_CHANNELS", "").strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("must be a JSON object")
+        channels = {}
+        for language, chat_id in data.items():
+            canonical = _LANGUAGE_ALIASES.get(str(language).strip().lower())
+            if not canonical:
+                logger.warning("Ignoring unsupported language route key: %s", language)
+                continue
+            try:
+                channels[canonical] = int(chat_id)
+            except (TypeError, ValueError):
+                logger.warning("Ignoring invalid channel ID for language: %s", language)
+        return channels
+    except Exception:
+        logger.exception("LANGUAGE_UPDATE_CHANNELS must be a valid JSON object")
+        return {}
+
+
+def _get_languages(language_text):
+    found = set()
+    for item in str(language_text or "").split(","):
+        canonical = _LANGUAGE_ALIASES.get(item.strip().lower())
+        if canonical:
+            found.add(canonical)
+    return sorted(found)
+
+
+def _post_text(doc):
+    qualities = [q for q in _QUALITY_ORDER if q in set(doc.get("qualities") or [])]
+    quality_text = " • ".join(qualities) if qualities else "N/A"
+    title = html.escape(str(doc.get("title") or "Movie"))
+    year = html.escape(str(doc.get("year") or ""))
+    language = html.escape(str(doc.get("language") or "").title())
+    return (
+        f"🎬 <b>{title} {year}</b>\n\n"
+        f"🔊 <b>Audio: {language}</b>\n"
+        f"🎞️ <b>Quality: {html.escape(quality_text)}</b>\n\n"
+        "⚡️ <b>Available Now</b>\n"
+        "👇 <b>Get The Files</b>"
+    )
+
+
+async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id):
+    """Post/update one movie card in each configured detected-language channel."""
+    if not isinstance(media_info, dict) or media_info.get("tag") != "#MOVIE":
+        return
+
+    channels = _configured_channels()
+    if not channels:
+        return
+
+    languages = _get_languages(media_info.get("language"))
+    if not languages:
+        logger.info("Skipping language autopost: no language detected for %s", media_info.get("base_name"))
+        return
+
+    base_name = str(media_info.get("base_name") or "").strip()
+    if not base_name:
+        return
+
+    qualities = [
+        q.strip().lower()
+        for q in str(media_info.get("quality") or "").split(",")
+        if q.strip().lower() in _QUALITY_ORDER
+    ]
+    title = base_name
+    year = media_info.get("year") or ""
+    collection = db.db[_COLLECTION]
+    source_key = f"{source_chat_id}:{source_message_id}"
+
+    for language in languages:
+        chat_id = channels.get(language)
+        if not chat_id:
+            continue
+
+        lock_key = f"{language}:{base_name.casefold()}"
+        lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
+        async with lock:
+            doc_id = lock_key
+            doc = await collection.find_one({"_id": doc_id})
+            if doc and source_key in (doc.get("source_keys") or []):
+                continue
+
+            await collection.update_one(
+                {"_id": doc_id},
+                {
+                    "$setOnInsert": {
+                        "language": language,
+                        "title": title,
+                        "year": str(year),
+                        "chat_id": chat_id,
+                        "message_id": None,
+                        "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                    },
+                    "$addToSet": {
+                        "source_keys": source_key,
+                        "qualities": {"$each": qualities},
+                    },
+                },
+                upsert=True,
+            )
+            doc = await collection.find_one({"_id": doc_id})
+            markup = None
+            username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
+            if username:
+                deep_link = f"https://t.me/{username}?start=getfile-{quote(base_name.replace(' ', '-'))}"
+                markup = InlineKeyboardMarkup([[
+                    InlineKeyboardButton("ɢᴇᴛ ғɪʟᴇs", url=deep_link)
+                ]])
+
+            message_id = doc.get("message_id")
+            text = _post_text(doc)
+            if message_id:
+                try:
+                    await bot.edit_message_text(
+                        chat_id=chat_id,
+                        message_id=message_id,
+                        text=text,
+                        reply_markup=markup,
+                        disable_web_page_preview=True,
+                    )
+                    continue
+                except MessageNotModified:
+                    continue
+                except (MessageIdInvalid, Exception):
+                    pass
+
+            try:
+                sent = await bot.send_message(
+                    chat_id=chat_id,
+                    text=text,
+                    reply_markup=markup,
+                    disable_web_page_preview=True,
+                )
+                await collection.update_one(
+                    {"_id": doc_id},
+                    {"$set": {"message_id": sent.id, "chat_id": chat_id}},
+                )
+            except FloodWait as exc:
+                await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
+                try:
+                    sent = await bot.send_message(
+                        chat_id=chat_id,
+                        text=text,
+                        reply_markup=markup,
+                        disable_web_page_preview=True,
+                    )
+                    await collection.update_one(
+                        {"_id": doc_id},
+                        {"$set": {"message_id": sent.id, "chat_id": chat_id}},
+                    )
+                except Exception:
+                    logger.exception("Language autopost retry failed for %s", language)
+            except Exception:
+                logger.exception("Language autopost failed for %s to %s", language, chat_id)
