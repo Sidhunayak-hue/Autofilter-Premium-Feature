@@ -1475,14 +1475,14 @@ def build_result_buttons(
     top_btn = [
         [
             InlineKeyboardButton(
-                "♨️ 𝚂𝙴𝙽𝙳 𝙰𝙻𝙻 𝙵𝙸𝙻𝙴𝚂 ♨️",
+                "🔥 SEND ALL FILES 🔥",
                 callback_data=f"sendfiles#{key}",
             )
         ],
         _filter_buttons_row(key),
         [
             InlineKeyboardButton(
-                "¶ 𝚂𝙴𝙻𝙴𝙲𝚃 𝙾𝙿𝚃𝙸𝙾𝙽𝚂 𝙷𝙴𝚁𝙴 ¶",
+                "⬇️ SELECT OPTIONS HERE ⬇️",
                 callback_data="pages",
             )
         ],
@@ -1549,7 +1549,7 @@ def build_result_buttons(
         else:
             bottom_btn.append([
                 InlineKeyboardButton(
-                    "« 𝙽𝙾 𝙼𝙾𝚁𝙴 𝙿𝙰𝙶𝙴𝚂 𝙰𝚅𝙰𝙸𝙻𝙰𝙱𝙻𝙴 »",
+                    "« NO MORE PAGES AVAILABLE »",
                     callback_data="pages",
                 )
             ])
