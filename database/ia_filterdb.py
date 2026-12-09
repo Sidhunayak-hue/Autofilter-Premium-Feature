@@ -424,12 +424,22 @@ def _word_regex_piece(word: str) -> str:
             rf"(?![a-z0-9])"
         )
 
-    if len(word) <= 3:
-
+    if len(word) == 1:
+        # A one-letter title search such as "X" should match X-Men / XX,
+        # but must not match codec tags such as x264 or x265.
         return (
             rf"(?<![a-z0-9])"
             rf"{re.escape(word)}"
-            rf"[a-z0-9]*"
+            rf"(?![0-9])[a-z]*"
+        )
+
+    if len(word) <= 3:
+        # Short words must end at a real token boundary. Prefix matching
+        # "Hi" against "Hindi" or other metadata creates unrelated results.
+        return (
+            rf"(?<![a-z0-9])"
+            rf"{re.escape(word)}"
+            rf"(?![a-z0-9])"
         )
 
     return (
