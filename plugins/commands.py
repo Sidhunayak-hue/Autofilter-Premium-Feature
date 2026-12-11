@@ -629,29 +629,52 @@ async def start(client, message):
         try:
             files = temp.GETALL.get(file_id)
             if not files:
-                return await message.reply('<b><i>ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !</b></i>')
-            filesarr = []
-            for file in files:
-                file_id = file.file_id
-                files_ = await get_file_details(file_id)
-                files1 = files_[0]
-                f_caption = files1.caption if files1.caption else files1.file_name
-                settings = await get_settings(int(grp_id))
-                msg = await client.send_cached_media(
-                    chat_id=message.from_user.id,
-                    file_id=file_id,
-                    caption=f_caption,
-                    protect_content=settings.get('file_secure', PROTECT_CONTENT),
-                    reply_markup=await _get_thunder_watch_markup(file_id)
-                )
-                filesarr.append(msg)
-            await _schedule_file_auto_delete(
-                client,
-                message.from_user.id,
-                filesarr,
-                reply_to_msg=filesarr[-1] if filesarr else None,
-                done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
+                return await message.reply('<b><i>ɴᴏ ꜱᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛꜱ !</b></i>')
+
+            allowed, quota_applies = await _reserve_daily_file_slots(
+                client, message.from_user.id, len(files)
             )
+            if allowed <= 0:
+                return await _send_daily_limit_notice(message, message.from_user.id)
+
+            filesarr = []
+            failed_reservations = 0
+            settings = await get_settings(int(grp_id))
+            for item in files[:allowed]:
+                try:
+                    current_file_id = item.file_id
+                    details = await get_file_details(current_file_id)
+                    if not details:
+                        failed_reservations += 1
+                        continue
+                    file_record = details[0]
+                    f_caption = file_record.caption if file_record.caption else file_record.file_name
+                    sent = await client.send_cached_media(
+                        chat_id=message.from_user.id,
+                        file_id=current_file_id,
+                        caption=f_caption,
+                        protect_content=settings.get('file_secure', PROTECT_CONTENT),
+                        reply_markup=await _get_thunder_watch_markup(current_file_id)
+                    )
+                    filesarr.append(sent)
+                except Exception:
+                    failed_reservations += 1
+                    logger.exception("Failed to deliver one file in allfiles batch")
+
+            if quota_applies and failed_reservations:
+                await _release_daily_file_slots(message.from_user.id, failed_reservations)
+
+            if filesarr:
+                await _schedule_file_auto_delete(
+                    client,
+                    message.from_user.id,
+                    filesarr,
+                    reply_to_msg=filesarr[-1],
+                    done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ғɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇssғᴜʟʟʏ !\\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
+                )
+
+            if quota_applies:
+                await _send_daily_limit_notice(message, message.from_user.id)
             return
         except Exception as e:
             logger.exception(e)
