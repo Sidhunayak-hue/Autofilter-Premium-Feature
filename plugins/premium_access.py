@@ -122,7 +122,7 @@ async def _panel_markup():
     return InlineKeyboardMarkup(rows)
 
 
-@Client.on_message(filters.private & filters.command("premium_access"))
+@Client.on_message(filters.private & filters.command("premium_access"), group=-1)
 async def premium_access_panel(client, message):
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized to manage Premium Access.")
@@ -141,7 +141,7 @@ async def premium_access_panel(client, message):
     )
 
 
-@Client.on_message(filters.private & filters.command("premium_add_feature"))
+@Client.on_message(filters.private & filters.command("premium_add_feature"), group=-1)
 async def premium_add_feature(client, message):
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized.")
@@ -164,7 +164,7 @@ async def premium_add_feature(client, message):
     )
 
 
-@Client.on_message(filters.private & filters.command("premium_remove_feature"))
+@Client.on_message(filters.private & filters.command("premium_remove_feature"), group=-1)
 async def premium_remove_feature(client, message):
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized.")
