@@ -253,6 +253,22 @@ async def _send_daily_limit_notice(message, user_id):
 
 # Premium-only movie titles are independent from the daily free-file quota.
 PREMIUM_MOVIE_COLLECTION = "premium_movie_titles"
+_PREMIUM_TITLE_CACHE = {"expires": 0.0, "items": None}
+_PREMIUM_TITLE_CACHE_TTL = 30
+
+
+async def _get_enabled_premium_titles():
+    now = time.monotonic()
+    cached = _PREMIUM_TITLE_CACHE
+    if cached["items"] is not None and now < cached["expires"]:
+        return cached["items"]
+    cursor = db.db[PREMIUM_MOVIE_COLLECTION].find({"enabled": True})
+    items = await cursor.to_list(length=500)
+    _PREMIUM_TITLE_CACHE.update({
+        "items": items,
+        "expires": now + _PREMIUM_TITLE_CACHE_TTL,
+    })
+    return items
 
 
 def _normalize_premium_title(value):
@@ -279,8 +295,7 @@ def _file_matches_premium_title(file_obj, title):
 
 
 async def _get_premium_title_for_file(file_obj):
-    collection = db.db[PREMIUM_MOVIE_COLLECTION]
-    titles = await collection.find({"enabled": True}).to_list(length=500)
+    titles = await _get_enabled_premium_titles()
     for item in titles:
         title = item.get("title") or ""
         if _file_matches_premium_title(file_obj, title):
@@ -288,8 +303,10 @@ async def _get_premium_title_for_file(file_obj):
     return None
 
 
-async def _premium_title_access_denied(client, user_id, file_objects):
-    if not file_objects or await _has_unlimited_file_access(client, user_id):
+async def _premium_title_access_denied(client, user_id, file_objects, paid_premium=None):
+    if not file_objects or await _has_unlimited_file_access(
+        client, user_id, paid_premium=paid_premium
+    ):
         return None
     for file_obj in file_objects:
         title = await _get_premium_title_for_file(file_obj)
@@ -323,6 +340,7 @@ async def mark_premium_movie(client, message):
                   "updated_at": datetime.now(pytz.timezone(TIMEZONE))}},
         upsert=True,
     )
+    _PREMIUM_TITLE_CACHE.update({"items": None, "expires": 0.0})
     await message.reply_text(
         f"🔒 <b>{title}</b> is now premium-only. All matching files are protected."
     )
@@ -337,6 +355,8 @@ async def unmark_premium_movie(client, message):
         return await message.reply_text("Usage: <code>/free_movie Movie Title</code>")
     key = _normalize_premium_title(parts[1])
     result = await db.db[PREMIUM_MOVIE_COLLECTION].delete_one({"_id": key})
+    if result.deleted_count:
+        _PREMIUM_TITLE_CACHE.update({"items": None, "expires": 0.0})
     if result.deleted_count:
         await message.reply_text(f"🔓 <b>{parts[1].strip()}</b> is now available to everyone.")
     else:
@@ -778,7 +798,7 @@ async def start(client, message):
     if data.startswith("allfiles"):
         candidate_files = temp.GETALL.get(file_id) or []
         restricted_title = await _premium_title_access_denied(
-            client, message.from_user.id, candidate_files
+            client, message.from_user.id, candidate_files, paid_premium=has_premium
         )
         if restricted_title:
             return await _premium_movie_notice(message, restricted_title)
@@ -790,7 +810,7 @@ async def start(client, message):
             except Exception:
                 candidate_files = []
         restricted_title = await _premium_title_access_denied(
-            client, message.from_user.id, candidate_files
+            client, message.from_user.id, candidate_files, paid_premium=has_premium
         )
         if restricted_title:
             return await _premium_movie_notice(message, restricted_title)
