@@ -447,8 +447,7 @@ async def _send_delete_notice(client: Client, chat_id: int, reply_to_msg: Messag
     text = f"<b>‼️ Deleting in {seconds}s, forward quickly...</b>"
     try:
         if reply_to_msg is not None:
-            return await reply_to_msg.reply(
-                text,
+            return await reply_to_msg.reply(                text,
                 parse_mode=enums.ParseMode.HTML,
             )
     except Exception as e:
@@ -752,10 +751,19 @@ async def start(client, message):
     if not has_premium:
         try:
             grp_id = int(grp_id)
-            user_verified = await db.is_user_verified(user_id)
-            settings = await get_settings(grp_id)
-            is_second_shortener = await db.use_second_shortener(user_id, settings.get('verify_time', TWO_VERIFY_GAP)) 
-            is_third_shortener = await db.use_third_shortener(user_id, settings.get('third_verify_time', THREE_VERIFY_GAP))
+            if settings is None:
+                settings = await get_settings(grp_id)
+
+            # Skip verification-related database reads entirely when verification is disabled.
+            if settings.get("is_verify", IS_VERIFY):
+                user_verified = await db.is_user_verified(user_id)
+                is_second_shortener = await db.use_second_shortener(user_id, settings.get('verify_time', TWO_VERIFY_GAP))
+                is_third_shortener = await db.use_third_shortener(user_id, settings.get('third_verify_time', THREE_VERIFY_GAP))
+            else:
+                user_verified = True
+                is_second_shortener = False
+                is_third_shortener = False
+
             if settings.get("is_verify", IS_VERIFY) and (not user_verified or is_second_shortener or is_third_shortener):
                 verify_id = ''.join(random.choices(string.ascii_uppercase + string.digits, k=7))
                 await db.create_verify_id(user_id, verify_id)
@@ -829,7 +837,8 @@ async def start(client, message):
 
             filesarr = []
             failed_reservations = 0
-            settings = await get_settings(int(grp_id))
+            if settings is None:
+                settings = await get_settings(int(grp_id))
             for item in files[:allowed]:
                 try:
                     current_file_id = item.file_id
@@ -897,8 +906,7 @@ async def start(client, message):
                 client, message.from_user.id, [msg], reply_to_msg=msg,
             )
             if quota_applies:
-                await _send_daily_limit_notice(message, message.from_user.id)
-            return
+                await _send_daily_limit_notice(message, message.from_user.id)            return
         except Exception as e:
             if quota_applies:
                 await _release_daily_file_slots(message.from_user.id, 1)
@@ -911,7 +919,6 @@ async def start(client, message):
         return await _send_daily_limit_notice(message, message.from_user.id)
 
     f_caption = files.caption if files.caption else files.file_name
-    settings = await get_settings(int(grp_id))
     try:
         msg = await client.send_cached_media(
             chat_id=message.from_user.id,
