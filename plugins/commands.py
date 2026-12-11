@@ -212,6 +212,111 @@ async def _send_daily_limit_notice(message, user_id):
     except Exception:
         logger.exception("Could not send daily file limit notice to %s", user_id)
 
+
+# Premium-only movie titles are independent from the daily free-file quota.
+PREMIUM_MOVIE_COLLECTION = "premium_movie_titles"
+
+
+def _normalize_premium_title(value):
+    value = str(value or "").casefold()
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _bot_admin(user_id):
+    try:
+        return int(user_id) in {int(x) for x in (ADMINS or [])}
+    except (TypeError, ValueError):
+        return False
+
+
+def _file_matches_premium_title(file_obj, title):
+    normalized_title = _normalize_premium_title(title)
+    if not normalized_title:
+        return False
+    file_name = getattr(file_obj, "file_name", "") or ""
+    caption = getattr(file_obj, "caption", "") or ""
+    haystack = _normalize_premium_title(f"{file_name} {caption}")
+    return f" {normalized_title} " in f" {haystack} "
+
+
+async def _get_premium_title_for_file(file_obj):
+    collection = db.db[PREMIUM_MOVIE_COLLECTION]
+    titles = await collection.find({"enabled": True}).to_list(length=500)
+    for item in titles:
+        title = item.get("title") or ""
+        if _file_matches_premium_title(file_obj, title):
+            return title
+    return None
+
+
+async def _premium_title_access_denied(client, user_id, file_objects):
+    if not file_objects or await _has_unlimited_file_access(client, user_id):
+        return None
+    for file_obj in file_objects:
+        title = await _get_premium_title_for_file(file_obj)
+        if title:
+            return title
+    return None
+
+
+async def _premium_movie_notice(message, title):
+    safe_title = re.sub(r"[<>&]", "", str(title or "this movie"))
+    return await message.reply_text(
+        f"🔒 <b>{safe_title}</b> is available to Premium Access members only.\n\n"
+        "Join our private Premium Access channel to unlock this movie.",
+        parse_mode=enums.ParseMode.HTML,
+    )
+
+
+@Client.on_message(filters.private & filters.command("premium_movie"), group=90)
+async def mark_premium_movie(client, message):
+    if not message.from_user or not _bot_admin(message.from_user.id):
+        return await message.reply_text("You are not authorized to manage premium movies.")
+    parts = (message.text or "").split(None, 1)
+    if len(parts) < 2 or not _normalize_premium_title(parts[1]):
+        return await message.reply_text("Usage: <code>/premium_movie Movie Title</code>")
+    title = re.sub(r"\s+", " ", parts[1]).strip()
+    key = _normalize_premium_title(title)
+    await db.db[PREMIUM_MOVIE_COLLECTION].update_one(
+        {"_id": key},
+        {"$set": {"title": title, "normalized_title": key, "enabled": True,
+                  "updated_by": message.from_user.id,
+                  "updated_at": datetime.now(pytz.timezone(TIMEZONE))}},
+        upsert=True,
+    )
+    await message.reply_text(
+        f"🔒 <b>{title}</b> is now premium-only. All matching files are protected."
+    )
+
+
+@Client.on_message(filters.private & filters.command("free_movie"), group=90)
+async def unmark_premium_movie(client, message):
+    if not message.from_user or not _bot_admin(message.from_user.id):
+        return await message.reply_text("You are not authorized to manage premium movies.")
+    parts = (message.text or "").split(None, 1)
+    if len(parts) < 2:
+        return await message.reply_text("Usage: <code>/free_movie Movie Title</code>")
+    key = _normalize_premium_title(parts[1])
+    result = await db.db[PREMIUM_MOVIE_COLLECTION].delete_one({"_id": key})
+    if result.deleted_count:
+        await message.reply_text(f"🔓 <b>{parts[1].strip()}</b> is now available to everyone.")
+    else:
+        await message.reply_text("That title is not in the premium-only list.")
+
+
+@Client.on_message(filters.private & filters.command("premium_movies"), group=90)
+async def list_premium_movies(client, message):
+    if not message.from_user or not _bot_admin(message.from_user.id):
+        return await message.reply_text("You are not authorized.")
+    cursor = db.db[PREMIUM_MOVIE_COLLECTION].find({"enabled": True}).sort("title", 1)
+    items = await cursor.to_list(length=100)
+    if not items:
+        return await message.reply_text("No premium-only movie titles are configured.")
+    lines = ["<b>🔒 PREMIUM-ONLY MOVIES</b>", ""]
+    lines.extend("• " + re.sub(r"[<>&]", "", item.get("title", "")) for item in items)
+    await message.reply_text("\n".join(lines))
+
 _STYLE_MAP = {
     "primary": ButtonStyle.PRIMARY,
     "success": ButtonStyle.SUCCESS,
@@ -622,6 +727,27 @@ async def start(client, message):
             pass
 
     files_ = await file_details_task
+
+    # Check premium-only titles before any file is delivered.
+    if data.startswith("allfiles"):
+        candidate_files = temp.GETALL.get(file_id) or []
+        restricted_title = await _premium_title_access_denied(
+            client, message.from_user.id, candidate_files
+        )
+        if restricted_title:
+            return await _premium_movie_notice(message, restricted_title)
+    else:
+        candidate_files = files_ or []
+        if not candidate_files and file_id:
+            try:
+                candidate_files = await get_file_details(file_id) or []
+            except Exception:
+                candidate_files = []
+        restricted_title = await _premium_title_access_denied(
+            client, message.from_user.id, candidate_files
+        )
+        if restricted_title:
+            return await _premium_movie_notice(message, restricted_title)
 
     if data.startswith("allfiles"):
         try:
