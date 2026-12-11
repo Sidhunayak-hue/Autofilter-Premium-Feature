@@ -543,7 +543,13 @@ async def start(client, message):
         return 
     if not await db.is_user_exist(message.from_user.id):
         await db.add_user(message.from_user.id, message.from_user.first_name)
-        await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention))
+        # User registration is required, but the admin log must not delay file delivery.
+        asyncio.create_task(
+            client.send_message(
+                LOG_CHANNEL,
+                script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention),
+            )
+        )
     
     if len(message.command) == 2 and message.command[1].startswith("trend_"):
         token = message.command[1].split("_", 1)[1]
@@ -662,8 +668,10 @@ async def start(client, message):
         _, grp_id, file_id = "", 0, data
 
     file_details_task = asyncio.create_task(get_file_details(file_id))
+    has_premium = await db.has_premium_access(message.from_user.id)
+    settings = None
 
-    if not await db.has_premium_access(message.from_user.id): 
+    if not has_premium: 
         try:
             btn = []
             chat = int(data.split("_", 2)[1])
@@ -701,7 +709,7 @@ async def start(client, message):
 
 
     user_id = m.from_user.id
-    if not await db.has_premium_access(user_id):
+    if not has_premium:
         try:
             grp_id = int(grp_id)
             user_verified = await db.is_user_verified(user_id)
@@ -819,7 +827,8 @@ async def start(client, message):
             return
 
     user = message.from_user.id
-    settings = await get_settings(int(grp_id))
+    if settings is None:
+        settings = await get_settings(int(grp_id))
     if not files_:
         try:
             _, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
