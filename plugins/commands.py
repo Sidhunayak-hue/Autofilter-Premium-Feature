@@ -906,7 +906,8 @@ async def start(client, message):
                 client, message.from_user.id, [msg], reply_to_msg=msg,
             )
             if quota_applies:
-                await _send_daily_limit_notice(message, message.from_user.id)            return
+                await _send_daily_limit_notice(message, message.from_user.id)
+            return
         except Exception as e:
             if quota_applies:
                 await _release_daily_file_slots(message.from_user.id, 1)
