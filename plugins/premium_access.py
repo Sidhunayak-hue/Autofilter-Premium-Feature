@@ -204,40 +204,46 @@ async def premium_remove_feature(client, message):
     await message.reply_text(f"Removed feature switch <code>{key}</code>.")
 
 
-@dreamxbotz.on_callback_query(filters.regex(r"^paccess:"))
+@dreamxbotz.on_callback_query(filters.regex(r"^paccess:"), group=100)
 async def premium_access_callbacks(client, query):
+    user_id = getattr(getattr(query, "from_user", None), "id", None)
+    logger.info("Premium Access button pressed: user_id=%s data=%s", user_id, getattr(query, "data", None))
     if not query.from_user or not _is_admin(query.from_user.id):
         return await query.answer("Admins only.", show_alert=True)
 
     data = query.data or ""
-    settings = await _get_settings()
-    if data == "paccess:master":
-        new_value = not bool(settings.get("enabled", False))
-        await _save_settings({"$set": {"enabled": new_value}})
-        await query.answer(
-            "Premium access is now " + ("ON" if new_value else "OFF"),
-            show_alert=False,
-        )
-    elif data.startswith("paccess:feature:"):
-        key = data.split(":", 2)[2]
-        features = settings.get("features") or {}
-        item = features.get(key)
-        if not item:
-            return await query.answer("Feature no longer exists. Refresh the panel.", show_alert=True)
-        new_value = not bool(item.get("enabled", False))
-        await _save_settings({"$set": {f"features.{key}.enabled": new_value}})
-        await query.answer(
-            f"{item.get('name', key)} is now " + ("ON" if new_value else "OFF"),
-            show_alert=False,
-        )
     try:
+        settings = await _get_settings()
+        if data == "paccess:master":
+            new_value = not bool(settings.get("enabled", False))
+            await _save_settings({"$set": {"enabled": new_value}})
+            answer = "Premium access is now " + ("ON" if new_value else "OFF")
+        elif data.startswith("paccess:feature:"):
+            key = data.split(":", 2)[2]
+            features = settings.get("features") or {}
+            item = features.get(key)
+            if not item:
+                return await query.answer("Feature no longer exists. Refresh the panel.", show_alert=True)
+            new_value = not bool(item.get("enabled", False))
+            await _save_settings({"$set": {f"features.{key}.enabled": new_value}})
+            answer = f"{item.get('name', key)} is now " + ("ON" if new_value else "OFF")
+        else:
+            return await query.answer("Unknown Premium Access button.", show_alert=True)
+
+        # Acknowledge the tap after the database write succeeds.
+        await query.answer(answer, show_alert=False)
         await query.message.edit_text(
             await _panel_text(client),
             reply_markup=await _panel_markup()
         )
+        logger.info("Premium Access button updated successfully: %s", answer)
     except Exception as exc:
-        if "MESSAGE_NOT_MODIFIED" not in str(exc).upper():
-            logger.warning("Could not refresh Premium Access panel: %s", exc)
+        logger.exception("Premium Access button failed for user_id=%s data=%s", user_id, data)
+        try:
+            await query.answer("Could not update this switch. Please try again.", show_alert=True)
+        except Exception:
+            pass
+
 
 
 __all__ = ["is_premium_channel_member", "premium_feature_allowed"]
