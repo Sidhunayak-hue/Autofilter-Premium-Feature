@@ -1044,7 +1044,11 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
             "orig_message": message,
         },
     )
-    await _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
+    # Picker callbacks use the in-memory cache immediately; persist the backup
+    # asynchronously so a MongoDB write does not delay the user's first reply.
+    asyncio.create_task(
+        _save_picker_to_db(token, query_text, entries, message.chat.id if message.chat else None)
+    )
 
     if entries:
         # Auto-open a clear best match instead of showing the intermediate
