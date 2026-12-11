@@ -123,8 +123,9 @@ async def _panel_markup():
     return InlineKeyboardMarkup(rows)
 
 
-@dreamxbotz.on_message(filters.private & filters.command("premium_access"), group=-1)
+@dreamxbotz.on_message(filters.private & filters.command("premium_access"), group=100)
 async def premium_access_panel(client, message):
+    logger.info("Premium Access command received from user_id=%s", getattr(message.from_user, "id", None))
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized to manage Premium Access.")
     try:
@@ -142,8 +143,9 @@ async def premium_access_panel(client, message):
     )
 
 
-@dreamxbotz.on_message(filters.private & filters.command("premium_add_feature"), group=-1)
+@dreamxbotz.on_message(filters.private & filters.command("premium_add_feature"), group=100)
 async def premium_add_feature(client, message):
+    logger.info("Premium Add Feature command received from user_id=%s", getattr(message.from_user, "id", None))
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized.")
     raw = message.text or ""
@@ -165,8 +167,9 @@ async def premium_add_feature(client, message):
     )
 
 
-@dreamxbotz.on_message(filters.private & filters.command("premium_remove_feature"), group=-1)
+@dreamxbotz.on_message(filters.private & filters.command("premium_remove_feature"), group=100)
 async def premium_remove_feature(client, message):
+    logger.info("Premium Remove Feature command received from user_id=%s", getattr(message.from_user, "id", None))
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized.")
     parts = (message.text or "").split(None, 1)
