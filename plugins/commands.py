@@ -107,6 +107,17 @@ def _schedule_thunder_watch_button(sent_message, file_id, file_record=None):
             _attach_thunder_watch_button(sent_message, file_id, file_record)
         )
 
+
+async def _react_to_start(message):
+    """Send the optional reaction without delaying file delivery."""
+    try:
+        await message.react(emoji=random.choice(REACTIONS), big=True)
+    except Exception:
+        try:
+            await message.react(emoji="⚡️", big=True)
+        except Exception:
+            pass
+
 TIMEZONE = "Asia/Kolkata"
 
 BATCH_FILES = {}
@@ -517,11 +528,9 @@ async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: li
 
 @Client.on_message(filters.command("start") & filters.incoming)
 async def start(client, message):
+    request_started = time.perf_counter()
     if EMOJI_MODE:
-        try:
-            await message.react(emoji=random.choice(REACTIONS), big=True)
-        except Exception:
-            await message.react(emoji="⚡️", big=True)
+        asyncio.create_task(_react_to_start(message))
     m = message
     if len(m.command) == 2 and m.command[1].startswith(('notcopy', 'sendall')):
         _, userid, verify_id, file_id = m.command[1].split("_", 3)
@@ -706,9 +715,12 @@ async def start(client, message):
     except:
         _, grp_id, file_id = "", 0, data
 
+    # Start independent lookups together so database latency overlaps.
     file_details_task = asyncio.create_task(get_file_details(file_id))
-    has_premium = await db.has_premium_access(message.from_user.id)
-    settings = None
+    premium_task = asyncio.create_task(db.has_premium_access(message.from_user.id))
+    settings_task = asyncio.create_task(get_settings(grp_id)) if grp_id else None
+    has_premium = await premium_task
+    settings = await settings_task if settings_task else None
 
     if not has_premium: 
         try:
@@ -717,10 +729,22 @@ async def start(client, message):
             settings      = await get_settings(chat)
             fsub_channels = list(dict.fromkeys((settings.get('fsub', []) if settings else [])+ AUTH_CHANNELS)) 
 
+            # Check both subscription groups concurrently when both are configured.
+            sub_tasks = []
             if fsub_channels:
-                btn += await is_subscribed(client, message.from_user.id, fsub_channels)
+                sub_tasks.append(asyncio.create_task(
+                    is_subscribed(client, message.from_user.id, fsub_channels)
+                ))
             if AUTH_REQ_CHANNELS:
-                btn += await is_req_subscribed(client, message.from_user.id, AUTH_REQ_CHANNELS)
+                sub_tasks.append(asyncio.create_task(
+                    is_req_subscribed(client, message.from_user.id, AUTH_REQ_CHANNELS)
+                ))
+            if sub_tasks:
+                sub_results = await asyncio.gather(*sub_tasks, return_exceptions=True)
+                for result in sub_results:
+                    if isinstance(result, Exception):
+                        raise result
+                    btn += result
             if btn:
                 if len(message.command) > 1 and "_" in message.command[1]:
                     kk, file_id = message.command[1].split("_", 1)
@@ -921,12 +945,19 @@ async def start(client, message):
 
     f_caption = files.caption if files.caption else files.file_name
     try:
+        send_started = time.perf_counter()
         msg = await client.send_cached_media(
             chat_id=message.from_user.id,
             file_id=file_id,
             caption=f_caption,
             protect_content=settings.get('file_secure', PROTECT_CONTENT),
             reply_markup=None
+        )
+        send_ms = (time.perf_counter() - send_started) * 1000
+        total_ms = (time.perf_counter() - request_started) * 1000
+        logger.info(
+            "FILE_DELIVERY user=%s file=%s telegram_send_ms=%.0f total_ms=%.0f",
+            message.from_user.id, file_id, send_ms, total_ms
         )
         _schedule_thunder_watch_button(msg, file_id, files)
         await _schedule_file_auto_delete(
