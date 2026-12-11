@@ -886,9 +886,7 @@ async def start(client, message):
             return await message.reply('ɴᴏ ꜱᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛꜱ !')
 
     files = files_[0]
-    allowed, quota_applies = await _reserve_daily_file_slots(
-        client, message.from_user.id, 1
-    )
+    allowed, quota_applies = await _reserve_daily_file_slots(client, message.from_user.id, 1, has_premium=has_premium)
     if allowed <= 0:
         return await _send_daily_limit_notice(message, message.from_user.id)
 
