@@ -29,17 +29,18 @@ logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
 
 
-async def _get_thunder_watch_markup(file_id):
-    """Create a Watch Online button for an indexed file, if ThunderF2L can resolve it."""
+async def _get_thunder_watch_markup(file_id, file_record=None):
+    """Create a Watch Online button without blocking Telegram file delivery."""
     if not THUNDER_API_KEY:
         return None
 
     try:
-        file_details = await get_file_details(file_id)
-        if not file_details:
-            return None
+        if file_record is None:
+            file_details = await get_file_details(file_id)
+            if not file_details:
+                return None
+            file_record = file_details[0]
 
-        file_record = file_details[0]
         source_chat_id = getattr(file_record, "source_chat_id", None)
         source_message_id = getattr(file_record, "source_message_id", None)
 
@@ -88,6 +89,23 @@ async def _get_thunder_watch_markup(file_id):
     except Exception:
         logger.exception("Could not create ThunderF2L Watch Online button")
         return None
+
+
+async def _attach_thunder_watch_button(sent_message, file_id, file_record=None):
+    """Attach the streaming button after the Telegram file has already been sent."""
+    try:
+        markup = await _get_thunder_watch_markup(file_id, file_record=file_record)
+        if markup:
+            await sent_message.edit_reply_markup(reply_markup=markup)
+    except Exception:
+        logger.exception("Could not attach ThunderF2L button to delivered file")
+
+
+def _schedule_thunder_watch_button(sent_message, file_id, file_record=None):
+    if THUNDER_API_KEY:
+        asyncio.create_task(
+            _attach_thunder_watch_button(sent_message, file_id, file_record)
+        )
 
 TIMEZONE = "Asia/Kolkata"
 
@@ -767,20 +785,16 @@ async def start(client, message):
             for item in files[:allowed]:
                 try:
                     current_file_id = item.file_id
-                    details = await get_file_details(current_file_id)
-                    if not details:
-                        failed_reservations += 1
-                        continue
-                    file_record = details[0]
-                    f_caption = file_record.caption if file_record.caption else file_record.file_name
+                    f_caption = item.caption if item.caption else item.file_name
                     sent = await client.send_cached_media(
                         chat_id=message.from_user.id,
                         file_id=current_file_id,
                         caption=f_caption,
                         protect_content=settings.get('file_secure', PROTECT_CONTENT),
-                        reply_markup=await _get_thunder_watch_markup(current_file_id)
+                        reply_markup=None
                     )
                     filesarr.append(sent)
+                    _schedule_thunder_watch_button(sent, current_file_id, item)
                 except Exception:
                     failed_reservations += 1
                     logger.exception("Failed to deliver one file in allfiles batch")
@@ -857,8 +871,9 @@ async def start(client, message):
             file_id=file_id,
             caption=f_caption,
             protect_content=settings.get('file_secure', PROTECT_CONTENT),
-            reply_markup=await _get_thunder_watch_markup(file_id)
+            reply_markup=None
         )
+        _schedule_thunder_watch_button(msg, file_id, files)
         await _schedule_file_auto_delete(
             client, message.from_user.id, [msg], reply_to_msg=msg,
         )
