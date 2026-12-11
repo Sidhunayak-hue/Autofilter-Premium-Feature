@@ -683,8 +683,12 @@ async def start(client, message):
     user = message.from_user.id
     settings = await get_settings(int(grp_id))
     if not files_:
-        pre, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
-        
+        allowed, quota_applies = await _reserve_daily_file_slots(
+            client, message.from_user.id, 1
+        )
+        if allowed <= 0:
+            return await _send_daily_limit_notice(message, message.from_user.id)
+
         try:
             msg = await client.send_cached_media(
                 chat_id=message.from_user.id,
@@ -692,46 +696,51 @@ async def start(client, message):
                 protect_content=settings.get('file_secure', PROTECT_CONTENT),
                 reply_markup=None
             )
-
             filetype = msg.media
             file = getattr(msg, filetype.value)
             f_caption = getattr(msg, "caption", None) or file.file_name
-
-            await msg.edit_caption(
-                f_caption,
-                reply_markup=None
-            )
+            await msg.edit_caption(f_caption, reply_markup=None)
             await _schedule_file_auto_delete(
-                client,
-                message.from_user.id,
-                [msg],
-                reply_to_msg=msg,
+                client, message.from_user.id, [msg], reply_to_msg=msg,
             )
+            if quota_applies:
+                await _send_daily_limit_notice(message, message.from_user.id)
             return
-
         except Exception as e:
+            if quota_applies:
+                await _release_daily_file_slots(message.from_user.id, 1)
             logger.exception(e)
-            pass
-
-        return await message.reply('ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !')
+            return await message.reply('ɴᴏ ꜱᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛꜱ !')
 
     files = files_[0]
+    allowed, quota_applies = await _reserve_daily_file_slots(
+        client, message.from_user.id, 1
+    )
+    if allowed <= 0:
+        return await _send_daily_limit_notice(message, message.from_user.id)
+
     f_caption = files.caption if files.caption else files.file_name
     settings = await get_settings(int(grp_id))
-    msg = await client.send_cached_media(
-        chat_id=message.from_user.id,
-        file_id=file_id,
-        caption=f_caption,
-        protect_content=settings.get('file_secure', PROTECT_CONTENT),
-        reply_markup=await _get_thunder_watch_markup(file_id)
-    )
-    await _schedule_file_auto_delete(
-        client,
-        message.from_user.id,
-        [msg],
-        reply_to_msg=msg,
-    )
-    return
+    try:
+        msg = await client.send_cached_media(
+            chat_id=message.from_user.id,
+            file_id=file_id,
+            caption=f_caption,
+            protect_content=settings.get('file_secure', PROTECT_CONTENT),
+            reply_markup=await _get_thunder_watch_markup(file_id)
+        )
+        await _schedule_file_auto_delete(
+            client, message.from_user.id, [msg], reply_to_msg=msg,
+        )
+        if quota_applies:
+            await _send_daily_limit_notice(message, message.from_user.id)
+        return
+    except Exception:
+        if quota_applies:
+            await _release_daily_file_slots(message.from_user.id, 1)
+        logger.exception("Could not deliver requested file")
+        return await message.reply("⚠️ I couldn't send that file. Please try again.")
+
 
 
 @Client.on_message(filters.command('logs') & filters.user(ADMINS))
