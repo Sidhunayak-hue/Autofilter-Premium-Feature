@@ -1,7 +1,8 @@
 import logging
 import re
 
-from pyrogram import Client, filters
+from pyrogram import filters
+from dreamxbotz.Bot import dreamxbotz
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from info import ADMINS
 from database.users_chats_db import db
@@ -122,7 +123,7 @@ async def _panel_markup():
     return InlineKeyboardMarkup(rows)
 
 
-@Client.on_message(filters.private & filters.command("premium_access"), group=-1)
+@dreamxbotz.on_message(filters.private & filters.command("premium_access"), group=-1)
 async def premium_access_panel(client, message):
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized to manage Premium Access.")
@@ -141,7 +142,7 @@ async def premium_access_panel(client, message):
     )
 
 
-@Client.on_message(filters.private & filters.command("premium_add_feature"), group=-1)
+@dreamxbotz.on_message(filters.private & filters.command("premium_add_feature"), group=-1)
 async def premium_add_feature(client, message):
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized.")
@@ -164,7 +165,7 @@ async def premium_add_feature(client, message):
     )
 
 
-@Client.on_message(filters.private & filters.command("premium_remove_feature"), group=-1)
+@dreamxbotz.on_message(filters.private & filters.command("premium_remove_feature"), group=-1)
 async def premium_remove_feature(client, message):
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized.")
@@ -176,7 +177,7 @@ async def premium_remove_feature(client, message):
     await message.reply_text(f"Removed feature switch <code>{key}</code>.")
 
 
-@Client.on_callback_query(filters.regex(r"^paccess:"))
+@dreamxbotz.on_callback_query(filters.regex(r"^paccess:"))
 async def premium_access_callbacks(client, query):
     if not query.from_user or not _is_admin(query.from_user.id):
         return await query.answer("Admins only.", show_alert=True)
