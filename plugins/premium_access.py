@@ -138,8 +138,7 @@ async def premium_access_panel(client, message):
         panel_markup = await _panel_markup()
         await status_message.edit_text(
             panel_text,
-            reply_markup=panel_markup,
-            disable_web_page_preview=True,
+            reply_markup=panel_markup
         )
         logger.info("Premium Access panel displayed successfully")
     except Exception as exc:
@@ -222,8 +221,7 @@ async def premium_access_callbacks(client, query):
     try:
         await query.message.edit_text(
             await _panel_text(client),
-            reply_markup=await _panel_markup(),
-            disable_web_page_preview=True,
+            reply_markup=await _panel_markup()
         )
     except Exception as exc:
         if "MESSAGE_NOT_MODIFIED" not in str(exc).upper():
