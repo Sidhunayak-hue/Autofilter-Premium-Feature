@@ -30,11 +30,23 @@ async def _get_settings():
     collection = _collection()
     await collection.update_one(
         {"_id": SETTINGS_ID},
-        {"$setOnInsert": {"enabled": False, "features": {}}},
+        {"$setOnInsert": {"enabled": True, "features": {}}},
         upsert=True,
     )
+    # Install the first requested policy once, without overwriting later
+    # administrator choices.
+    await collection.update_one(
+        {"_id": SETTINGS_ID, "features.daily_file_limit": {"$exists": False}},
+        {"$set": {
+            "enabled": True,
+            "features.daily_file_limit": {
+                "name": "3 files/day for non-members",
+                "enabled": True,
+            },
+        }},
+    )
     return await collection.find_one({"_id": SETTINGS_ID}) or {
-        "_id": SETTINGS_ID, "enabled": False, "features": {}
+        "_id": SETTINGS_ID, "enabled": True, "features": {}
     }
 
 
