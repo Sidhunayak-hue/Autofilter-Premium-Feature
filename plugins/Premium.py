@@ -1017,18 +1017,11 @@ async def _open_entry_results_directly(
 
 
 async def maybe_show_simplified_picker(client, message, query_text: str, files: list) -> bool:
-    try:
-        all_files, _, _ = await get_search_results(
-            message.chat.id,
-            query_text,
-            offset=0,
-            max_results=500,
-            filter=True,
-        )
-    except Exception:
-        all_files = files
-
-    pool = all_files or files
+    # auto_filter has already loaded and cached the full candidate pool for this
+    # message. Reuse it instead of issuing the same MongoDB search a second time.
+    cache_key = f"{message.chat.id}-{message.id}"
+    cached_pool = BASE_SEARCH_POOL_CACHE.get(cache_key)
+    pool = list(cached_pool) if cached_pool else list(files or [])
     entries = build_search_entries(query_text, pool, limit=15)
     if not entries:
         return False
