@@ -201,14 +201,12 @@ async def _send_daily_limit_notice(message, user_id):
         {"_id": f"{day}:{int(user_id)}"}
     )
     used = min(DAILY_FILE_LIMIT, int((doc or {}).get("count", 0)))
-    remaining = max(0, DAILY_FILE_LIMIT - used)
-    if remaining:
-        text = f"\n\n🎁 Free daily limit: <b>{DAILY_FILE_LIMIT} files</b>. You can receive <b>{remaining} more</b> today."
-    else:
-        text = (
-            f"\n\n⛔ You've reached your free limit of <b>{DAILY_FILE_LIMIT} files today</b>. "
-            "Join the Premium Access channel for unlimited files, or try again after midnight (IST)."
-        )
+    if used < DAILY_FILE_LIMIT:
+        return
+    text = (
+        f"⛔ You've reached your free limit of <b>{DAILY_FILE_LIMIT} files today</b>. "
+        "Join the Premium Access channel for unlimited files, or try again after midnight (IST)."
+    )
     try:
         await message.reply_text(text, parse_mode=enums.ParseMode.HTML)
     except Exception:
@@ -683,6 +681,12 @@ async def start(client, message):
     user = message.from_user.id
     settings = await get_settings(int(grp_id))
     if not files_:
+        try:
+            _, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
+        except Exception:
+            logger.exception("Could not decode fallback file identifier")
+            return await message.reply('ɴᴏ ꜱᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛꜱ !')
+
         allowed, quota_applies = await _reserve_daily_file_slots(
             client, message.from_user.id, 1
         )
