@@ -119,9 +119,17 @@ DAILY_USAGE_COLLECTION = "premium_daily_file_usage"
 PREMIUM_ACCESS_COLLECTION = "premium_channel_access"
 PREMIUM_ACCESS_CHANNEL_ID = -1006013851966
 DAILY_LIMIT_LOCK = asyncio.Lock()
+_DAILY_LIMIT_CONFIG_CACHE = {"expires": 0.0, "enabled": None}
+_PREMIUM_CHANNEL_CACHE = {}
+_PREMIUM_CHANNEL_CACHE_TTL = 15
 
 
 async def _ensure_daily_limit_config():
+    now = time.monotonic()
+    cached = _DAILY_LIMIT_CONFIG_CACHE
+    if cached["enabled"] is not None and now < cached["expires"]:
+        return cached["enabled"]
+
     collection = db.db[PREMIUM_ACCESS_COLLECTION]
     await collection.update_one(
         {"_id": "global"},
@@ -140,44 +148,56 @@ async def _ensure_daily_limit_config():
     )
     settings = await collection.find_one({"_id": "global"}) or {}
     feature = (settings.get("features") or {}).get("daily_file_limit") or {}
-    return bool(settings.get("enabled") and feature.get("enabled"))
+    enabled = bool(settings.get("enabled") and feature.get("enabled"))
+    _DAILY_LIMIT_CONFIG_CACHE.update({"enabled": enabled, "expires": now + 60})
+    return enabled
 
 
-async def _has_unlimited_file_access(client, user_id):
+async def _has_unlimited_file_access(client, user_id, paid_premium=None):
     try:
         if int(user_id) in {int(x) for x in (ADMINS or [])}:
             return True
     except (TypeError, ValueError):
         pass
 
-    try:
-        if await db.has_premium_access(int(user_id)):
-            return True
-    except Exception:
-        logger.exception("Could not check existing paid-premium access for %s", user_id)
+    if paid_premium is None:
+        try:
+            paid_premium = await db.has_premium_access(int(user_id))
+        except Exception:
+            logger.exception("Could not check existing paid-premium access for %s", user_id)
+            paid_premium = False
+    if paid_premium:
+        return True
+
+    now = time.monotonic()
+    cached = _PREMIUM_CHANNEL_CACHE.get(int(user_id))
+    if cached and now < cached[0]:
+        return cached[1]
 
     try:
         member = await client.get_chat_member(PREMIUM_ACCESS_CHANNEL_ID, int(user_id))
         status = getattr(member, "status", None)
         status = getattr(status, "value", status)
-        if str(status).lower() in {"owner", "administrator", "member"}:
-            return True
-        if bool(getattr(member, "is_member", False)):
-            return True
+        is_member = (
+            str(status).lower() in {"owner", "administrator", "member"}
+            or bool(getattr(member, "is_member", False))
+        )
+        _PREMIUM_CHANNEL_CACHE[int(user_id)] = (now + _PREMIUM_CHANNEL_CACHE_TTL, is_member)
+        return is_member
     except Exception as exc:
         # Fail closed: if membership cannot be verified, apply the free limit.
         logger.warning("Premium channel membership check failed for %s: %s", user_id, exc)
-    return False
+        return False
 
 
-async def _reserve_daily_file_slots(client, user_id, requested):
+async def _reserve_daily_file_slots(client, user_id, requested, has_premium=None):
     requested = max(0, int(requested or 0))
     if requested == 0:
         return 0, False
 
     if not await _ensure_daily_limit_config():
         return requested, False
-    if await _has_unlimited_file_access(client, user_id):
+    if await _has_unlimited_file_access(client, user_id, paid_premium=has_premium):
         return requested, False
 
     day = datetime.now(pytz.timezone(TIMEZONE)).strftime("%Y-%m-%d")
@@ -782,7 +802,7 @@ async def start(client, message):
                 return await message.reply('<b><i>ɴᴏ ꜱᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛꜱ !</b></i>')
 
             allowed, quota_applies = await _reserve_daily_file_slots(
-                client, message.from_user.id, len(files)
+                client, message.from_user.id, len(files), has_premium=has_premium
             )
             if allowed <= 0:
                 return await _send_daily_limit_notice(message, message.from_user.id)
@@ -837,7 +857,7 @@ async def start(client, message):
             return await message.reply('ɴᴏ ꜱᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛꜱ !')
 
         allowed, quota_applies = await _reserve_daily_file_slots(
-            client, message.from_user.id, 1
+            client, message.from_user.id, 1, has_premium=has_premium
         )
         if allowed <= 0:
             return await _send_daily_limit_notice(message, message.from_user.id)
