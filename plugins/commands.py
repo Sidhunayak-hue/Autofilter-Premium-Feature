@@ -90,8 +90,129 @@ async def _get_thunder_watch_markup(file_id):
         return None
 
 TIMEZONE = "Asia/Kolkata"
+
 BATCH_FILES = {}
 DEFAULT_AUTO_DELETE_SECONDS = 90
+
+# Non-members receive three files per India calendar day. Payment-premium
+# users, admins, and members of the private Premium Access channel are exempt.
+DAILY_FILE_LIMIT = 3
+DAILY_USAGE_COLLECTION = "premium_daily_file_usage"
+PREMIUM_ACCESS_COLLECTION = "premium_channel_access"
+PREMIUM_ACCESS_CHANNEL_ID = -1006013851966
+DAILY_LIMIT_LOCK = asyncio.Lock()
+
+
+async def _ensure_daily_limit_config():
+    collection = db.db[PREMIUM_ACCESS_COLLECTION]
+    await collection.update_one(
+        {"_id": "global"},
+        {"$setOnInsert": {"enabled": True, "features": {}}},
+        upsert=True,
+    )
+    await collection.update_one(
+        {"_id": "global", "features.daily_file_limit": {"$exists": False}},
+        {"$set": {
+            "enabled": True,
+            "features.daily_file_limit": {
+                "name": "3 files/day for non-members",
+                "enabled": True,
+            },
+        }},
+    )
+    settings = await collection.find_one({"_id": "global"}) or {}
+    feature = (settings.get("features") or {}).get("daily_file_limit") or {}
+    return bool(settings.get("enabled") and feature.get("enabled"))
+
+
+async def _has_unlimited_file_access(client, user_id):
+    try:
+        if int(user_id) in {int(x) for x in (ADMINS or [])}:
+            return True
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        if await db.has_premium_access(int(user_id)):
+            return True
+    except Exception:
+        logger.exception("Could not check existing paid-premium access for %s", user_id)
+
+    try:
+        member = await client.get_chat_member(PREMIUM_ACCESS_CHANNEL_ID, int(user_id))
+        status = getattr(member, "status", None)
+        status = getattr(status, "value", status)
+        if str(status).lower() in {"owner", "administrator", "member"}:
+            return True
+        if bool(getattr(member, "is_member", False)):
+            return True
+    except Exception as exc:
+        # Fail closed: if membership cannot be verified, apply the free limit.
+        logger.warning("Premium channel membership check failed for %s: %s", user_id, exc)
+    return False
+
+
+async def _reserve_daily_file_slots(client, user_id, requested):
+    requested = max(0, int(requested or 0))
+    if requested == 0:
+        return 0, False
+
+    if not await _ensure_daily_limit_config():
+        return requested, False
+    if await _has_unlimited_file_access(client, user_id):
+        return requested, False
+
+    day = datetime.now(pytz.timezone(TIMEZONE)).strftime("%Y-%m-%d")
+    doc_id = f"{day}:{int(user_id)}"
+    collection = db.db[DAILY_USAGE_COLLECTION]
+
+    # Serialize reservations in this single Render worker, while MongoDB
+    # keeps the count persistent across restarts.
+    async with DAILY_LIMIT_LOCK:
+        doc = await collection.find_one({"_id": doc_id})
+        used = int((doc or {}).get("count", 0))
+        allowed = max(0, min(requested, DAILY_FILE_LIMIT - used))
+        if allowed:
+            await collection.update_one(
+                {"_id": doc_id},
+                {"$inc": {"count": allowed},
+                 "$setOnInsert": {"user_id": int(user_id), "day": day}},
+                upsert=True,
+            )
+        return allowed, True
+
+
+async def _release_daily_file_slots(user_id, count=1):
+    count = max(0, int(count or 0))
+    if not count:
+        return
+    day = datetime.now(pytz.timezone(TIMEZONE)).strftime("%Y-%m-%d")
+    doc_id = f"{day}:{int(user_id)}"
+    async with DAILY_LIMIT_LOCK:
+        await db.db[DAILY_USAGE_COLLECTION].update_one(
+            {"_id": doc_id, "count": {"$gte": count}},
+            {"$inc": {"count": -count}},
+        )
+
+
+async def _send_daily_limit_notice(message, user_id):
+    day = datetime.now(pytz.timezone(TIMEZONE)).strftime("%Y-%m-%d")
+    doc = await db.db[DAILY_USAGE_COLLECTION].find_one(
+        {"_id": f"{day}:{int(user_id)}"}
+    )
+    used = min(DAILY_FILE_LIMIT, int((doc or {}).get("count", 0)))
+    remaining = max(0, DAILY_FILE_LIMIT - used)
+    if remaining:
+        text = f"\n\n🎁 Free daily limit: <b>{DAILY_FILE_LIMIT} files</b>. You can receive <b>{remaining} more</b> today."
+    else:
+        text = (
+            f"\n\n⛔ You've reached your free limit of <b>{DAILY_FILE_LIMIT} files today</b>. "
+            "Join the Premium Access channel for unlimited files, or try again after midnight (IST)."
+        )
+    try:
+        await message.reply_text(text, parse_mode=enums.ParseMode.HTML)
+    except Exception:
+        logger.exception("Could not send daily file limit notice to %s", user_id)
 
 _STYLE_MAP = {
     "primary": ButtonStyle.PRIMARY,
