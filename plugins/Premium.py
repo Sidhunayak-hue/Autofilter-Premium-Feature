@@ -473,8 +473,10 @@ async def get_search_poster_url(query_text: str) -> str | None:
 
 
 
-async def send_result_message(message, query_text: str, caption: str, reply_markup):
-    poster_url = await get_search_poster_url(query_text)
+async def send_result_message(message, query_text: str, caption: str, reply_markup, poster_task=None):
+    # Start poster lookup while the database search is running (see auto_filter).
+    # Await it here so the existing photo/text result presentation stays unchanged.
+    poster_url = await poster_task if poster_task is not None else await get_search_poster_url(query_text)
 
     if poster_url and len(caption) <= 1024:
         try:
@@ -3626,6 +3628,7 @@ async def auto_filter(
     base_pool_files=None,
     initial_quality=None,
 ):
+    poster_task = None
     try:
         if not spoll:
             message = msg
@@ -3668,6 +3671,10 @@ async def auto_filter(
                         settings = {}
 
                     cache_key = f"{key}:{search}"
+                    # Overlap TMDB poster lookup with the MongoDB search.
+                    # This removes poster-network wait from the serial search path
+                    # without changing the result message or its media.
+                    poster_task = asyncio.create_task(get_search_poster_url(search))
                     files, offset, total_results = await get_ordered_page_files(
                         message.chat.id,
                         search,
@@ -3677,6 +3684,8 @@ async def auto_filter(
                     )
 
                     if not files:
+                        if poster_task and not poster_task.done():
+                            poster_task.cancel()
                         await send_no_files_log(client, message, search or message.text)
                         if settings.get("spell_check", True):
                             is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
@@ -3688,6 +3697,8 @@ async def auto_filter(
                     if not skip_picker:
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         if shown_picker:
+                            if poster_task and not poster_task.done():
+                                poster_task.cancel()
                             return
                 else:
                     return
@@ -3761,7 +3772,7 @@ async def auto_filter(
         markup = InlineKeyboardMarkup(btn)
         sent = None
         try:
-            sent = await send_result_message(message, search, cap, markup)
+            sent = await send_result_message(message, search, cap, markup, poster_task=poster_task)
         except Exception as e:
             logger.exception("Failed to send result: %s", e)
             return
