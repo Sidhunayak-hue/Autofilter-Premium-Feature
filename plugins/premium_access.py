@@ -128,20 +128,33 @@ async def premium_access_panel(client, message):
     logger.info("Premium Access command received from user_id=%s", getattr(message.from_user, "id", None))
     if not message.from_user or not _is_admin(message.from_user.id):
         return await message.reply_text("You are not authorized to manage Premium Access.")
-    try:
-        await client.get_chat(PREMIUM_ACCESS_CHANNEL_ID)
-    except Exception as exc:
-        return await message.reply_text(
-            "I cannot access the configured Premium Access Channel. "
-            "Please confirm that I am still an administrator there.\n\n"
-            f"<code>{type(exc).__name__}</code>"
-        )
-    await message.reply_text(
-        await _panel_text(client),
-        reply_markup=await _panel_markup(),
-        disable_web_page_preview=True,
-    )
 
+    # Acknowledge immediately so a slow database/channel API cannot leave the
+    # admin with a completely silent command.
+    try:
+        status_message = await message.reply_text("⏳ Opening Premium Access controls...")
+        logger.info("Premium Access acknowledgement sent")
+        panel_text = await _panel_text(client)
+        panel_markup = await _panel_markup()
+        await status_message.edit_text(
+            panel_text,
+            reply_markup=panel_markup,
+            disable_web_page_preview=True,
+        )
+        logger.info("Premium Access panel displayed successfully")
+    except Exception as exc:
+        logger.exception("Premium Access panel failed")
+        error_text = (
+            "⚠️ Premium Access panel could not load.\\n"
+            f"Error: <code>{type(exc).__name__}: {str(exc)[:300]}</code>"
+        )
+        try:
+            if "status_message" in locals():
+                await status_message.edit_text(error_text)
+            else:
+                await message.reply_text(error_text)
+        except Exception:
+            logger.exception("Could not send Premium Access error message")
 
 @dreamxbotz.on_message(filters.private & filters.command("premium_add_feature"), group=100)
 async def premium_add_feature(client, message):
