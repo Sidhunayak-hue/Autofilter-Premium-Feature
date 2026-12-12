@@ -826,7 +826,17 @@ def collect_entry_qualities(entry: dict) -> list[str]:
 
 
 def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]:
-    q = simplify_search_query(query)
+    # Keep a supplied release year as a separate constraint. The parsed title
+    # intentionally excludes the year, so matching "Title (2025)" against the
+    # title alone must not fail and bypass the series quality picker.
+    query_text = str(query or "")
+    query_year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", query_text)
+    query_year = query_year_match.group(1) if query_year_match else ""
+    title_query = (
+        re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", query_text)
+        if query_year else query_text
+    )
+    q = simplify_search_query(title_query)
     if not q or not files:
         return []
 
@@ -835,6 +845,11 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
 
     for f in files:
         info = parse_file_entry(f)
+        # If a year was requested, reject conflicting known years but keep
+        # files whose stored filename does not expose a year.
+        file_year = str(info.get("year") or "").strip()
+        if query_year and file_year and file_year != query_year:
+            continue
         title = info["title"]
         if not title:
             continue
