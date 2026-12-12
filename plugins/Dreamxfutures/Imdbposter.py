@@ -27,7 +27,7 @@ Image.MAX_IMAGE_PIXELS = None
 warnings.simplefilter("ignore", Image.DecompressionBombWarning)
 
 
-async def fetch_image(url, size=(1280, 720), crop_to_fill=False):
+async def fetch_image(url, size=(1280, 720)):
     if not DREAMXBOTZ_IMAGE_FETCH:
         logger.info("Image fetching is disabled.")
         return None
@@ -45,15 +45,16 @@ async def fetch_image(url, size=(1280, 720), crop_to_fill=False):
                 data = await response.read()
                 img = Image.open(BytesIO(data)).convert("RGB")
 
-                if crop_to_fill:
-                    canvas = ImageOps.fit(img, size, method=Image.LANCZOS)
-                else:
-                    # Keep original proportions without stretching.
-                    img.thumbnail(size, Image.LANCZOS)
-                    canvas = Image.new("RGB", size, (0, 0, 0))
-                    x = (size[0] - img.width) // 2
-                    y = (size[1] - img.height) // 2
-                    canvas.paste(img, (x, y))
+                # Keep original proportions.
+                # Fit the image inside a landscape canvas without stretching.
+                img.thumbnail(size, Image.LANCZOS)
+
+                canvas = Image.new("RGB", size, (0, 0, 0))
+
+                x = (size[0] - img.width) // 2
+                y = (size[1] - img.height) // 2
+
+                canvas.paste(img, (x, y))
 
                 out = BytesIO()
                 canvas.save(out, format="JPEG", quality=90)
@@ -81,76 +82,61 @@ def _pick_best_tmdb_images(
 ):
     """
     Return (primary_image_url, best_poster_url, best_backdrop_url, image_type).
-    Prioritizes a landscape backdrop with title/language metadata while keeping
-    unlabelled backdrops as a ranked fallback.
+    Prioritizes TMDB images with non-null iso_639_1 (which contain title text/logos).
     """
     posters = images_data.get("posters") or []
     backdrops = images_data.get("backdrops") or []
 
-    def _lang_tier(img_obj: dict) -> int:
-        lang = (img_obj.get("iso_639_1") or "").strip().lower()
-        if lang in PREFERRED_TEXT_LANGS:
-            return 0  # Preferred language (most likely to include matching title art)
-        if lang:
-            return 1  # Other tagged language
-        return 2      # iso_639_1 is None/empty (can still include title art on TMDB)
-
-    def _lang_priority(img_obj: dict) -> int:
-        lang = (img_obj.get("iso_639_1") or "").strip().lower()
+    def _lang_rank(img_obj: dict) -> int:
+        lang = (img_obj.get("iso_639_1") or "").lower()
+        if not lang:
+            return 999  # Unlabelled / textless artwork
         if lang in PREFERRED_TEXT_LANGS:
             return PREFERRED_TEXT_LANGS.index(lang)
-        return len(PREFERRED_TEXT_LANGS)
+        return len(PREFERRED_TEXT_LANGS) + 1
 
-    # 1. Best portrait poster
-    valid_posters = [p for p in posters if p.get("file_path")]
-    if valid_posters:
-        valid_posters.sort(
+    # 1. Best portrait poster with title text
+    text_posters = [p for p in posters if p.get("file_path") and p.get("iso_639_1")]
+    if text_posters:
+        text_posters.sort(
             key=lambda p: (
-                _lang_tier(p),
-                _lang_priority(p),
+                _lang_rank(p),
                 -(p.get("vote_average") or 0),
                 -(p.get("width") or 0),
             )
         )
-        best_poster = f"{image_url}/original{valid_posters[0]['file_path']}"
-    else:
-        best_poster = (
-            f"{image_url}/original{fallback_poster_path}"
-            if fallback_poster_path
-            else None
+        best_poster = f"{image_url}/original{text_posters[0]['file_path']}"
+    elif posters:
+        any_posters = sorted(
+            [p for p in posters if p.get("file_path")],
+            key=lambda p: (-(p.get("vote_average") or 0), -(p.get("width") or 0)),
         )
+        best_poster = f"{image_url}/original{any_posters[0]['file_path']}" if any_posters else None
+    else:
+        best_poster = f"{image_url}/original{fallback_poster_path}" if fallback_poster_path else None
 
-    # 2. Best landscape backdrop (prefer tagged/titled first, then highest-rated/widest backdrop)
-    landscape_backdrops = [
-        b for b in backdrops
-        if b.get("file_path")
-        and (b.get("width") or 16) >= (b.get("height") or 9)
-    ]
-
-    if landscape_backdrops:
-        landscape_backdrops.sort(
+    # 2. Best 16:9 landscape backdrop with title logo (iso_639_1 present)
+    text_backdrops = [b for b in backdrops if b.get("file_path") and b.get("iso_639_1")]
+    if text_backdrops:
+        text_backdrops.sort(
             key=lambda b: (
-                _lang_tier(b),
-                _lang_priority(b),
+                _lang_rank(b),
                 -(b.get("vote_average") or 0),
                 -(b.get("width") or 0),
             )
         )
-        chosen_backdrop = landscape_backdrops[0]
-        best_backdrop = f"{image_url}/original{chosen_backdrop['file_path']}"
-        image_type = (
-            "landscape_with_title"
-            if chosen_backdrop.get("iso_639_1")
-            else "landscape_backdrop"
-        )
-    elif fallback_backdrop_path:
-        best_backdrop = f"{image_url}/original{fallback_backdrop_path}"
-        image_type = "landscape_fallback"
+        best_backdrop = f"{image_url}/original{text_backdrops[0]['file_path']}"
+        image_type = "landscape_with_title"
     else:
         best_backdrop = None
-        image_type = "poster_fallback" if best_poster else "none"
+        image_type = "poster_with_title" if text_posters else "fallback"
 
-    primary_image = best_backdrop or best_poster
+    # Prefer a title-bearing landscape backdrop first, then a title poster,
+    # avoiding textless backdrop_path whenever possible.
+    primary_image = best_backdrop or best_poster or (
+        f"{image_url}/original{fallback_backdrop_path}" if fallback_backdrop_path else None
+    )
+
     return primary_image, best_poster, best_backdrop, image_type
 
 
@@ -259,7 +245,6 @@ async def get_movie_details(query, id=False, file=None):
             'year': movie.get('year'),
             'genres': list_to_str(movie.get("genres")),
             'poster_url': poster_url,
-            'backdrop_url': poster_url,
             'plot': plot,
             'rating': str(movie.get("rating", "N/A")),
             'url': f'https://www.imdb.com/title/tt{movieid}'
@@ -275,7 +260,7 @@ async def get_movie_detailsx(query, id=False, file=None):
     Direct TMDB API integration.
 
     Supports movies and TV series.
-    Prioritizes landscape backdrops with title/language metadata over textless images.
+    Prioritizes posters/backdrops with title text (iso_639_1 present) over textless images.
     """
 
     if not TMDB_API_KEY:
@@ -443,7 +428,7 @@ async def get_movie_detailsx(query, id=False, file=None):
             candidates.sort(
                 key=lambda x: (
                     x["similarity"],
-                    bool(x["item"].get("backdrop_path") or x["item"].get("poster_path")),
+                    bool(x["item"].get("poster_path")),
                     x["item"].get("popularity", 0)
                 ),
                 reverse=True
@@ -516,7 +501,7 @@ async def get_movie_detailsx(query, id=False, file=None):
                 "votes": item.get("vote_count", 0),
                 "plot": item.get("overview"),
                 "poster_url": primary_image,
-                "backdrop_url": best_backdrop or primary_image,
+                "backdrop_url": best_backdrop,
                 "original_poster_url": best_poster,
                 "image_type": image_type,
                 "tmdb_id": tmdb_id,
