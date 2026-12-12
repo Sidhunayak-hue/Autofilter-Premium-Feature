@@ -830,10 +830,10 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     # intentionally excludes the year, so matching "Title (2025)" against the
     # title alone must not fail and bypass the series quality picker.
     query_text = str(query or "")
-    query_year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", query_text)
+    query_year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", query_text)
     query_year = query_year_match.group(1) if query_year_match else ""
     title_query = (
-        re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", query_text)
+        re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", query_text)
         if query_year else query_text
     )
     q = simplify_search_query(title_query)
