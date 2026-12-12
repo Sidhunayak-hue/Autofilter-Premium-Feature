@@ -723,8 +723,11 @@ def parse_file_entry(file) -> dict:
 
 
 def collect_entry_qualities(entry: dict) -> list[str]:
-    qualities = set(entry.get("qualities") or ())
-    for f in entry.get("files") or []:
+    entry_files = entry.get("files") or []
+    # When the real candidate files are present, derive the picker strictly
+    # from those files so stale/persisted quality labels can never be shown.
+    qualities = set() if entry_files else set(entry.get("qualities") or ())
+    for f in entry_files:
         q = _extract_quality_from_file(f)
         if q:
             qualities.add(q)
@@ -1271,7 +1274,8 @@ async def _fetch_candidate_files(
                 offset=0,
                 filter=True,
             )
-        except Exception:
+        except Exception as e:
+            logger.warning("Picker indexed search failed for '%s': %s", q, e)
             all_files = []
 
         if all_files:
@@ -1282,6 +1286,30 @@ async def _fetch_candidate_files(
                 if key:
                     _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
                 return files_list
+
+    # The fast indexed query can miss captions or punctuation variants. Use
+    # the database's broader filename/caption regex search as a final fallback,
+    # then enforce the season constraint locally.
+    base_title = _strip_season_tokens(_strip_quality_tokens(q_clean))
+    if base_title:
+        try:
+            fallback_files, _ = await get_bad_files(base_title)
+            fallback_files = list(fallback_files or [])
+            if strict_season is not None:
+                fallback_files = [
+                    f for f in fallback_files
+                    if _file_matches_season(f, strict_season)
+                ]
+            if fallback_files:
+                if key:
+                    _cache_set(BASE_SEARCH_POOL_CACHE, key, fallback_files)
+                logger.info(
+                    "Picker broad fallback found %s files for '%s' (season=%s)",
+                    len(fallback_files), base_title, strict_season
+                )
+                return fallback_files
+        except Exception as e:
+            logger.warning("Picker broad fallback failed for '%s': %s", base_title, e)
 
     if key and temp.GETALL.get(key):
         fallback = list(temp.GETALL[key])
