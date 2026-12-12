@@ -274,7 +274,7 @@ async def get_movie_detailsx(query, id=False, file=None):
         # cleaning it. Supports YYYY, YYYY-MM, YYYY-MM-DD and month-name dates.
         date_source = f"{search_query} {file or ''}"
         release_hint = {"year": None, "month": None, "day": None}
-        iso_date = re.search(r"\\b((?:19|20)\\d{2})(?:[-/.](0?[1-9]|1[0-2]))?(?:[-/.](0?[1-9]|[12]\\d|3[01]))?\\b", date_source)
+        iso_date = re.search(r"\b((?:19|20)\d{2})(?:[-/.](0?[1-9]|1[0-2]))?(?:[-/.](0?[1-9]|[12]\d|3[01]))?\b", date_source)
         if iso_date:
             release_hint["year"] = int(iso_date.group(1))
             if iso_date.group(2):
@@ -283,25 +283,25 @@ async def get_movie_detailsx(query, id=False, file=None):
                 release_hint["day"] = int(iso_date.group(3))
         else:
             month_match = re.search(
-                r"\\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+(19|20)\\d{2}\\b",
+                r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(19|20)\d{2}\b",
                 date_source, re.IGNORECASE
             )
             if month_match:
                 month_names = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
                 release_hint["month"] = month_names.index(month_match.group(1)[:3].lower()) + 1
-                release_hint["year"] = int(re.search(r"(?:19|20)\\d{2}", month_match.group(0)).group(0))
+                release_hint["year"] = int(re.search(r"(?:19|20)\d{2}", month_match.group(0)).group(0))
             else:
-                year_match = re.search(r"\\b((?:19|20)\\d{2})\\b", date_source)
+                year_match = re.search(r"\b((?:19|20)\d{2})\b", date_source)
                 if year_match:
                     release_hint["year"] = int(year_match.group(1))
 
         # Remove date tokens from the title query after retaining them as metadata.
         search_query = re.sub(
-            r"\\b(?:19|20)\\d{2}(?:[-/.](?:0?[1-9]|1[0-2]))?(?:[-/.](?:0?[1-9]|[12]\\d|3[01]))?\\b",
+            r"\b(?:19|20)\d{2}(?:[-/.](?:0?[1-9]|1[0-2]))?(?:[-/.](?:0?[1-9]|[12]\d|3[01]))?\b",
             " ", search_query
         )
         search_query = re.sub(
-            r"\\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+(?:19|20)\\d{2}\\b",
+            r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?:19|20)\d{2}\b",
             " ", search_query, flags=re.IGNORECASE
         ).strip()
 
