@@ -1,9 +1,12 @@
 """MongoDB-backed index for posters uploaded to the dedicated Telegram channel."""
+import logging
 import re
 import unicodedata
 from datetime import datetime, timezone
 
 from database.users_chats_db import db
+
+logger = logging.getLogger(__name__)
 
 POSTERS = db.db["posters"]
 _INDEXES_READY = False
@@ -76,6 +79,11 @@ async def index_poster_message(message):
         "updated_at": datetime.now(timezone.utc),
     }
     await POSTERS.update_one({"_id": document["_id"]}, {"$set": document}, upsert=True)
+    logger.warning(
+        "Poster DB indexed: db=%s collection=%s title=%r title_key=%r year=%r channel=%s message=%s",
+        POSTERS.database.name, POSTERS.name, title, title_key, year,
+        message.chat.id, message.id,
+    )
     return True, title
 
 
@@ -86,13 +94,17 @@ async def find_poster_record(query: str):
     if not title_key:
         return None
 
+    filter_query = {"title_key": title_key}
     if year:
-        return await POSTERS.find_one(
-            {"title_key": title_key, "year": year},
-            sort=[("updated_at", -1)],
-        )
-
-    return await POSTERS.find_one(
-        {"title_key": title_key},
-        sort=[("year", -1), ("updated_at", -1)],
+        filter_query["year"] = year
+    record = await POSTERS.find_one(
+        filter_query,
+        sort=[("updated_at", -1)] if year else [("year", -1), ("updated_at", -1)],
     )
+    logger.warning(
+        "Poster DB lookup: db=%s collection=%s query=%r title=%r title_key=%r year=%r matched=%s matched_title=%r matched_year=%r",
+        POSTERS.database.name, POSTERS.name, query, title, title_key, year,
+        bool(record), record.get("title") if record else None,
+        record.get("year") if record else None,
+    )
+    return record
