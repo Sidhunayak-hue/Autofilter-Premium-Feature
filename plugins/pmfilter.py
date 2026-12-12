@@ -1224,99 +1224,101 @@ async def _fetch_candidate_files(
     *,
     strict_season: int | None = None,
 ) -> list:
-    cached_pool = BASE_SEARCH_POOL_CACHE.get(key) if key else None
-    if cached_pool:
-        pool_list = list(cached_pool)
-        if strict_season is not None:
-            season_scoped = [f for f in pool_list if _file_matches_season(f, strict_season)]
-            if season_scoped:
-                return season_scoped
-        else:
-            return pool_list
+    # Search results are intentionally capped for speed, but a series season
+    # can contain more than that cap or be split across multiple DB collections.
+    # Keep the cached/indexed hits and merge them with the full filename/caption
+    # fallback so quality selection never silently drops the remaining files.
+    pool_files = list(BASE_SEARCH_POOL_CACHE.get(key) or []) if key else []
 
-    queries_to_try = []
-    q_clean = (search_query or "").strip()
-    if q_clean:
-        queries_to_try.append(q_clean)
-        if strict_season is None:
-            q_no_qual = _strip_quality_tokens(q_clean)
-            if q_no_qual and q_no_qual not in queries_to_try:
-                queries_to_try.append(q_no_qual)
-            q_title = _clean_poster_title(q_clean)
-            if q_title and q_title not in queries_to_try:
-                queries_to_try.append(q_title)
-        else:
-            # Search the title without a season suffix as a fallback. The file
-            # index often tokenizes "S01E01" as part of the filename and may not
-            # return it for a literal "Title S01" query. Apply strict season
-            # filtering to the returned pool below instead.
-            base_no_season = _strip_season_tokens(_strip_quality_tokens(q_clean))
-            if base_no_season and base_no_season not in queries_to_try:
-                queries_to_try.append(base_no_season)
-            if base_no_season:
-                s_alt = f"{base_no_season} S{int(strict_season):02d}"
-                if s_alt not in queries_to_try:
-                    queries_to_try.append(s_alt)
+    if not pool_files:
+        queries_to_try = []
+        q_clean = (search_query or "").strip()
+        if q_clean:
+            queries_to_try.append(q_clean)
+            if strict_season is None:
+                q_no_qual = _strip_quality_tokens(q_clean)
+                if q_no_qual and q_no_qual not in queries_to_try:
+                    queries_to_try.append(q_no_qual)
+                q_title = _clean_poster_title(q_clean)
+                if q_title and q_title not in queries_to_try:
+                    queries_to_try.append(q_title)
+            else:
+                base_no_season = _strip_season_tokens(_strip_quality_tokens(q_clean))
+                if base_no_season and base_no_season not in queries_to_try:
+                    queries_to_try.append(base_no_season)
+                if base_no_season:
+                    s_alt = f"{base_no_season} S{int(strict_season):02d}"
+                    if s_alt not in queries_to_try:
+                        queries_to_try.append(s_alt)
 
-    for q in queries_to_try:
-        try:
-            all_files, _, _ = await get_search_results(
-                chat_id,
-                q,
-                offset=0,
-                max_results=500,
-                filter=True,
-            )
-        except TypeError:
-            all_files, _, _ = await get_search_results(
-                chat_id,
-                q,
-                offset=0,
-                filter=True,
-            )
-        except Exception as e:
-            logger.warning("Picker indexed search failed for '%s': %s", q, e)
-            all_files = []
+        for q in queries_to_try:
+            try:
+                all_files, _, _ = await get_search_results(
+                    chat_id,
+                    q,
+                    offset=0,
+                    max_results=500,
+                    filter=True,
+                )
+            except TypeError:
+                all_files, _, _ = await get_search_results(
+                    chat_id,
+                    q,
+                    offset=0,
+                    filter=True,
+                )
+            except Exception as e:
+                logger.warning("Picker indexed search failed for '%s': %s", q, e)
+                all_files = []
 
-        if all_files:
-            files_list = list(all_files)
-            if strict_season is not None:
-                files_list = [f for f in files_list if _file_matches_season(f, strict_season)]
-            if files_list:
-                if key:
-                    _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
-                return files_list
+            if all_files:
+                pool_files.extend(list(all_files))
+                # The broad title fallback below fills gaps in this capped pool.
+                break
 
-    # The fast indexed query can miss captions or punctuation variants. Use
-    # the database's broader filename/caption regex search as a final fallback,
-    # then enforce the season constraint locally.
-    base_title = _strip_season_tokens(_strip_quality_tokens(q_clean))
+    # Always run the broad fallback, even when indexed search returned files.
+    # Previously it ran only on an empty result, which hid files beyond the
+    # first indexed batch and files missed by tokenized search.
+    base_title = _strip_season_tokens(_strip_quality_tokens(search_query or ""))
     if base_title:
         try:
             fallback_files, _ = await get_bad_files(base_title)
-            fallback_files = list(fallback_files or [])
-            if strict_season is not None:
-                fallback_files = [
-                    f for f in fallback_files
-                    if _file_matches_season(f, strict_season)
-                ]
-            if fallback_files:
-                if key:
-                    _cache_set(BASE_SEARCH_POOL_CACHE, key, fallback_files)
-                logger.info(
-                    "Picker broad fallback found %s files for '%s' (season=%s)",
-                    len(fallback_files), base_title, strict_season
-                )
-                return fallback_files
+            pool_files.extend(list(fallback_files or []))
         except Exception as e:
             logger.warning("Picker broad fallback failed for '%s': %s", base_title, e)
 
-    if key and temp.GETALL.get(key):
-        fallback = list(temp.GETALL[key])
-        if strict_season is not None:
-            return [f for f in fallback if _file_matches_season(f, strict_season)]
-        return fallback
-    return []
+    # Deduplicate across indexed and fallback results, then enforce season.
+    unique_files = []
+    seen_file_ids = set()
+    for file in pool_files:
+        file_id = getattr(file, "file_id", None)
+        if file_id:
+            dedupe_key = str(file_id)
+        else:
+            dedupe_key = (
+                getattr(file, "file_name", None),
+                getattr(file, "caption", None),
+                _file_size_bytes(file),
+            )
+        if dedupe_key in seen_file_ids:
+            continue
+        seen_file_ids.add(dedupe_key)
+        unique_files.append(file)
+
+    if strict_season is not None:
+        unique_files = [
+            f for f in unique_files
+            if _file_matches_season(f, strict_season)
+        ]
+
+    if key and unique_files:
+        _cache_set(BASE_SEARCH_POOL_CACHE, key, unique_files)
+
+    logger.info(
+        "Picker candidate pool complete: query='%s' season=%s files=%s indexed_or_cached=%s",
+        search_query, strict_season, len(unique_files), len(pool_files)
+    )
+    return unique_files
 
 
 async def get_ordered_page_files(
