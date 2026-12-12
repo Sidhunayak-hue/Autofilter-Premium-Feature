@@ -1243,7 +1243,13 @@ async def _fetch_candidate_files(
             if q_title and q_title not in queries_to_try:
                 queries_to_try.append(q_title)
         else:
+            # Search the title without a season suffix as a fallback. The file
+            # index often tokenizes "S01E01" as part of the filename and may not
+            # return it for a literal "Title S01" query. Apply strict season
+            # filtering to the returned pool below instead.
             base_no_season = _strip_season_tokens(_strip_quality_tokens(q_clean))
+            if base_no_season and base_no_season not in queries_to_try:
+                queries_to_try.append(base_no_season)
             if base_no_season:
                 s_alt = f"{base_no_season} S{int(strict_season):02d}"
                 if s_alt not in queries_to_try:
