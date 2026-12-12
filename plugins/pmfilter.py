@@ -1869,19 +1869,24 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
 
     await query.answer(f"Searching: {final_query}")
 
-    if entry and entry.get("files"):
-        pool_files = list(entry["files"])
+    # Refresh the candidate pool at quality-selection time. Picker entries
+    # may hold only the first indexed batch, so trusting entry["files"] here
+    # can omit episodes even when the database contains them.
+    raw_pool = await _fetch_candidate_files(
+        target_chat_id,
+        search_base,
+        key=target_key,
+        strict_season=strict_season,
+    )
+    if entry:
+        combined_pool = list(entry.get("files") or []) + list(raw_pool or [])
+        pool_files = [
+            f for f in combined_pool if _file_matches_entry(f, entry)
+        ]
+        if not pool_files:
+            pool_files = raw_pool or list(entry.get("files") or [])
     else:
-        raw_pool = await _fetch_candidate_files(
-            target_chat_id,
-            search_base,
-            key=target_key,
-            strict_season=strict_season,
-        )
-        pool_files = (
-            [f for f in raw_pool if _file_matches_entry(f, entry)] or raw_pool
-            if entry else raw_pool
-        )
+        pool_files = raw_pool
 
     if selected_qual:
         matched_files = [
