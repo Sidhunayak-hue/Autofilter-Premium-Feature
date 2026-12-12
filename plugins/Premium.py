@@ -3665,6 +3665,11 @@ async def auto_filter(
             key = f"{message.chat.id}-{message.id}"
             if direct_search is not None and direct_files is not None:
                 search = direct_search
+                # Picker callbacks arrive through this direct-result path. Start
+                # poster resolution here too, otherwise selected movie/quality
+                # results bypass the Telegram Poster DB entirely.
+                poster_task = asyncio.create_task(get_search_poster_url(search))
+                logger.warning("Poster lookup started for picker result: query=%r", search)
                 settings = await get_settings(message.chat.id) or {}
                 page_size = 10 if (ULTRA_FAST_MODE or settings.get("max_btn", True)) else int(MAX_B_TN)
                 ordered = sort_episode_files(direct_files)
@@ -3736,6 +3741,9 @@ async def auto_filter(
             message = msg.message.reply_to_message
             key = f"{message.chat.id}-{message.id}"
             search, files, offset, total_results = spoll
+            # IMDb/spell-correction selections also use this result path.
+            poster_task = asyncio.create_task(get_search_poster_url(search))
+            logger.warning("Poster lookup started for spoll result: query=%r", search)
             settings = await get_settings(message.chat.id) or {}
             files = sort_episode_files(files)
             try:
