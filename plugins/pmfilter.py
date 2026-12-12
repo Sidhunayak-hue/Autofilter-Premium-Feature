@@ -1715,6 +1715,57 @@ async def pick_entry_callback(client: Client, query: CallbackQuery):
         )
         return
 
+    # Picker documents persisted in MongoDB intentionally omit Telegram file
+    # objects. Rebuild the real file pool before showing quality choices; otherwise
+    # stale quality labels can be displayed with no files behind them.
+    if not entry.get("files"):
+        source_message = (
+            (cached.get("orig_message") if isinstance(cached, dict) else None)
+            or query.message.reply_to_message
+        )
+        chat_id = (
+            source_message.chat.id
+            if source_message is not None and getattr(source_message, "chat", None)
+            else query.message.chat.id
+        )
+        source_key = _message_cache_key(source_message) if source_message is not None else None
+        search_base = (
+            entry.get("search_query")
+            or (
+                f"{entry.get('title')} S{int(entry.get('season')):02d}"
+                if entry.get("season") is not None and entry.get("title")
+                else entry.get("label") or entry.get("title") or cached.get("query_text", "")
+            )
+        )
+        try:
+            raw_pool = await _fetch_candidate_files(
+                chat_id,
+                search_base,
+                key=source_key,
+                strict_season=entry.get("season"),
+            )
+            scoped = [
+                f for f in raw_pool
+                if _file_matches_entry(f, entry)
+            ]
+            entry["files"] = scoped or raw_pool
+            entry["qualities"] = {
+                q for q in (_extract_quality_from_file(f) for f in entry["files"]) if q
+            }
+            _cache_set(SIMPLIFIED_SEARCH_CACHE, token, cached)
+            logger.warning(
+                "Series picker hydrated: title=%s season=%s files=%s qualities=%s",
+                entry.get("title"), entry.get("season"), len(entry["files"]),
+                sorted(entry["qualities"]),
+            )
+        except Exception:
+            logger.exception(
+                "Failed to hydrate series picker: title=%s season=%s",
+                entry.get("title"), entry.get("season"),
+            )
+            entry["files"] = []
+            entry["qualities"] = set()
+
     show_back = len(entries) > 1
 
     await query.message.edit_text(
