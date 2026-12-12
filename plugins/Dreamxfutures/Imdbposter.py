@@ -270,6 +270,41 @@ async def get_movie_detailsx(query, id=False, file=None):
     try:
         search_query = str(query).strip()
 
+        # Extract release precision from the query or source filename before
+        # cleaning it. Supports YYYY, YYYY-MM, YYYY-MM-DD and month-name dates.
+        date_source = f"{search_query} {file or ''}"
+        release_hint = {"year": None, "month": None, "day": None}
+        iso_date = re.search(r"\\b((?:19|20)\\d{2})(?:[-/.](0?[1-9]|1[0-2]))?(?:[-/.](0?[1-9]|[12]\\d|3[01]))?\\b", date_source)
+        if iso_date:
+            release_hint["year"] = int(iso_date.group(1))
+            if iso_date.group(2):
+                release_hint["month"] = int(iso_date.group(2))
+            if iso_date.group(3):
+                release_hint["day"] = int(iso_date.group(3))
+        else:
+            month_match = re.search(
+                r"\\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+(19|20)\\d{2}\\b",
+                date_source, re.IGNORECASE
+            )
+            if month_match:
+                month_names = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+                release_hint["month"] = month_names.index(month_match.group(1)[:3].lower()) + 1
+                release_hint["year"] = int(re.search(r"(?:19|20)\\d{2}", month_match.group(0)).group(0))
+            else:
+                year_match = re.search(r"\\b((?:19|20)\\d{2})\\b", date_source)
+                if year_match:
+                    release_hint["year"] = int(year_match.group(1))
+
+        # Remove date tokens from the title query after retaining them as metadata.
+        search_query = re.sub(
+            r"\\b(?:19|20)\\d{2}(?:[-/.](?:0?[1-9]|1[0-2]))?(?:[-/.](?:0?[1-9]|[12]\\d|3[01]))?\\b",
+            " ", search_query
+        )
+        search_query = re.sub(
+            r"\\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+(?:19|20)\\d{2}\\b",
+            " ", search_query, flags=re.IGNORECASE
+        ).strip()
+
         # Remove episode information.
         search_query = re.sub(
             r'\s+S\d{1,2}\s*E\d{1,3}.*$',
@@ -364,6 +399,12 @@ async def get_movie_detailsx(query, id=False, file=None):
                         "include_adult": "false",
                         "page": 1
                     }
+                    # Narrow TMDB's search when the filename/query supplies a year.
+                    if release_hint["year"]:
+                        params[
+                            "first_air_date_year" if media_type == "tv"
+                            else "primary_release_year"
+                        ] = release_hint["year"]
 
                     async with session.get(
                         url,
@@ -412,10 +453,38 @@ async def get_movie_detailsx(query, id=False, file=None):
                             title.lower()
                         ).ratio()
 
+                        candidate_date = (
+                            item.get("first_air_date")
+                            if media_type == "tv"
+                            else item.get("release_date")
+                        ) or ""
+                        date_score = 0
+                        if release_hint["year"]:
+                            candidate_year = int(candidate_date[:4]) if re.match(r"^\\d{4}", candidate_date) else None
+                            if candidate_year == release_hint["year"]:
+                                date_score += 0.30
+                                if release_hint["month"]:
+                                    candidate_month = int(candidate_date[5:7]) if len(candidate_date) >= 7 and candidate_date[5:7].isdigit() else None
+                                    if candidate_month == release_hint["month"]:
+                                        date_score += 0.20
+                                        if release_hint["day"]:
+                                            candidate_day = int(candidate_date[8:10]) if len(candidate_date) >= 10 and candidate_date[8:10].isdigit() else None
+                                            if candidate_day == release_hint["day"]:
+                                                date_score += 0.25
+                                            elif candidate_day is not None:
+                                                date_score -= 0.15
+                                    elif candidate_month is not None:
+                                        date_score -= 0.20
+                            elif candidate_year is not None:
+                                # A different release year is a strong mismatch, not a weak preference.
+                                date_score -= 0.75
+
                         candidates.append({
                             "item": item,
                             "media_type": media_type,
-                            "similarity": similarity
+                            "similarity": similarity,
+                            "date_score": date_score,
+                            "match_score": similarity + date_score
                         })
 
             if not candidates:
@@ -427,12 +496,23 @@ async def get_movie_detailsx(query, id=False, file=None):
 
             candidates.sort(
                 key=lambda x: (
+                    x["match_score"],
                     x["similarity"],
                     bool(x["item"].get("poster_path")),
                     x["item"].get("popularity", 0)
                 ),
                 reverse=True
             )
+
+            # If a year/month/day was explicitly supplied, do not silently
+            # return a different dated title when no candidate matches it.
+            if release_hint["year"] and candidates[0]["date_score"] < 0:
+                logger.warning(
+                    "TMDB date mismatch for '%s' (requested %s): best candidate %s",
+                    search_query, release_hint, candidates[0]["item"].get("release_date")
+                    or candidates[0]["item"].get("first_air_date")
+                )
+                return {}
 
             selected = candidates[0]
 
