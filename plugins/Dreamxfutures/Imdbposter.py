@@ -460,7 +460,7 @@ async def get_movie_detailsx(query, id=False, file=None):
                         ) or ""
                         date_score = 0
                         if release_hint["year"]:
-                            candidate_year = int(candidate_date[:4]) if re.match(r"^\\d{4}", candidate_date) else None
+                            candidate_year = int(candidate_date[:4]) if re.match(r"^\d{4}", candidate_date) else None
                             if candidate_year == release_hint["year"]:
                                 date_score += 0.30
                                 if release_hint["month"]:
