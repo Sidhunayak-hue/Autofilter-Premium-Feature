@@ -458,9 +458,9 @@ async def get_search_poster_url(query_text: str):
         return None
 
     cache_key = title.casefold()
-    if cache_key in POSTER_CACHE:
-        return POSTER_CACHE[cache_key]
 
+    # Always check the Telegram poster DB before using a cached external poster.
+    # A Telegram poster may have been uploaded after an earlier TMDB result was cached.
     try:
         poster_record = await find_poster_record(title)
         if poster_record:
@@ -473,6 +473,9 @@ async def get_search_poster_url(query_text: str):
             return result
     except Exception as e:
         logger.warning("Telegram poster DB lookup failed for '%s': %s", title, e)
+
+    if cache_key in POSTER_CACHE:
+        return POSTER_CACHE[cache_key]
 
     try:
         poster_url = await get_result_poster(title)
