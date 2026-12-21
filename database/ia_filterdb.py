@@ -480,12 +480,17 @@ def _build_query_regex(query: str):
 
         words = cleaned.split()
 
+    is_initial_query = len(words) > 1 and all(len(word) == 1 for word in words)
+
     pieces = []
 
     for word in words:
-
-        if word in QUALITY_ALIASES:
-            pieces.append(_word_regex_piece(word))
+        if is_initial_query:
+            # Initials must be complete standalone tokens; do not let "O"
+            # prefix-match "Operation" or "M" prefix-match "Mole".
+            pieces.append(
+                rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])"
+            )
         else:
             pieces.append(_word_regex_piece(word))
 
@@ -493,7 +498,7 @@ def _build_query_regex(query: str):
     # Allow punctuation and whitespace between initials, but never insert
     # arbitrary title words between them. Longer title terms retain the
     # existing bounded-gap behavior (for example "KGF 2" -> "KGF Chapter 2").
-    if len(words) > 1 and all(len(word) == 1 for word in words):
+    if is_initial_query:
         separator = r"[\s._\-:/\\()\[\]{}+]*"
     else:
         separator = (
