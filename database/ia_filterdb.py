@@ -489,17 +489,21 @@ def _build_query_regex(query: str):
         else:
             pieces.append(_word_regex_piece(word))
 
-    # Match normal punctuation/spacing, and allow up to two ordinary
-    # title words between query terms (e.g. "KGF 2" -> "KGF Chapter 2").
-    # Keep the gap bounded so short searches do not become overly broad.
-    separator = (
-        r"(?:[\s._\-:/\\()\[\]{}+]*"
-        r"|[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
-        r"[\s._\-:/\\()\[\]{}+]+"
-        r"|[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
-        r"[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
-        r"[\s._\-:/\\()\[\]{}+]+)"
-    )
+    # Initials/abbreviations (for example "O.M") must stay adjacent.
+    # Allow punctuation and whitespace between initials, but never insert
+    # arbitrary title words between them. Longer title terms retain the
+    # existing bounded-gap behavior (for example "KGF 2" -> "KGF Chapter 2").
+    if len(words) > 1 and all(len(word) == 1 for word in words):
+        separator = r"[\s._\-:/\\()\[\]{}+]*"
+    else:
+        separator = (
+            r"(?:[\s._\-:/\\()\[\]{}+]*"
+            r"|[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
+            r"[\s._\-:/\\()\[\]{}+]+"
+            r"|[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
+            r"[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
+            r"[\s._\-:/\\()\[\]{}+]+)"
+        )
 
     pattern = separator.join(pieces)
 
