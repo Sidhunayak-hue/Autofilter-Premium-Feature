@@ -73,6 +73,14 @@ async def dreamxbotz_start():
         print(f"DreamxBotz Imported => {plugin_name}", flush=True)
 
 
+    # Index historical poster-channel uploads in the background. The live listener
+    # is registered by plugins.poster_db during the plugin-loading loop above.
+    poster_plugin = sys.modules.get("plugins.poster_db")
+    if poster_plugin and hasattr(poster_plugin, "backfill_poster_channel"):
+        asyncio.create_task(poster_plugin.backfill_poster_channel(dreamxbotz))
+    else:
+        logging.error("Poster DB plugin/backfill function was not loaded; historical posters will not be indexed.")
+
 
     if ON_HEROKU:
         asyncio.create_task(ping_server())
