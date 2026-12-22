@@ -97,10 +97,19 @@ async def find_poster_record(query: str):
     filter_query = {"title_key": title_key}
     if year:
         filter_query["year"] = year
-    record = await POSTERS.find_one(
-        filter_query,
-        sort=[("updated_at", -1)] if year else [("year", -1), ("updated_at", -1)],
-    )
+    sort_order = [("updated_at", -1)] if year else [("year", -1), ("updated_at", -1)]
+    record = await POSTERS.find_one(filter_query, sort=sort_order)
+
+    # A short title/acronym such as KGF should also match a longer indexed
+    # title such as "K.G.F: Chapter 1", without matching it in the middle
+    # of unrelated words.
+    if record is None:
+        prefix_filter = {
+            "title_key": {"$regex": "^" + re.escape(title_key) + r"(?:\\s|$)"}
+        }
+        if year:
+            prefix_filter["year"] = year
+        record = await POSTERS.find_one(prefix_filter, sort=sort_order)
     logger.warning(
         "Poster DB lookup: db=%s collection=%s query=%r title=%r title_key=%r year=%r matched=%s matched_title=%r matched_year=%r",
         POSTERS.database.name, POSTERS.name, query, title, title_key, year,
