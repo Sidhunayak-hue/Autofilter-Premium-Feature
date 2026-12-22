@@ -73,13 +73,11 @@ async def dreamxbotz_start():
         print(f"DreamxBotz Imported => {plugin_name}", flush=True)
 
 
-    # Index historical poster-channel uploads in the background. The live listener
-    # is registered by plugins.poster_db during the plugin-loading loop above.
-    poster_plugin = sys.modules.get("plugins.poster_db")
-    if poster_plugin and hasattr(poster_plugin, "backfill_poster_channel"):
-        asyncio.create_task(poster_plugin.backfill_poster_channel(dreamxbotz))
-    else:
-        logging.error("Poster DB plugin/backfill function was not loaded; historical posters will not be indexed.")
+    # Telegram Bot API does not permit bots to fetch channel history
+    # (messages.GetHistory returns BOT_METHOD_INVALID). New uploads are
+    # indexed by the live listener in plugins.poster_db. Older posts must
+    # be reposted/forwarded after the listener is active to be indexed.
+    logging.info("Poster DB live channel listener loaded; historical backfill is unavailable to bot accounts.")
 
 
     if ON_HEROKU:
