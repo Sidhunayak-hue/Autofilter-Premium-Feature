@@ -24,7 +24,10 @@ def _normalise_title(value: str) -> str:
     value = unicodedata.normalize("NFKC", str(value or "")).casefold()
     value = re.sub(r"\b(?:19|20)\d{2}\b", " ", value)
     value = re.sub(r"[^\w]+", " ", value, flags=re.UNICODE)
-    return re.sub(r"\s+", " ", value).strip()
+    value = re.sub(r"\s+", " ", value).strip()
+    # K.G.F / K G F should normalize to the same acronym as KGF.
+    value = re.sub(r"\b(?:[a-z]\s+){1,}[a-z]\b", lambda m: re.sub(r"\s+", "", m.group(0)), value)
+    return value
 
 
 def _title_and_year(caption: str):
@@ -105,7 +108,7 @@ async def find_poster_record(query: str):
     # of unrelated words.
     if record is None:
         prefix_filter = {
-            "title_key": {"$regex": "^" + re.escape(title_key) + r"(?:\\s|$)"}
+            "title_key": {"$regex": "^" + re.escape(title_key) + r"(?:\s|$)"}
         }
         if year:
             prefix_filter["year"] = year
