@@ -1043,21 +1043,40 @@ async def _open_entry_results_directly(
         seen_ids.add(identity)
         pool_files.append(file)
 
-    # Do not fall back to files from another season when the requested
-    # title/year/season does not match. The old "or raw_pool" bypassed this.
-    scoped_files = [f for f in pool_files if _file_matches_entry(f, entry)]
+    # The DB query already scopes by title and season. Filename parsing can
+    # produce a slightly different title (uploader tags, release metadata, etc.),
+    # so an exact parsed-title match must never erase a valid season result.
+    # Prefer exact entry matches when available; otherwise retain the DB result
+    # pool, while enforcing the requested season independently.
+    season_pool = (
+        [f for f in pool_files if _file_matches_season(f, strict_season)]
+        if strict_season is not None
+        else pool_files
+    )
+    scoped_files = [f for f in season_pool if _file_matches_entry(f, entry)]
     if scoped_files:
         pool_files = scoped_files
-    elif strict_season is not None:
-        pool_files = []
+    else:
+        pool_files = season_pool
+
+    logger.info(
+        "Picker result filtering: title=%r season=%r quality=%r candidates=%d title_matches=%d",
+        entry.get("title"), strict_season, selected_qual,
+        len(season_pool), len(scoped_files),
+    )
 
     if selected_qual:
         matched_files = [
             f for f in pool_files
-            if (_extract_quality_from_file(f) or "").lower() == selected_qual
+            if (_extract_quality_from_file(f) or "").lower().strip() == selected_qual
         ]
     else:
         matched_files = pool_files
+
+    logger.info(
+        "Picker result filtering complete: title=%r season=%r quality=%r matched=%d",
+        entry.get("title"), strict_season, selected_qual, len(matched_files),
+    )
 
     if picker_msg is not None:
         try:
