@@ -3791,6 +3791,24 @@ async def auto_filter(
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
 
+                    # Explicit season requests must be hard filters, not
+                    # ordinary title searches that can return Season 1.
+                    requested_season_match = re.search(
+                        r"\\b(?:s\\s*0*(1[0-9]|20|[1-9])|season\\s*0*(1[0-9]|20|[1-9]))\\b",
+                        search,
+                        re.IGNORECASE,
+                    )
+                    requested_season = (
+                        int(next(g for g in requested_season_match.groups() if g))
+                        if requested_season_match else None
+                    )
+                    if requested_season is not None:
+                        search = _strip_season_tokens(search) or search
+                        logger.info(
+                            "Explicit season request detected: season=%d title_query=%r",
+                            requested_season, search,
+                        )
+
                     try:
                         settings = await get_settings(message.chat.id) or {}
                     except Exception:
@@ -3807,6 +3825,7 @@ async def auto_filter(
                         offset=0,
                         settings=settings,
                         cache_key=cache_key,
+                        strict_season=requested_season,
                     )
 
                     if not files:
