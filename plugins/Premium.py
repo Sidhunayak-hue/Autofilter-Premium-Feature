@@ -561,8 +561,11 @@ def build_autopost_caption(
     languages: str = "N/A",
     qualities=None,
 ) -> str:
-    # Group autoposts intentionally show only the title; full details stay in PM.
-    return _esc((title or "Unknown").strip())
+    # Group autoposts show only the title and release year; full details stay in PM.
+    clean_title = _esc((title or "Unknown").strip())
+    clean_year = _esc((year or "").strip())
+    title_line = f"{clean_title} {clean_year}".strip()
+    return f"<b>{title_line}</b>"
 
 
 def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
