@@ -3794,7 +3794,7 @@ async def auto_filter(
                     # Explicit season requests must be hard filters, not
                     # ordinary title searches that can return Season 1.
                     requested_season_match = re.search(
-                        r"\\b(?:s\\s*0*(1[0-9]|20|[1-9])|season\\s*0*(1[0-9]|20|[1-9]))\\b",
+                        r"\b(?:s\s*0*(1[0-9]|20|[1-9])|season\s*0*(1[0-9]|20|[1-9]))\b",
                         search,
                         re.IGNORECASE,
                     )
