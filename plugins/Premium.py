@@ -1016,16 +1016,40 @@ async def _open_entry_results_directly(
         selected_qual = None
         final_query = search_base
 
-    if entry.get("files"):
-        pool_files = list(entry["files"])
-    else:
-        raw_pool = await _fetch_candidate_files(
-            target_chat_id,
-            search_base,
-            key=target_key,
-            strict_season=strict_season,
+    # Picker entries may contain only the first indexed batch of files.
+    # Always refresh from the database when a quality is selected (or the
+    # entry is opened), bypassing the per-message cached pool so newly indexed
+    # episodes and files beyond the initial cap are not silently omitted.
+    raw_pool = await _fetch_candidate_files(
+        target_chat_id,
+        search_base,
+        key=None,
+        strict_season=strict_season,
+    )
+
+    # Merge the original picker snapshot as a fallback, then deduplicate.
+    # This keeps already-discovered files if a transient DB search is partial.
+    pool_files = []
+    seen_ids = set()
+    for file in list(raw_pool or []) + list(entry.get("files") or []):
+        file_id = getattr(file, "file_id", None)
+        identity = str(file_id) if file_id else (
+            getattr(file, "file_name", None),
+            getattr(file, "caption", None),
+            getattr(file, "file_size", None),
         )
-        pool_files = [f for f in raw_pool if _file_matches_entry(f, entry)] or raw_pool
+        if identity in seen_ids:
+            continue
+        seen_ids.add(identity)
+        pool_files.append(file)
+
+    # Do not fall back to files from another season when the requested
+    # title/year/season does not match. The old "or raw_pool" bypassed this.
+    scoped_files = [f for f in pool_files if _file_matches_entry(f, entry)]
+    if scoped_files:
+        pool_files = scoped_files
+    elif strict_season is not None:
+        pool_files = []
 
     if selected_qual:
         matched_files = [
