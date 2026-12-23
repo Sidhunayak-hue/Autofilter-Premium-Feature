@@ -565,7 +565,7 @@ def build_autopost_caption(
     clean_title = _esc((title or "Unknown").strip())
     clean_year = _esc((year or "").strip())
     title_line = f"{clean_title} {clean_year}".strip()
-    return f"<b>{title_line}</b>"
+    return f"🍿 <b>{title_line}</b>"
 
 
 def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
