@@ -3778,8 +3778,14 @@ async def auto_filter(
             season_number = best_entry.get("season")
             is_series = best_entry.get("type") == "series" or season_number is not None
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
-            payload_query = re.sub(r"\\s+", "-", str(search).strip())[:50].strip("-")
-            get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
+            # Telegram deep-link payloads allow only A-Z, a-z, 0-9, "_" and "-".
+            # Normalize whitespace and punctuation so the group button never gets an invalid URL.
+            payload_query = re.sub(r"[^A-Za-z0-9_-]+", "-", str(search or "").strip())
+            payload_query = re.sub(r"-{2,}", "-", payload_query).strip("-_")[:50]
+            if not payload_query:
+                payload_query = "search"
+            bot_username = str(temp.U_NAME or "").strip().lstrip("@")
+            get_files_url = f"https://t.me/{bot_username}?start=getfile-{payload_query}"
             qualities = [
                 quality for quality in (_extract_quality_from_file(f) for f in source_files)
                 if quality
