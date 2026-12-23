@@ -2267,6 +2267,37 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
             key=key,
         )
 
+    # Keep the Send All Files delivery pool in sync with the active picker.
+    # The /start=allfiles handler reads temp.GETALL, not the visible page.
+    delivery_state = _get_active_filter_state(key)
+    delivery_pool = await _fetch_candidate_files(
+        chat_id,
+        clean_base,
+        key=key,
+        strict_season=delivery_state.get("season"),
+    )
+    delivery_pool = _filter_files_by_quality_and_language(
+        delivery_pool,
+        quality=delivery_state.get("quality") or delivery_state.get("locked_quality"),
+        lang_code=delivery_state.get("language"),
+    )
+    _store_temp_files(key, delivery_pool)
+
+    # Make bulk delivery obey the selected quality/language, not the raw search pool.
+    delivery_state = _get_active_filter_state(key)
+    delivery_pool = await _fetch_candidate_files(
+        chat_id,
+        clean_base,
+        key=key,
+        strict_season=delivery_state.get("season"),
+    )
+    delivery_pool = _filter_files_by_quality_and_language(
+        delivery_pool,
+        quality=delivery_state.get("quality") or delivery_state.get("locked_quality"),
+        lang_code=delivery_state.get("language"),
+    )
+    _store_temp_files(key, delivery_pool)
+
     if not files:
         return await query.answer(
             "🚫 ɴᴏ ꜰɪʟᴇꜱ ᴡᴇʀᴇ ꜰᴏᴜɴᴅ 🚫",
@@ -2562,6 +2593,21 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
             "locked_quality": None,
             "season": season_number,
         })
+
+    # Update the bulk-send pool to the chosen season and any locked quality.
+    delivery_state = _get_active_filter_state(key)
+    delivery_pool = await _fetch_candidate_files(
+        chat_id,
+        _strip_quality_tokens(base_search) or base_search,
+        key=key,
+        strict_season=delivery_state.get("season"),
+    )
+    delivery_pool = _filter_files_by_quality_and_language(
+        delivery_pool,
+        quality=delivery_state.get("quality") or delivery_state.get("locked_quality"),
+        lang_code=delivery_state.get("language"),
+    )
+    _store_temp_files(key, delivery_pool)
 
     await _render_result_page(
         query,
