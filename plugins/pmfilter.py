@@ -1035,6 +1035,30 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         score_lead = best_score - second_score
         clear_best_match = query_covered and (len(entries) == 1 or score_lead >= 8.0)
 
+    # In groups, keep the chat clean: show a poster card with a deep link
+    # that opens the existing private /start getfile flow for this search.
+    chat_type = getattr(getattr(message, "chat", None), "type", None)
+    if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
+        best_entry = entries[0]
+        title = best_entry.get("title") or best_entry.get("label") or query_text
+        is_series = best_entry.get("type") == "series"
+        file_query = best_entry.get("search_query") or best_entry.get("label") or title
+        payload_query = re.sub(r"\\s+", "-", str(file_query).strip())
+        get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
+        poster_caption = build_autopost_caption(
+            is_series=is_series,
+            title=title,
+            year=str(best_entry.get("year") or ""),
+            season=(
+                f"S{int(best_entry.get('season')):02d}"
+                if best_entry.get("season") is not None else "S01"
+            ),
+        )
+        await send_result_message(
+            message, str(title), poster_caption, build_autopost_markup(get_files_url)
+        )
+        return True
+
     # Only open directly when exactly one distinct title exists.
     # Multiple movies/years must always be shown for user selection.
     if len(entries) == 1:
