@@ -1039,6 +1039,13 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     # that opens the existing private /start getfile flow for this search.
     chat_type = getattr(getattr(message, "chat", None), "type", None)
     if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
+        # Never publish a group result unless the requested title is actually
+        # represented in the parsed file title. This prevents subtitle matches
+        # (for example "Red Signal") from being mistaken for a series named
+        # "Signal".
+        if not (query_covered and clear_best_match):
+            return False
+
         best_entry = entries[0]
         title = best_entry.get("title") or best_entry.get("label") or query_text
         is_series = best_entry.get("type") == "series"
@@ -3720,8 +3727,26 @@ async def auto_filter(
         chat_type = getattr(getattr(message, "chat", None), "type", None)
         chat_type_value = str(getattr(chat_type, "value", chat_type)).lower()
         if chat_type_value in {"group", "supergroup", "chattype.group", "chattype.supergroup"}:
-            group_entries = build_search_entries(search, base_pool_files or files, limit=15)
-            best_entry = group_entries[0] if group_entries else parse_file_entry((base_pool_files or files)[0])
+            group_source_files = base_pool_files or files
+            group_entries = build_search_entries(search, group_source_files, limit=15)
+            query_tokens = set(simplify_search_query(search).split())
+            best_entry = group_entries[0] if group_entries else None
+            best_title_tokens = (
+                set(simplify_search_query(best_entry.get("title") or "").split())
+                if best_entry else set()
+            )
+
+            # A broad database hit is not enough to publish a result. Require
+            # every meaningful query token to occur in the parsed title.
+            if not best_entry or not query_tokens or not query_tokens.issubset(best_title_tokens):
+                await message.reply_photo(
+                    photo=NO_RESULTS_IMAGE,
+                    caption=NO_RESULTS_TEXT,
+                    reply_markup=build_no_results_keyboard(search),
+                    parse_mode=enums.ParseMode.HTML,
+                )
+                return
+
             title = best_entry.get("title") or best_entry.get("label") or search
             year = str(best_entry.get("year") or "")
             season_number = best_entry.get("season")
