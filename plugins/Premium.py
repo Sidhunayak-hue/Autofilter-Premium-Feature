@@ -561,27 +561,8 @@ def build_autopost_caption(
     languages: str = "N/A",
     qualities=None,
 ) -> str:
-    clean_title = _esc((title or "Unknown").strip())
-    raw_langs = languages.split(",") if isinstance(languages, str) else list(languages or [])
-    clean_langs = ", ".join(_esc(x.strip()) for x in raw_langs if x and x.strip()) or "N/A"
-    filtered_qualities = _esc(format_autopost_qualities(qualities))
-
-    if is_series:
-        clean_season = _esc((season or "S01").strip())
-        return SERIES_AUTOPOST_TEXT.format(
-            title=clean_title,
-            season=clean_season,
-            languages=clean_langs,
-            qualities=filtered_qualities,
-        )
-
-    clean_year = _esc((year or "").strip())
-    return MOVIE_AUTOPOST_TEXT.format(
-        title=clean_title,
-        year=clean_year,
-        languages=clean_langs,
-        qualities=filtered_qualities,
-    )
+    # Group autoposts intentionally show only the title; full details stay in PM.
+    return _esc((title or "Unknown").strip())
 
 
 def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
