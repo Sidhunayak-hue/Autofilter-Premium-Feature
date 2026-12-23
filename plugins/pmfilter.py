@@ -3698,6 +3698,39 @@ async def auto_filter(
                                 return await auto_filter(client, message)
                         return await advantage_spell_chok(client, message)
 
+                    # Group searches show only a poster card and a private-chat link.
+                    # The actual file lookup/filter UI is opened after the user taps Get Files.
+                    chat_type = str(getattr(getattr(message, "chat", None), "type", "")).lower()
+                    if chat_type in {"group", "supergroup", "chattype.group", "chattype.supergroup"}:
+                        group_entries = build_search_entries(search, files, limit=15)
+                        best_entry = group_entries[0] if group_entries else parse_file_entry(files[0])
+                        title = best_entry.get("title") or best_entry.get("label") or search
+                        year = str(best_entry.get("year") or "")
+                        season_number = best_entry.get("season")
+                        is_series = best_entry.get("type") == "series" or season_number is not None
+                        season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
+                        payload_query = re.sub(r"\\s+", "-", str(search).strip())[:50].strip("-")
+                        get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
+                        qualities = [
+                            _extract_quality_from_file(f)
+                            for f in files
+                            if _extract_quality_from_file(f)
+                        ]
+                        poster_caption = build_autopost_caption(
+                            is_series=is_series,
+                            title=title,
+                            year=year,
+                            season=season_label,
+                            qualities=qualities,
+                        )
+                        await send_result_message(
+                            message,
+                            str(title),
+                            poster_caption,
+                            build_autopost_markup(get_files_url),
+                        )
+                        return
+
                     if not skip_picker:
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         if shown_picker:
