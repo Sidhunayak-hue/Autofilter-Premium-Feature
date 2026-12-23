@@ -29,6 +29,7 @@ import hashlib
 import re
 import math
 import random
+import textwrap
 import uuid
 import pytz
 from datetime import datetime, timedelta, timezone
@@ -565,7 +566,10 @@ def build_autopost_caption(
     clean_title = _esc((title or "Unknown").strip())
     clean_year = _esc((year or "").strip())
     title_line = f"{clean_title} {clean_year}".strip()
-    return f"🍿 <b>{title_line}</b>"
+    # Add explicit line breaks so long titles do not appear clipped in group cards.
+    title_lines = textwrap.wrap(title_line, width=30, break_long_words=False, break_on_hyphens=False)
+    wrapped_title = "\n".join(title_lines) if title_lines else "Unknown"
+    return f"🍿 <b>{wrapped_title}</b>"
 
 
 def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
