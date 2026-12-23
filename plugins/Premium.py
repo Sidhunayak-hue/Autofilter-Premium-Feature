@@ -3766,6 +3766,40 @@ async def auto_filter(
             except Exception:
                 pass
 
+        # ACTIVE FILTER PLUGIN: group searches must show only the Get Files
+        # deep-link card. bot.py skips pmfilter.py and loads Premium.py instead.
+        chat_type = getattr(getattr(message, "chat", None), "type", None)
+        if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
+            source_files = base_pool_files or direct_files or files
+            group_entries = build_search_entries(search, source_files, limit=15)
+            best_entry = group_entries[0] if group_entries else parse_file_entry(source_files[0])
+            title = best_entry.get("title") or best_entry.get("label") or search
+            year = str(best_entry.get("year") or "")
+            season_number = best_entry.get("season")
+            is_series = best_entry.get("type") == "series" or season_number is not None
+            season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
+            payload_query = re.sub(r"\\s+", "-", str(search).strip())[:50].strip("-")
+            get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
+            qualities = [
+                quality for quality in (_extract_quality_from_file(f) for f in source_files)
+                if quality
+            ]
+            poster_caption = build_autopost_caption(
+                is_series=is_series,
+                title=title,
+                year=year,
+                season=season_label,
+                qualities=qualities,
+            )
+            await send_result_message(
+                message,
+                str(title),
+                poster_caption,
+                build_autopost_markup(get_files_url),
+                poster_task=poster_task,
+            )
+            return
+
         _cache_set(FRESH, key, search)
         _store_temp_files(key, files)
         req_user_id = message.from_user.id if message.from_user else 0
