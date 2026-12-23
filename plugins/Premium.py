@@ -1357,11 +1357,22 @@ async def _fetch_candidate_files(
             if q_title and q_title not in queries_to_try:
                 queries_to_try.append(q_title)
         else:
+            # Search the title without the season token as a fallback. The
+            # database text index may not match "S01" against filenames stored
+            # as "S01E08"; fetch the title pool, then enforce the season using
+            # the parsed filename metadata below.
             base_no_season = _strip_season_tokens(_strip_quality_tokens(q_clean))
             if base_no_season:
                 s_alt = f"{base_no_season} S{int(strict_season):02d}"
                 if s_alt not in queries_to_try:
                     queries_to_try.append(s_alt)
+                if base_no_season not in queries_to_try:
+                    queries_to_try.append(base_no_season)
+
+    logger.info(
+        "Picker DB search variants: query=%r season=%r variants=%r",
+        search_query, strict_season, queries_to_try,
+    )
 
     for q in queries_to_try:
         try:
