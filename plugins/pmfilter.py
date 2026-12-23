@@ -2283,7 +2283,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     )
     _store_temp_files(key, delivery_pool)
 
-    # Make bulk delivery obey the selected quality/language, not the raw search pool.
+    # Keep bulk delivery aligned with the selected language and quality.
     delivery_state = _get_active_filter_state(key)
     delivery_pool = await _fetch_candidate_files(
         chat_id,
