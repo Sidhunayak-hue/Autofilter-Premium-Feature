@@ -1895,27 +1895,61 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
 
     await query.answer(f"Searching: {final_query}")
 
-    if entry and entry.get("files"):
-        pool_files = list(entry["files"])
-    else:
-        raw_pool = await _fetch_candidate_files(
-            target_chat_id,
-            search_base,
-            key=target_key,
-            strict_season=strict_season,
+    # Always refresh the database pool: picker snapshots may be incomplete or stale.
+    raw_pool = await _fetch_candidate_files(
+        target_chat_id,
+        search_base,
+        key=None,
+        strict_season=strict_season,
+    )
+
+    # Merge fresh DB results with the saved picker snapshot and deduplicate.
+    pool_files = []
+    seen_ids = set()
+    snapshot = entry.get("files") or [] if entry else []
+    for file in list(raw_pool or []) + list(snapshot):
+        file_id = getattr(file, "file_id", None)
+        identity = str(file_id) if file_id else (
+            getattr(file, "file_name", None),
+            getattr(file, "caption", None),
+            getattr(file, "file_size", None),
         )
-        pool_files = (
-            [f for f in raw_pool if _file_matches_entry(f, entry)] or raw_pool
-            if entry else raw_pool
-        )
+        if identity in seen_ids:
+            continue
+        seen_ids.add(identity)
+        pool_files.append(file)
+
+    # Enforce the selected season, but don't let filename title parsing
+    # discard valid files returned by the database title/season search.
+    season_pool = (
+        [f for f in pool_files if _file_matches_season(f, strict_season)]
+        if strict_season is not None else pool_files
+    )
+    title_matches = (
+        [f for f in season_pool if _file_matches_entry(f, entry)]
+        if entry else season_pool
+    )
+    pool_files = title_matches or season_pool
+
+    logger.info(
+        "Quality callback pool: title=%r season=%r quality=%r candidates=%d title_matches=%d",
+        entry.get("title") if entry else search_base,
+        strict_season, selected_qual, len(season_pool), len(title_matches),
+    )
 
     if selected_qual:
         matched_files = [
             f for f in pool_files
-            if (_extract_quality_from_file(f) or "").lower() == selected_qual
+            if (_extract_quality_from_file(f) or "").lower().strip() == selected_qual
         ]
     else:
         matched_files = pool_files
+
+    logger.info(
+        "Quality callback results: title=%r season=%r quality=%r matched=%d",
+        entry.get("title") if entry else search_base,
+        strict_season, selected_qual, len(matched_files),
+    )
 
     try:
         await query.message.delete()
