@@ -112,10 +112,10 @@ async def notify_matching_requests(client, filename):
 
 
 def notify_button(query):
-    return InlineKeyboardButton("🔔 Notify Me", callback_data="notifyreq:" + str(query)[:120])
+    return InlineKeyboardButton("🔔 Notify Me", callback_data="notifyreq")
 
 
-@Client.on_callback_query(filters.regex(r"^notifyreq:"))
+@Client.on_callback_query(filters.regex(r"^notifyreq$"))
 async def notify_request_callback(client, query):
     from_user = query.from_user
     if not from_user:
