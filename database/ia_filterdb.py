@@ -449,7 +449,7 @@ def _word_regex_piece(word: str) -> str:
     )
 
 
-def _build_query_regex(query: str):
+def _build_query_regex(query: str, prefix: bool = False):
 
     raw = (query or "").strip().lower()
 
@@ -481,6 +481,16 @@ def _build_query_regex(query: str):
         words = cleaned.split()
 
     is_initial_query = len(words) > 1 and all(len(word) == 1 for word in words)
+
+    # Prefix mode is reserved for internal typo-recovery candidate discovery.
+    # Keep it limited to one sufficiently-long token; normal user searches
+    # continue to require complete word matches.
+    if prefix and len(words) == 1 and len(words[0]) >= 4:
+        word = words[0]
+        return re.compile(
+            rf"(?<![a-z0-9]){re.escape(word)}[a-z0-9]*",
+            flags=re.IGNORECASE,
+        )
 
     pieces = []
 
@@ -522,7 +532,7 @@ def _build_query_regex(query: str):
 # BUILD DATABASE FILTER
 # =========================================================
 
-def _build_database_filter(query, file_type=None):
+def _build_database_filter(query, file_type=None, prefix=False):
 
     if isinstance(query, list):
 
@@ -533,7 +543,7 @@ def _build_database_filter(query, file_type=None):
             if not item:
                 continue
 
-            regex = _build_query_regex(str(item))
+            regex = _build_query_regex(str(item), prefix=prefix)
 
             if regex:
                 compiled.append(regex)
@@ -558,7 +568,7 @@ def _build_database_filter(query, file_type=None):
 
     else:
 
-        regex = _build_query_regex(str(query or ""))
+        regex = _build_query_regex(str(query or ""), prefix=prefix)
 
         if regex is None:
             return None
@@ -594,7 +604,8 @@ async def get_search_results(
     file_type=None,
     max_results=None,
     offset=0,
-    filter=False
+    filter=False,
+    prefix=False
 ):
 
     try:
@@ -632,7 +643,8 @@ async def get_search_results(
 
         mongo_filter = _build_database_filter(
             query,
-            file_type
+            file_type,
+            prefix=prefix,
         )
 
         if not mongo_filter:
