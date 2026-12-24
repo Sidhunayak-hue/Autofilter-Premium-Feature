@@ -1,4 +1,6 @@
 import aiohttp
+from database.poster_db import find_poster_record
+
 from utils import (
     get_size, is_subscribed, is_req_subscribed, group_setting_buttons,
     get_poster, get_posterx, get_result_poster, temp, get_settings,
@@ -412,40 +414,79 @@ def _clean_poster_title(raw_query: str) -> str:
     return q or (raw_query or "").strip()
 
 
-async def get_search_poster_url(query_text: str) -> str | None:
+async def get_search_poster_url(query_text: str):
+    """Prefer the newest Telegram poster upload, then fall back to TMDB."""
     title = _clean_poster_title(query_text)
     if not title:
         return None
 
-    cache_key = title.lower()
-    if cache_key in POSTER_CACHE:
-        return POSTER_CACHE[cache_key]
+    cache_key = title.casefold()
 
-    poster_url = None
+    # Always query MongoDB first so a newly uploaded replacement is not hidden
+    # by an older cached TMDB result.
+    try:
+        poster_record = await find_poster_record(title)
+        if poster_record:
+            result = {
+                "source": "telegram",
+                "file_id": poster_record.get("file_id"),
+                "media_type": poster_record.get("media_type", "photo"),
+            }
+            _cache_set(POSTER_CACHE, cache_key, result)
+            return result
+    except Exception as e:
+        logger.warning("Telegram poster DB lookup failed for '%s': %s", title, e)
+
+    cached = POSTER_CACHE.get(cache_key)
+    if cached:
+        return cached
+
     try:
         poster_url = await get_result_poster(title)
         if isinstance(poster_url, str) and poster_url.startswith("/"):
             poster_url = f"https://image.tmdb.org/t/p/w500{poster_url}"
+        if poster_url:
+            result = {"source": "url", "url": poster_url}
+            _cache_set(POSTER_CACHE, cache_key, result)
+            return result
     except Exception as e:
         logger.warning("Poster lookup failed for '%s': %s", title, e)
 
-    if poster_url:
-        _cache_set(POSTER_CACHE, cache_key, poster_url)
-    return poster_url
+    return None
 
 
 
 async def send_result_message(message, query_text: str, caption: str, reply_markup):
-    poster_url = await get_search_poster_url(query_text)
+    poster = await get_search_poster_url(query_text)
 
-    if poster_url and len(caption) <= 1024:
+    if poster and len(caption) <= 1024:
         try:
-            return await message.reply_photo(
-                photo=poster_url,
-                caption=caption,
-                reply_markup=reply_markup,
-                parse_mode=enums.ParseMode.HTML,
-            )
+            if poster.get("source") == "telegram":
+                media_type = poster.get("media_type", "photo")
+                method_name = {
+                    "photo": "reply_photo",
+                    "document": "reply_document",
+                    "animation": "reply_animation",
+                    "video": "reply_video",
+                }.get(media_type, "reply_photo")
+                method = getattr(message, method_name)
+                media_kwargs = {"photo": poster["file_id"]} if method_name == "reply_photo" else {
+                    media_type: poster["file_id"]
+                }
+                return await method(
+                    **media_kwargs,
+                    caption=caption,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML,
+                )
+            poster_url = poster.get("url") if isinstance(poster, dict) else poster
+            if poster_url:
+                return await message.reply_photo(
+                    photo=poster_url,
+                    caption=caption,
+                    reply_markup=reply_markup,
+                    parse_mode=enums.ParseMode.HTML,
+                )
         except Exception as e:
             logger.warning(
                 "reply_photo failed for '%s', falling back to text: %s",
