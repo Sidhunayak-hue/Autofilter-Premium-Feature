@@ -21,7 +21,6 @@ from Script import script
 from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty
 from database.refer import referdb
 from database.users_chats_db import db
-from smart_search import get_smart_search_enabled, parse_smart_query
 import asyncio
 import difflib
 import html
@@ -3777,12 +3776,10 @@ async def auto_filter(
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
 
-                    smart_intent = None
-                    if await get_smart_search_enabled():
-                        smart_intent = parse_smart_query(message_text)
-                        search = normalize_user_search_query(smart_intent.get("query") or search)
-                    else:
-                        search = normalize_user_search_query(search)
+                    # Treat year, language and content-type words as optional
+                    # metadata rather than mandatory filename search terms.
+                    # Keep season/episode markers for the existing picker flow.
+                    search = normalize_user_search_query(search)
                     if not search:
                         return
 
@@ -3800,71 +3797,16 @@ async def auto_filter(
                         cache_key=cache_key,
                     )
 
-                    if files and smart_intent:
-                        # Apply explicit metadata constraints against the full
-                        # cached candidate pool before pagination (not just the
-                        # first visible page), preventing wrong-season/quality hits.
-                        candidate_pool = list(BASE_SEARCH_POOL_CACHE.get(key) or files)
-                        if smart_intent.get("season") is not None:
-                            candidate_pool = [
-                                item for item in candidate_pool
-                                if _file_matches_season(item, smart_intent["season"])
-                            ]
-                        if smart_intent.get("content_type") == "series":
-                            candidate_pool = [
-                                item for item in candidate_pool
-                                if _extract_file_season(item) is not None
-                            ]
-                        elif smart_intent.get("content_type") == "movie":
-                            candidate_pool = [
-                                item for item in candidate_pool
-                                if _extract_file_season(item) is None
-                            ]
-                        if smart_intent.get("episode") is not None:
-                            episode_no = int(smart_intent["episode"])
-                            candidate_pool = [
-                                item for item in candidate_pool
-                                if (extract_season_episode(item) or (None, None))[1] == episode_no
-                            ]
-                        if smart_intent.get("quality"):
-                            candidate_pool = _filter_files_by_quality_and_language(
-                                candidate_pool, quality=smart_intent["quality"]
-                            )
-                        if smart_intent.get("language"):
-                            candidate_pool = _filter_files_by_quality_and_language(
-                                candidate_pool, lang_code=smart_intent["language"]
-                            )
-                        if smart_intent.get("year"):
-                            wanted_year = str(smart_intent["year"])
-                            candidate_pool = [
-                                item for item in candidate_pool
-                                if str(parse_file_entry(item).get("year") or "") in {"", wanted_year}
-                            ]
-                        files, offset, total_results = _paginate_files(candidate_pool, 0, settings)
-                        BASE_SEARCH_POOL_CACHE[key] = candidate_pool
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
-                        has_explicit_smart_filters = bool(
-                            smart_intent and any(
-                                smart_intent.get(field) is not None
-                                for field in ("season", "episode", "year", "language", "quality", "content_type")
-                            )
-                        )
-                        # Smart Search V2 must still attempt title-only typo
-                        # recovery even when the legacy spell-check setting is off.
-                        # Never rewrite a query carrying explicit metadata filters.
-                        should_try_typo_recovery = (
-                            not has_explicit_smart_filters
-                            and (settings.get("spell_check", True) or smart_intent is not None)
-                        )
-                        if should_try_typo_recovery:
+                        if settings.get("spell_check", True):
                             is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
-                            if is_misspelled and simplify_search_query(is_misspelled) != simplify_search_query(search):
+                            if is_misspelled and is_misspelled.lower() != (message.text or "").lower():
                                 message.text = is_misspelled
                                 return await auto_filter(client, message)
                         return await advantage_spell_chok(client, message)
 
-                    if not skip_picker and not (smart_intent and smart_intent.get("season") is not None):
+                    if not skip_picker:
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         if shown_picker:
                             return
@@ -3952,10 +3894,10 @@ async def auto_filter(
             })
         else:
             _set_active_filter_state(key, {
-                "quality": smart_intent.get("quality") if (not spoll and 'smart_intent' in locals() and smart_intent) else None,
-                "language": smart_intent.get("language") if (not spoll and 'smart_intent' in locals() and smart_intent) else None,
-                "locked_quality": smart_intent.get("quality") if (not spoll and 'smart_intent' in locals() and smart_intent) else None,
-                "season": (smart_intent.get("season") if (not spoll and 'smart_intent' in locals() and smart_intent and smart_intent.get("season") is not None) else detected_season),
+                "quality": None,
+                "language": None,
+                "locked_quality": None,
+                "season": detected_season,
             })
 
         btn = build_result_buttons(
@@ -4000,77 +3942,6 @@ async def auto_filter(
 async def ai_spell_check(chat_id, wrong_name):
     if not wrong_name:
         return None
-
-    # First look for near-matches already present in this bot's own database.
-    # A short prefix retrieves likely title candidates even when one character
-    # in the user's title is wrong (e.g. "Intersteller" -> "Interstellar").
-    try:
-        normalized_query = simplify_search_query(wrong_name)
-        first_token = normalized_query.split()[0] if normalized_query else ""
-        if len(first_token) >= 5:
-            prefix = first_token[:6] if len(first_token) >= 6 else first_token[:5]
-            local_files, _, _ = await get_search_results(
-                chat_id=chat_id,
-                query=prefix,
-                max_results=500,
-                filter=True,
-                prefix=True,
-            )
-            best_title = None
-            best_score = 0.0
-            seen_titles = set()
-            candidate_count = len(local_files or [])
-            threshold = 0.78 if len(normalized_query.split()) == 1 else 0.84
-            for item in local_files or []:
-                title = (parse_file_entry(item).get("title") or "").strip()
-                normalized_title = simplify_search_query(title)
-                if not title or not normalized_title or normalized_title in seen_titles:
-                    continue
-                seen_titles.add(normalized_title)
-
-                # Filenames often append release years, codecs, or other
-                # metadata to the parsed title. Compare the query against the
-                # title with year tokens removed and against individual words,
-                # so "Intersteller" can match "Interstellar 2014".
-                title_without_year = re.sub(
-                    r"\b(?:19|20)\d{2}\b", " ", normalized_title
-                ).strip()
-                comparisons = [
-                    difflib.SequenceMatcher(
-                        None, normalized_query, title_without_year
-                    ).ratio()
-                ]
-                comparisons.extend(
-                    difflib.SequenceMatcher(None, token, word).ratio()
-                    for token in normalized_query.split()
-                    for word in title_without_year.split()
-                    if len(word) >= 4
-                )
-                score = max(comparisons, default=0.0)
-                if score > best_score and score >= threshold:
-                    best_title, best_score = title, score
-
-            logger.info(
-                "Smart Search typo candidates: query='%s' prefix='%s' "
-                "candidate_count=%s unique_titles=%s best_title=%r best_score=%.3f threshold=%.3f",
-                wrong_name, prefix, candidate_count, len(seen_titles),
-                best_title, best_score, threshold,
-            )
-            if best_title:
-                verified_files, _, _ = await get_search_results(
-                    chat_id=chat_id,
-                    query=best_title,
-                    max_results=500,
-                    filter=True,
-                )
-                if verified_files:
-                    logger.info(
-                        "Smart Search typo recovery: '%s' -> '%s' (%.3f)",
-                        wrong_name, best_title, best_score,
-                    )
-                    return best_title
-    except Exception as e:
-        logger.warning("Local typo recovery failed for '%s': %s", wrong_name, e)
 
     def _search_sync(name):
         search_results = imdb.search_movie(name)
