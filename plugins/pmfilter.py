@@ -4014,6 +4014,7 @@ async def ai_spell_check(chat_id, wrong_name):
                 query=prefix,
                 max_results=500,
                 filter=True,
+                prefix=True,
             )
             best_title = None
             best_score = 0.0
