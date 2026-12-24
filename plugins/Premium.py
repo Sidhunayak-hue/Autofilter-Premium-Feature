@@ -4198,12 +4198,16 @@ async def auto_filter(
             if not group_entries:
                 if poster_task and not poster_task.done():
                     poster_task.cancel()
-                await message.reply_text(
-                    "❌ No exact title match found for this request. "
-                    "Please check the movie title and release year."
+                await send_no_files_log(client, message, search or message.text)
+                no_result_message = await message.reply_photo(
+                    photo=NO_RESULTS_IMAGE,
+                    caption=NO_RESULTS_TEXT,
+                    reply_markup=await build_no_results_keyboard(search or message.text),
+                    parse_mode=enums.ParseMode.HTML,
                 )
+                asyncio.create_task(_delete_pair(no_result_message, message, 60))
                 logger.info(
-                    "Group search rejected broad candidate fallback: query=%r candidates=%d",
+                    "Group search rejected broad candidate fallback and showed standard no-results card: query=%r candidates=%d",
                     search, len(source_files),
                 )
                 return
