@@ -4192,7 +4192,22 @@ async def auto_filter(
         if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
             source_files = base_pool_files or direct_files or files
             group_entries = build_search_entries(search, source_files, limit=15)
-            best_entry = group_entries[0] if group_entries else parse_file_entry(source_files[0])
+            # Never fall back to the first broad MongoDB result: it may be an
+            # unrelated title that merely shares a word with the user's query.
+            # If strict title matching finds nothing, report no match in the group.
+            if not group_entries:
+                if poster_task and not poster_task.done():
+                    poster_task.cancel()
+                await message.reply_text(
+                    "❌ No exact title match found for this request. "
+                    "Please check the movie title and release year."
+                )
+                logger.info(
+                    "Group search rejected broad candidate fallback: query=%r candidates=%d",
+                    search, len(source_files),
+                )
+                return
+            best_entry = group_entries[0]
             title = best_entry.get("title") or best_entry.get("label") or search
             year = str(best_entry.get("year") or "")
             season_number = best_entry.get("season")
