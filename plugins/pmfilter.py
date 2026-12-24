@@ -21,6 +21,7 @@ from Script import script
 from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty
 from database.refer import referdb
 from database.users_chats_db import db
+from smart_search import get_smart_search_enabled, parse_smart_query
 import asyncio
 import difflib
 import html
@@ -3776,10 +3777,12 @@ async def auto_filter(
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
 
-                    # Treat year, language and content-type words as optional
-                    # metadata rather than mandatory filename search terms.
-                    # Keep season/episode markers for the existing picker flow.
-                    search = normalize_user_search_query(search)
+                    smart_intent = None
+                    if await get_smart_search_enabled():
+                        smart_intent = parse_smart_query(message_text)
+                        search = normalize_user_search_query(smart_intent.get("query") or search)
+                    else:
+                        search = normalize_user_search_query(search)
                     if not search:
                         return
 
@@ -3797,16 +3800,64 @@ async def auto_filter(
                         cache_key=cache_key,
                     )
 
+                    if files and smart_intent:
+                        # Apply explicit metadata constraints against the full
+                        # cached candidate pool before pagination (not just the
+                        # first visible page), preventing wrong-season/quality hits.
+                        candidate_pool = list(BASE_SEARCH_POOL_CACHE.get(key) or files)
+                        if smart_intent.get("season") is not None:
+                            candidate_pool = [
+                                item for item in candidate_pool
+                                if _file_matches_season(item, smart_intent["season"])
+                            ]
+                        if smart_intent.get("content_type") == "series":
+                            candidate_pool = [
+                                item for item in candidate_pool
+                                if _extract_file_season(item) is not None
+                            ]
+                        elif smart_intent.get("content_type") == "movie":
+                            candidate_pool = [
+                                item for item in candidate_pool
+                                if _extract_file_season(item) is None
+                            ]
+                        if smart_intent.get("episode") is not None:
+                            episode_no = int(smart_intent["episode"])
+                            candidate_pool = [
+                                item for item in candidate_pool
+                                if (extract_season_episode(item) or (None, None))[1] == episode_no
+                            ]
+                        if smart_intent.get("quality"):
+                            candidate_pool = _filter_files_by_quality_and_language(
+                                candidate_pool, quality=smart_intent["quality"]
+                            )
+                        if smart_intent.get("language"):
+                            candidate_pool = _filter_files_by_quality_and_language(
+                                candidate_pool, lang_code=smart_intent["language"]
+                            )
+                        if smart_intent.get("year"):
+                            wanted_year = str(smart_intent["year"])
+                            candidate_pool = [
+                                item for item in candidate_pool
+                                if str(parse_file_entry(item).get("year") or "") in {"", wanted_year}
+                            ]
+                        files, offset, total_results = _paginate_files(candidate_pool, 0, settings)
+                        BASE_SEARCH_POOL_CACHE[key] = candidate_pool
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
-                        if settings.get("spell_check", True):
+                        has_explicit_smart_filters = bool(
+                            smart_intent and any(
+                                smart_intent.get(field) is not None
+                                for field in ("season", "episode", "year", "language", "quality", "content_type")
+                            )
+                        )
+                        if settings.get("spell_check", True) and not has_explicit_smart_filters:
                             is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
                             if is_misspelled and is_misspelled.lower() != (message.text or "").lower():
                                 message.text = is_misspelled
                                 return await auto_filter(client, message)
                         return await advantage_spell_chok(client, message)
 
-                    if not skip_picker:
+                    if not skip_picker and not (smart_intent and smart_intent.get("season") is not None):
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         if shown_picker:
                             return
@@ -3894,10 +3945,10 @@ async def auto_filter(
             })
         else:
             _set_active_filter_state(key, {
-                "quality": None,
-                "language": None,
-                "locked_quality": None,
-                "season": detected_season,
+                "quality": smart_intent.get("quality") if (not spoll and 'smart_intent' in locals() and smart_intent) else None,
+                "language": smart_intent.get("language") if (not spoll and 'smart_intent' in locals() and smart_intent) else None,
+                "locked_quality": smart_intent.get("quality") if (not spoll and 'smart_intent' in locals() and smart_intent) else None,
+                "season": (smart_intent.get("season") if (not spoll and 'smart_intent' in locals() and smart_intent and smart_intent.get("season") is not None) else detected_season),
             })
 
         btn = build_result_buttons(
