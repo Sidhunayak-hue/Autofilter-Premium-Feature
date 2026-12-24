@@ -3850,9 +3850,16 @@ async def auto_filter(
                                 for field in ("season", "episode", "year", "language", "quality", "content_type")
                             )
                         )
-                        if settings.get("spell_check", True) and not has_explicit_smart_filters:
+                        # Smart Search V2 must still attempt title-only typo
+                        # recovery even when the legacy spell-check setting is off.
+                        # Never rewrite a query carrying explicit metadata filters.
+                        should_try_typo_recovery = (
+                            not has_explicit_smart_filters
+                            and (settings.get("spell_check", True) or smart_intent is not None)
+                        )
+                        if should_try_typo_recovery:
                             is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
-                            if is_misspelled and is_misspelled.lower() != (message.text or "").lower():
+                            if is_misspelled and simplify_search_query(is_misspelled) != simplify_search_query(search):
                                 message.text = is_misspelled
                                 return await auto_filter(client, message)
                         return await advantage_spell_chok(client, message)
@@ -3993,6 +4000,51 @@ async def auto_filter(
 async def ai_spell_check(chat_id, wrong_name):
     if not wrong_name:
         return None
+
+    # First look for near-matches already present in this bot's own database.
+    # A short prefix retrieves likely title candidates even when one character
+    # in the user's title is wrong (e.g. "Intersteller" -> "Interstellar").
+    try:
+        normalized_query = simplify_search_query(wrong_name)
+        first_token = normalized_query.split()[0] if normalized_query else ""
+        if len(first_token) >= 5:
+            prefix = first_token[:6] if len(first_token) >= 6 else first_token[:5]
+            local_files, _, _ = await get_search_results(
+                chat_id=chat_id,
+                query=prefix,
+                max_results=500,
+                filter=True,
+            )
+            best_title = None
+            best_score = 0.0
+            seen_titles = set()
+            for item in local_files or []:
+                title = (parse_file_entry(item).get("title") or "").strip()
+                normalized_title = simplify_search_query(title)
+                if not title or not normalized_title or normalized_title in seen_titles:
+                    continue
+                seen_titles.add(normalized_title)
+                score = difflib.SequenceMatcher(
+                    None, normalized_query, normalized_title
+                ).ratio()
+                threshold = 0.78 if len(normalized_query.split()) == 1 else 0.84
+                if score > best_score and score >= threshold:
+                    best_title, best_score = title, score
+            if best_title:
+                verified_files, _, _ = await get_search_results(
+                    chat_id=chat_id,
+                    query=best_title,
+                    max_results=500,
+                    filter=True,
+                )
+                if verified_files:
+                    logger.info(
+                        "Smart Search typo recovery: '%s' -> '%s' (%.3f)",
+                        wrong_name, best_title, best_score,
+                    )
+                    return best_title
+    except Exception as e:
+        logger.warning("Local typo recovery failed for '%s': %s", wrong_name, e)
 
     def _search_sync(name):
         search_results = imdb.search_movie(name)
