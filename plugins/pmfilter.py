@@ -3810,6 +3810,16 @@ async def auto_filter(
                                 item for item in candidate_pool
                                 if _file_matches_season(item, smart_intent["season"])
                             ]
+                        if smart_intent.get("content_type") == "series":
+                            candidate_pool = [
+                                item for item in candidate_pool
+                                if _extract_file_season(item) is not None
+                            ]
+                        elif smart_intent.get("content_type") == "movie":
+                            candidate_pool = [
+                                item for item in candidate_pool
+                                if _extract_file_season(item) is None
+                            ]
                         if smart_intent.get("episode") is not None:
                             episode_no = int(smart_intent["episode"])
                             candidate_pool = [
