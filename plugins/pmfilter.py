@@ -540,8 +540,8 @@ def normalize_user_search_query(raw_text: str) -> str:
     existing season-picker and strict-season flows continue to work.
     """
     text = str(raw_text or "").strip()
-    text = re.sub(r"\\bweb\\s*series\\b|\\bwebseries\\b", " ", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", text)
+    text = re.sub(r"\bweb\s*series\b|\bwebseries\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", text)
     return simplify_search_query(text)
 
 
