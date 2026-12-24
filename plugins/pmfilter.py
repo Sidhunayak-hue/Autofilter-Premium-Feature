@@ -1062,7 +1062,10 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         best_entry = entries[0]
         title = best_entry.get("title") or best_entry.get("label") or query_text
         is_series = best_entry.get("type") == "series"
-        file_query = best_entry.get("search_query") or best_entry.get("label") or title
+        # The private Get Files flow must receive the series title without a season suffix,
+        # so it can present the available seasons instead of jumping straight into one season.
+        year_suffix = f" {best_entry.get('year')}" if best_entry.get("year") else ""
+        file_query = f"{title}{year_suffix}"
         payload_query = re.sub(r"\s+", "-", str(file_query).strip())
         get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
         poster_caption = build_autopost_caption(
