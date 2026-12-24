@@ -532,6 +532,19 @@ def simplify_search_query(raw_text: str) -> str:
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
 
+def normalize_user_search_query(raw_text: str) -> str:
+    """Reduce a natural-language request to its searchable title.
+
+    Release years, content-type labels and language preferences are metadata,
+    not mandatory filename words. Keep season/episode markers intact so the
+    existing season-picker and strict-season flows continue to work.
+    """
+    text = str(raw_text or "").strip()
+    text = re.sub(r"\\bweb\\s*series\\b|\\bwebseries\\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", text)
+    return simplify_search_query(text)
+
+
 def _extract_quality_from_file(file) -> str | None:
     text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
     qm = QUALITY_EXTRACT_RE.search(text)
@@ -3762,6 +3775,13 @@ async def auto_filter(
                     search = re.sub(r"\s+", " ", search).strip()
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
+
+                    # Treat year, language and content-type words as optional
+                    # metadata rather than mandatory filename search terms.
+                    # Keep season/episode markers for the existing picker flow.
+                    search = normalize_user_search_query(search)
+                    if not search:
+                        return
 
                     try:
                         settings = await get_settings(message.chat.id) or {}
