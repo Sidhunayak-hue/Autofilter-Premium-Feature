@@ -108,7 +108,7 @@ async def notify_matching_requests(client, filename):
             await client.send_message(
                 int(request["user_id"]),
                 "🔔 <b>It's available now!</b>\n\n"
-                f"🎬 <b>{request.get('query', 'Your requested title')}</b> has been added to our database.\n"
+                f"🎬 <b>{request.get('query', 'Your requested title')}</b> has been uploaded and added to our database.\n"
                 "Search the title again to get the files.",
                 parse_mode=enums.ParseMode.HTML,
             )
