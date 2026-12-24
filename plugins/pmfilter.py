@@ -602,9 +602,22 @@ def parse_file_entry(file) -> dict:
     clean_name = _clean_picker_source_text(file_name)
     clean_caption = _clean_picker_source_text(caption)
 
-    raw = clean_name or clean_caption
+    # Prefer the caption when it carries the actual episode/title metadata
+    # but the Telegram file_name is generic (for example video_123.mkv).
+    episode_marker = re.compile(
+        r"(?<![A-Z0-9])S\\s*0*\\d{1,2}\\s*[-._ ]?\\s*E(?:P|PISODE)?\\s*\\d{1,3}\\b|"
+        r"\\bSeason\\s*0*\\d{1,2}\\b",
+        re.IGNORECASE,
+    )
+    name_has_episode = bool(episode_marker.search(clean_name))
+    caption_has_episode = bool(episode_marker.search(clean_caption))
+    raw = (
+        clean_caption
+        if caption_has_episode and not name_has_episode
+        else (clean_name or clean_caption)
+    )
 
-    # Use both filename and caption for season detection.
+    # Use both sources for season detection even when one supplies the title.
     season_source = f"{clean_name} {clean_caption}".strip()
 
     raw = re.sub(
