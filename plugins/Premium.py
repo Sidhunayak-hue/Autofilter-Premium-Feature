@@ -29,6 +29,7 @@ import hashlib
 import re
 import math
 import random
+import time
 import textwrap
 import uuid
 import pytz
@@ -495,7 +496,10 @@ async def get_search_poster_url(query_text: str):
 
 
 async def send_result_message(message, query_text: str, caption: str, reply_markup, poster_task=None):
+    send_started = time.perf_counter()
+    poster_started = time.perf_counter()
     poster = await poster_task if poster_task is not None else await get_search_poster_url(query_text)
+    poster_ms = (time.perf_counter() - poster_started) * 1000
 
     if poster and len(caption) <= 1024:
         try:
@@ -511,29 +515,35 @@ async def send_result_message(message, query_text: str, caption: str, reply_mark
                 media_kwargs = {"photo": poster["file_id"]} if method_name == "reply_photo" else {
                     media_type: poster["file_id"]
                 }
-                return await method(
+                sent = await method(
                     **media_kwargs,
                     caption=caption,
                     reply_markup=reply_markup,
                     parse_mode=enums.ParseMode.HTML,
                 )
+                logger.info("SEARCH_TIMING stage=telegram_send query=%r poster_ms=%.1f send_total_ms=%.1f mode=%s", query_text, poster_ms, (time.perf_counter() - send_started) * 1000, method_name)
+                return sent
 
             poster_url = poster.get("url") if isinstance(poster, dict) else poster
             if poster_url:
-                return await message.reply_photo(
+                sent = await message.reply_photo(
                     photo=poster_url,
                     caption=caption,
                     reply_markup=reply_markup,
                     parse_mode=enums.ParseMode.HTML,
                 )
+                logger.info("SEARCH_TIMING stage=telegram_send query=%r poster_ms=%.1f send_total_ms=%.1f mode=photo_url", query_text, poster_ms, (time.perf_counter() - send_started) * 1000)
+                return sent
         except Exception as e:
             logger.warning("Poster send failed for '%s', falling back to text: %s", query_text, e)
 
-    return await message.reply_text(
+    sent = await message.reply_text(
         text=caption,
         reply_markup=reply_markup,
         parse_mode=enums.ParseMode.HTML,
     )
+    logger.info("SEARCH_TIMING stage=telegram_send query=%r poster_ms=%.1f send_total_ms=%.1f mode=text", query_text, poster_ms, (time.perf_counter() - send_started) * 1000)
+    return sent
 
 
 
@@ -1345,9 +1355,11 @@ async def _fetch_candidate_files(
     *,
     strict_season: int | None = None,
 ) -> list:
+    fetch_started = time.perf_counter()
     cached_pool = BASE_SEARCH_POOL_CACHE.get(key) if key else None
     if cached_pool:
         pool_list = list(cached_pool)
+        logger.info("SEARCH_TIMING stage=candidate_cache query=%r ms=%.1f files=%d", search_query, (time.perf_counter() - fetch_started) * 1000, len(pool_list))
         if strict_season is not None:
             season_scoped = [f for f in pool_list if _file_matches_season(f, strict_season)]
             if season_scoped:
@@ -1363,6 +1375,7 @@ async def _fetch_candidate_files(
     loop = asyncio.get_running_loop()
     cached_query = QUERY_POOL_CACHE.get(query_cache_key)
     if cached_query and loop.time() - cached_query[0] < 20:
+        logger.info("SEARCH_TIMING stage=query_cache query=%r ms=%.1f files=%d", search_query, (time.perf_counter() - fetch_started) * 1000, len(cached_query[1]))
         return list(cached_query[1])
 
     queries_to_try = []
@@ -1395,6 +1408,7 @@ async def _fetch_candidate_files(
     )
 
     for q in queries_to_try:
+        db_started = time.perf_counter()
         try:
             all_files, _, _ = await get_search_results(
                 chat_id,
@@ -1413,6 +1427,7 @@ async def _fetch_candidate_files(
         except Exception:
             all_files = []
 
+        logger.info("SEARCH_TIMING stage=mongo_query query=%r variant=%r ms=%.1f raw_files=%d", search_query, q, (time.perf_counter() - db_started) * 1000, len(all_files or []))
         if all_files:
             files_list = list(all_files)
             if strict_season is not None:
@@ -4090,6 +4105,7 @@ async def auto_filter(
     initial_quality=None,
 ):
     poster_task = None
+    request_started = time.perf_counter()
     try:
         if not spoll:
             message = msg
@@ -4159,6 +4175,7 @@ async def auto_filter(
                     # This removes poster-network wait from the serial search path
                     # without changing the result message or its media.
                     poster_task = asyncio.create_task(get_search_poster_url(search))
+                    candidate_started = time.perf_counter()
                     files, offset, total_results = await get_ordered_page_files(
                         message.chat.id,
                         search,
@@ -4167,6 +4184,7 @@ async def auto_filter(
                         cache_key=cache_key,
                         strict_season=requested_season,
                     )
+                    logger.info("SEARCH_TIMING stage=candidate_complete query=%r ms=%.1f files=%d total=%d", search, (time.perf_counter() - candidate_started) * 1000, len(files or []), total_results)
 
                     if not files:
                         if poster_task and not poster_task.done():
@@ -4204,7 +4222,9 @@ async def auto_filter(
                         return await advantage_spell_chok(client, message)
 
                     if not skip_picker:
+                        picker_started = time.perf_counter()
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
+                        logger.info("SEARCH_TIMING stage=picker query=%r ms=%.1f shown=%s", search, (time.perf_counter() - picker_started) * 1000, shown_picker)
                         if shown_picker:
                             if poster_task and not poster_task.done():
                                 poster_task.cancel()
@@ -4344,6 +4364,7 @@ async def auto_filter(
         sent = None
         try:
             sent = await send_result_message(message, search, cap, markup, poster_task=poster_task)
+            logger.info("SEARCH_TIMING stage=request_complete query=%r total_ms=%.1f results=%d", search, (time.perf_counter() - request_started) * 1000, total_results)
         except Exception as e:
             logger.exception("Failed to send result: %s", e)
             return
