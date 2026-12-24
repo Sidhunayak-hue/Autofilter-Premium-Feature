@@ -1,7 +1,7 @@
 import logging
 import re
 import uuid
-from pyrogram import Client, filters
+from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from info import ADMINS
 from database.users_chats_db import db
@@ -109,7 +109,7 @@ async def notify_matching_requests(client, filename):
                 "🔔 <b>It's available now!</b>\n\n"
                 f"🎬 <b>{request.get('query', 'Your requested title')}</b> has been added to our database.\n"
                 "Search the title again to get the files.",
-                parse_mode="html",
+                parse_mode=enums.ParseMode.HTML,
             )
             await col.update_one({"_id": request["_id"]}, {"$set": {"status": "notified"}})
             sent += 1
@@ -179,7 +179,7 @@ async def notify_settings_command(client, message):
                 InlineKeyboardButton("🟢 Turn ON", callback_data="notifyswitch:on"),
                 InlineKeyboardButton("🔴 Turn OFF", callback_data="notifyswitch:off"),
             ]]),
-            parse_mode="html",
+            parse_mode=enums.ParseMode.HTML,
         )
     except Exception:
         logger.exception("Notify settings command failed for user_id=%s", user_id)
@@ -207,7 +207,7 @@ async def notify_switch_callback(client, query):
                 InlineKeyboardButton("🟢 Turn ON", callback_data="notifyswitch:on"),
                 InlineKeyboardButton("🔴 Turn OFF", callback_data="notifyswitch:off"),
             ]]),
-            parse_mode="html",
+            parse_mode=enums.ParseMode.HTML,
         )
         await query.answer("Notify Me enabled." if enabled else "Notify Me disabled.")
     except Exception:
