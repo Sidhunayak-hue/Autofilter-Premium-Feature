@@ -35,6 +35,10 @@ logging.getLogger("aiohttp.web").setLevel(logging.ERROR)
 logging.getLogger("pymongo").setLevel(logging.WARNING)
 
 botStartTime = time.time()
+_plugins_loaded = False
+_clients_initialized = False
+_background_tasks_started = False
+_restart_notice_sent = False
 ppath = "plugins/*.py"
 files = sorted(glob.glob(ppath))
 
@@ -42,35 +46,45 @@ files = sorted(glob.glob(ppath))
 ppath = "plugins/*.py"
 files = sorted(glob.glob(ppath))
 async def dreamxbotz_start():
+    global _plugins_loaded, _clients_initialized
+    global _background_tasks_started, _restart_notice_sent
+
     print('\n\nInitializing DreamxBotz', flush=True)
-    await dreamxbotz.start()
+    # Render's HTTP port is opened by main() before Telegram initialization.
+    if not dreamxbotz.is_connected:
+        await dreamxbotz.start()
     bot_info = await dreamxbotz.get_me()
     dreamxbotz.username = bot_info.username
-    await initialize_clients()
+
+    if not _clients_initialized:
+        await initialize_clients()
+        _clients_initialized = True
 
     
     
-    for name in files:
-        patt = Path(name)
-        plugin_name = patt.stem
-
-        # Premium.py is the active filter plugin.
-        # Avoid loading duplicate handlers from pmfilter.py.
-        if plugin_name.lower() == "pmfilter":
-            print("Skipping duplicate plugin: pmfilter", flush=True)
-            continue
-
-        plugins_dir = Path(name)
-        import_path = f"plugins.{plugin_name}"
-
-        spec = importlib.util.spec_from_file_location(
-            import_path, plugins_dir
-        )
-        load = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(load)
-        sys.modules[import_path] = load
-
-        print(f"DreamxBotz Imported => {plugin_name}", flush=True)
+    if not _plugins_loaded:
+        for name in files:
+            patt = Path(name)
+            plugin_name = patt.stem
+    
+            # Premium.py is the active filter plugin.
+            # Avoid loading duplicate handlers from pmfilter.py.
+            if plugin_name.lower() == "pmfilter":
+                print("Skipping duplicate plugin: pmfilter", flush=True)
+                continue
+    
+            plugins_dir = Path(name)
+            import_path = f"plugins.{plugin_name}"
+    
+            spec = importlib.util.spec_from_file_location(
+                import_path, plugins_dir
+            )
+            load = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(load)
+            sys.modules[import_path] = load
+    
+            print(f"DreamxBotz Imported => {plugin_name}", flush=True)
+        _plugins_loaded = True
 
 
     # Telegram Bot API does not permit bots to fetch channel history
@@ -101,7 +115,11 @@ async def dreamxbotz_start():
     temp.B_LINK = me.mention
     dreamxbotz.username = '@' + me.username
 
-    asyncio.create_task(check_expired_premium(dreamxbotz))
+    if not _background_tasks_started:
+        asyncio.create_task(check_expired_premium(dreamxbotz))
+        asyncio.create_task(keep_alive())
+        _background_tasks_started = True
+
     logging.info(f"{me.first_name} with Pyrogram v{__version__} (Layer {layer}) started on {me.username}.")
     logging.info(LOG_STR)
     logging.info(script.LOGO)
@@ -110,24 +128,43 @@ async def dreamxbotz_start():
     today = date.today()
     now = datetime.now(tz)
     now_time = now.strftime("%H:%M:%S %p")
-    await dreamxbotz.send_message(chat_id=LOG_CHANNEL, text=script.RESTART_TXT.format(temp.B_LINK, today, now_time))
+    if not _restart_notice_sent:
+        await dreamxbotz.send_message(
+            chat_id=LOG_CHANNEL,
+            text=script.RESTART_TXT.format(temp.B_LINK, today, now_time)
+        )
+        _restart_notice_sent = True
 
+
+async def main():
+    # Start the public HTTP listener first so Render's TCP health check
+    # succeeds even if Telegram delays startup with FloodWait.
     app = web.AppRunner(await web_server())
     await app.setup()
     bind_address = "0.0.0.0"
     await web.TCPSite(app, bind_address, PORT).start()
-    asyncio.create_task(keep_alive())
+    logging.info("HTTP server listening on %s:%s", bind_address, PORT)
+
+    while True:
+        try:
+            await dreamxbotz_start()
+            break
+        except FloodWait as e:
+            wait_seconds = int(getattr(e, "value", 0) or 0)
+            logging.warning(
+                "Telegram FloodWait: retrying startup in %s seconds; HTTP server remains healthy.",
+                wait_seconds
+            )
+            await asyncio.sleep(wait_seconds)
+        except KeyboardInterrupt:
+            logging.info('Service Stopped Bye 👋')
+            break
+
     await idle()
 
 
 if __name__ == '__main__':
-    while True:
-        try:
-            asyncio.run(dreamxbotz_start())
-            break
-        except FloodWait as e:
-            print(f"FloodWait! Sleeping for {e.value} seconds.", flush=True)
-            time.sleep(e.value)
-        except KeyboardInterrupt:
-            logging.info('Service Stopped Bye 👋')
-            break
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        logging.info('Service Stopped Bye 👋')
