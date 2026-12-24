@@ -1140,7 +1140,10 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         # are genuinely ambiguous (similar scores).
         best_entry = entries[0]
         query_tokens = set(simplify_search_query(query_text).split())
-        best_title_tokens = set(simplify_search_query(best_entry.get("title") or "").split())
+        best_identity = simplify_search_query(
+            f"{best_entry.get('title') or ''} {best_entry.get('year') or ''}"
+        )
+        best_title_tokens = set(best_identity.split())
         best_score = float(best_entry.get("score", 0) or 0)
         second_score = float(entries[1].get("score", 0) or 0) if len(entries) > 1 else 0.0
         query_covered = bool(query_tokens) and query_tokens.issubset(best_title_tokens)
@@ -1156,11 +1159,21 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     single_entry_title = simplify_search_query(
         entries[0].get("title") or entries[0].get("label") or ""
     ) if len(entries) == 1 else ""
+    single_entry_year = str(entries[0].get("year") or "").strip() if len(entries) == 1 else ""
+    single_entry_identity = simplify_search_query(
+        f"{entries[0].get('title') or entries[0].get('label') or ''} {single_entry_year}"
+    ) if len(entries) == 1 else ""
     single_entry_exact = bool(query_norm and single_entry_title == query_norm)
+    single_entry_exact_with_year = bool(query_norm and single_entry_identity == query_norm)
 
-    # Only open directly when there is one distinct title and the query
-    # identifies that title exactly. Multiple/partial matches use the picker.
-    if len(entries) == 1 and (query_word_count > 3 or single_entry_exact):
+    # A single unambiguous title/year match should open directly, even for
+    # three-word queries such as "Wonder Woman 2017". File count is not title
+    # ambiguity: several files may belong to the same movie.
+    if len(entries) == 1 and (
+        single_entry_exact
+        or single_entry_exact_with_year
+        or (query_word_count > 3 and clear_best_match)
+    ):
         best_entry = entries[0]
 
         if best_entry.get("type") == "series":
