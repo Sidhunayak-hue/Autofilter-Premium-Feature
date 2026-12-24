@@ -1121,7 +1121,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     return True
 
 
-def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
+async def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
     google = quote_plus((query_text or "").strip())
     buttons = [[
         _colored_button(
@@ -3849,7 +3849,7 @@ async def auto_filter(
                 await message.reply_photo(
                     photo=NO_RESULTS_IMAGE,
                     caption=NO_RESULTS_TEXT,
-                    reply_markup=build_no_results_keyboard(search),
+                    reply_markup=await build_no_results_keyboard(search),
                     parse_mode=enums.ParseMode.HTML,
                 )
                 return
