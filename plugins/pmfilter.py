@@ -4033,7 +4033,7 @@ async def ai_spell_check(chat_id, wrong_name):
                 # title with year tokens removed and against individual words,
                 # so "Intersteller" can match "Interstellar 2014".
                 title_without_year = re.sub(
-                    r"\\b(?:19|20)\\d{2}\\b", " ", normalized_title
+                    r"\b(?:19|20)\d{2}\b", " ", normalized_title
                 ).strip()
                 comparisons = [
                     difflib.SequenceMatcher(
