@@ -522,7 +522,7 @@ async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: li
             sent_msgs,
             total_seconds=del_seconds,
             step=10,
-            done_text=done_text,
+                    done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ғɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇssғᴜʟʟʏ !\\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
         )
     )
 
