@@ -4019,18 +4019,43 @@ async def ai_spell_check(chat_id, wrong_name):
             best_title = None
             best_score = 0.0
             seen_titles = set()
+            candidate_count = len(local_files or [])
+            threshold = 0.78 if len(normalized_query.split()) == 1 else 0.84
             for item in local_files or []:
                 title = (parse_file_entry(item).get("title") or "").strip()
                 normalized_title = simplify_search_query(title)
                 if not title or not normalized_title or normalized_title in seen_titles:
                     continue
                 seen_titles.add(normalized_title)
-                score = difflib.SequenceMatcher(
-                    None, normalized_query, normalized_title
-                ).ratio()
-                threshold = 0.78 if len(normalized_query.split()) == 1 else 0.84
+
+                # Filenames often append release years, codecs, or other
+                # metadata to the parsed title. Compare the query against the
+                # title with year tokens removed and against individual words,
+                # so "Intersteller" can match "Interstellar 2014".
+                title_without_year = re.sub(
+                    r"\b(?:19|20)\d{2}\b", " ", normalized_title
+                ).strip()
+                comparisons = [
+                    difflib.SequenceMatcher(
+                        None, normalized_query, title_without_year
+                    ).ratio()
+                ]
+                comparisons.extend(
+                    difflib.SequenceMatcher(None, token, word).ratio()
+                    for token in normalized_query.split()
+                    for word in title_without_year.split()
+                    if len(word) >= 4
+                )
+                score = max(comparisons, default=0.0)
                 if score > best_score and score >= threshold:
                     best_title, best_score = title, score
+
+            logger.info(
+                "Smart Search typo candidates: query='%s' prefix='%s' "
+                "candidate_count=%s unique_titles=%s best_title=%r best_score=%.3f threshold=%.3f",
+                wrong_name, prefix, candidate_count, len(seen_titles),
+                best_title, best_score, threshold,
+            )
             if best_title:
                 verified_files, _, _ = await get_search_results(
                     chat_id=chat_id,
