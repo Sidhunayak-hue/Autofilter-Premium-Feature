@@ -1063,7 +1063,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         title = best_entry.get("title") or best_entry.get("label") or query_text
         is_series = best_entry.get("type") == "series"
         file_query = best_entry.get("search_query") or best_entry.get("label") or title
-        payload_query = re.sub(r"\\s+", "-", str(file_query).strip())
+        payload_query = re.sub(r"\s+", "-", str(file_query).strip())
         get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
         poster_caption = build_autopost_caption(
             is_series=is_series,
@@ -3830,7 +3830,7 @@ async def auto_filter(
             season_number = best_entry.get("season")
             is_series = best_entry.get("type") == "series" or season_number is not None
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
-            payload_query = re.sub(r"\\s+", "-", str(search).strip())[:50].strip("-")
+            payload_query = re.sub(r"\s+", "-", str(search).strip())[:50].strip("-")
             get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
             source_files = base_pool_files or files
             qualities = [_extract_quality_from_file(f) for f in source_files]
