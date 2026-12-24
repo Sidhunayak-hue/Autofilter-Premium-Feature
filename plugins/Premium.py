@@ -45,6 +45,7 @@ BUTTONS = {}
 FRESH = {}
 SIMPLIFIED_SEARCH_CACHE = {}
 POSTER_CACHE = {}
+SPELL_SUGGESTIONS = {}
 ACTIVE_RESULT_FILTERS = {}
 BASE_SEARCH_POOL_CACHE = {}
 
@@ -4158,10 +4159,34 @@ async def auto_filter(
                             poster_task.cancel()
                         await send_no_files_log(client, message, search or message.text)
                         if settings.get("spell_check", True):
-                            is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
-                            if is_misspelled and is_misspelled.lower() != (message.text or "").lower():
-                                message.text = is_misspelled
-                                return await auto_filter(client, message)
+                            corrected = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
+                            if corrected and simplify_search_query(corrected) != simplify_search_query(search):
+                                token = uuid.uuid4().hex[:12]
+                                SPELL_SUGGESTIONS[token] = {
+                                    "corrected": corrected,
+                                    "original": search,
+                                    "user_id": message.from_user.id if message.from_user else 0,
+                                    "created_at": datetime.now(timezone.utc),
+                                }
+                                while len(SPELL_SUGGESTIONS) > 200:
+                                    SPELL_SUGGESTIONS.pop(next(iter(SPELL_SUGGESTIONS)))
+                                suggestion_markup = InlineKeyboardMarkup([
+                                    [InlineKeyboardButton(
+                                        f"✅ Search {corrected[:40]}",
+                                        callback_data=f"spellfix#{token}",
+                                    )],
+                                    [InlineKeyboardButton(
+                                        "🔎 Search Original Text",
+                                        callback_data=f"spellorig#{token}",
+                                    )],
+                                ])
+                                suggestion = await message.reply_text(
+                                    f"🔎 <b>Did you mean:</b> <code>{_esc(corrected)}</code>?",
+                                    reply_markup=suggestion_markup,
+                                    parse_mode=enums.ParseMode.HTML,
+                                )
+                                asyncio.create_task(_delete_pair(suggestion, message, 90))
+                                return
                         return await advantage_spell_chok(client, message)
 
                     if not skip_picker:
@@ -4319,35 +4344,152 @@ async def auto_filter(
 
 
 async def ai_spell_check(chat_id, wrong_name):
-    if not wrong_name:
+    """Fast, database-local typo suggestion. Never calls external IMDb APIs."""
+    query = str(wrong_name or "").strip()
+    if not query:
         return None
 
-    def _search_sync(name):
-        search_results = imdb.search_movie(name)
-        return [movie['title'] for movie in search_results if movie.get('title')]
+    year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", query)
+    query_year = year_match.group(1) if year_match else ""
+    title_query = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", query) if query_year else query
+    title_query = _strip_season_tokens(_strip_quality_tokens(title_query))
+    normalized_query = simplify_search_query(title_query)
+    query_words = [w for w in normalized_query.split() if len(w) >= 4]
+    if not query_words:
+        return None
 
+    # Probe only a few short prefixes against MongoDB, capped per probe.
+    # This avoids a full collection scan and keeps typo checks bounded.
+    probes = []
+    for word in sorted(query_words, key=len, reverse=True)[:3]:
+        prefix = re.escape(word[:3] if len(word) >= 5 else word[:2])
+        probes.append(re.compile(rf"(?<![a-z0-9]){prefix}[a-z]{{1,14}}(?![a-z0-9])", re.IGNORECASE))
+
+    async def fetch_candidates(model):
+        async def one(regex):
+            query_filter = {"$or": [{"file_name": regex}, {"caption": regex}]}
+            try:
+                return await model.find(query_filter).sort("$natural", -1).limit(80).to_list(length=80)
+            except Exception as exc:
+                logger.debug("Typo candidate probe failed: %s", exc)
+                return []
+        batches = await asyncio.gather(*(one(rx) for rx in probes))
+        merged, seen = [], set()
+        for batch in batches:
+            for item in batch:
+                ident = getattr(item, "file_id", None) or getattr(item, "file_name", None)
+                if ident in seen:
+                    continue
+                seen.add(ident)
+                merged.append(item)
+        return merged
+
+    tasks = [fetch_candidates(Media)]
+    if globals().get("MULTIPLE_DB", False):
+        tasks.append(fetch_candidates(Media2))
     try:
-        movie_list = await asyncio.wait_for(
-            asyncio.to_thread(_search_sync, wrong_name),
-            timeout=5.0,
+        batches = await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.5)
+    except Exception as exc:
+        logger.warning("Fast typo lookup failed for %r: %s", query, exc)
+        return None
+
+    candidates = []
+    seen_titles = set()
+    for batch in batches:
+        for file in batch:
+            info = parse_file_entry(file)
+            title = str(info.get("title") or "").strip()
+            if not title:
+                continue
+            file_year = str(info.get("year") or "").strip()
+            if query_year and file_year and file_year != query_year:
+                continue
+            candidate_norm = simplify_search_query(title)
+            if not candidate_norm or candidate_norm == normalized_query:
+                continue
+            # Compare whole title and individual words so one typo in a
+            # multi-word title doesn't require a perfect match in every token.
+            whole_score = difflib.SequenceMatcher(None, normalized_query, candidate_norm).ratio()
+            q_tokens = normalized_query.split()
+            c_tokens = candidate_norm.split()
+            token_scores = [
+                max((difflib.SequenceMatcher(None, q, t).ratio() for t in c_tokens), default=0)
+                for q in q_tokens
+            ]
+            token_score = sum(token_scores) / max(1, len(token_scores))
+            score = max(whole_score, token_score * 0.96)
+            threshold = 0.84 if len(q_tokens) == 1 else 0.78
+            if score < threshold:
+                continue
+            if len(q_tokens) > 1 and sum(s >= 0.72 for s in token_scores) < len(q_tokens):
+                continue
+            key = (candidate_norm, file_year)
+            if key in seen_titles:
+                continue
+            seen_titles.add(key)
+            corrected = title + (f" {file_year}" if file_year else "")
+            candidates.append((score, corrected, candidate_norm))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    best_score, best_title, _ = candidates[0]
+    if len(candidates) > 1 and best_score - candidates[1][0] < 0.035:
+        return None
+    logger.info("Local typo suggestion: query=%r suggestion=%r confidence=%.3f", query, best_title, best_score)
+    return best_title
+
+
+@Client.on_callback_query(filters.regex(r"^(spellfix|spellorig)#[a-f0-9]{12}$"), group=-1000)
+async def spelling_suggestion_callback(client, query):
+    action, token = query.data.split("#", 1)
+    payload = SPELL_SUGGESTIONS.get(token)
+    if not payload:
+        return await query.answer("This suggestion has expired. Please search again.", show_alert=True)
+    user_id = int(payload.get("user_id") or 0)
+    if user_id and query.from_user and query.from_user.id != user_id:
+        return await query.answer("This spelling suggestion belongs to another user.", show_alert=True)
+
+    original_message = getattr(query.message, "reply_to_message", None)
+    if original_message is None:
+        return await query.answer("Original search message is unavailable. Please search again.", show_alert=True)
+
+    search_text = payload["corrected"] if action == "spellfix" else payload["original"]
+    if action == "spellorig":
+        await query.answer("Keeping your original search.")
+        try:
+            await query.message.delete()
+        except Exception:
+            pass
+        return await auto_filter(client, original_message, direct_search=search_text, direct_files=[], base_pool_files=[])
+
+    await query.answer("Searching the corrected title…")
+    try:
+        settings = await get_settings(original_message.chat.id) or {}
+        files, _, _ = await get_ordered_page_files(
+            original_message.chat.id,
+            search_text,
+            offset=0,
+            settings=settings,
+            cache_key=None,
         )
-    except Exception as e:
-        logger.warning("Spell check IMDb lookup failed/timed out for '%s': %s", wrong_name, e)
-        return None
-
-    if not movie_list:
-        return None
-    for _ in range(5):
-        closest_match = process.extractOne(wrong_name, movie_list)
-        if not closest_match or closest_match[1] <= 80:
-            return None
-        movie = closest_match[0]
-        files, _, _ = await get_search_results(chat_id=chat_id, query=movie)
-        if files:
-            return movie
-        movie_list.remove(movie)
-    return None
-
+        if not files:
+            return await query.answer("No files found for that title.", show_alert=True)
+        try:
+            await query.message.delete()
+        except Exception:
+            pass
+        SPELL_SUGGESTIONS.pop(token, None)
+        return await auto_filter(
+            client,
+            original_message,
+            direct_search=search_text,
+            direct_files=files,
+            base_pool_files=files,
+        )
+    except Exception as exc:
+        logger.exception("Spelling suggestion search failed: %s", exc)
+        return await query.answer("Search failed. Please try again.", show_alert=True)
 
 async def advantage_spell_chok(client, message):
     search = message.text
