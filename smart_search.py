@@ -31,7 +31,7 @@ QUALITY_RE = re.compile(r"(?<![a-z0-9])(360p|480p|540p|720p|1080p|1440p|2160p|4k
 SEASON_RE = re.compile(r"(?<![a-z0-9])(?:season\s*0*(\d{1,2})|s\s*0*(\d{1,2})(?:\s*[-._ ]?\s*e(?:p|pisode)?\s*0*(\d{1,3}))?)(?![a-z0-9])", re.I)
 EPISODE_RE = re.compile(r"(?<![a-z0-9])(?:episode|ep)\s*0*(\d{1,3})(?![a-z0-9])", re.I)
 YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
-FILLER_RE = re.compile(r"\b(?:please|pls|plz|find|search|show|give|send|want|need|movie|movies|film|films|series|webseries|web\s+series|tv\s+show|download|files?|link|available|in|with|for|the|a|an)\b", re.I)
+FILLER_RE = re.compile(r"\b(?:please|pls|plz|find|search|show|give|send|want|need|movie|movies|film|films|series|webseries|web\s+series|tv\s+show|download|files?|link|available)\b", re.I)
 
 
 async def get_smart_search_enabled():
