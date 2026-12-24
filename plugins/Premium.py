@@ -48,6 +48,7 @@ POSTER_CACHE = {}
 SPELL_SUGGESTIONS = {}
 ACTIVE_RESULT_FILTERS = {}
 BASE_SEARCH_POOL_CACHE = {}
+QUERY_POOL_CACHE = {}
 
 MAX_CACHE_ENTRIES = 500
 
@@ -1354,6 +1355,16 @@ async def _fetch_candidate_files(
         else:
             return pool_list
 
+    query_cache_key = (
+        int(chat_id) if chat_id is not None else 0,
+        simplify_search_query(search_query),
+        int(strict_season) if strict_season is not None else None,
+    )
+    loop = asyncio.get_running_loop()
+    cached_query = QUERY_POOL_CACHE.get(query_cache_key)
+    if cached_query and loop.time() - cached_query[0] < 20:
+        return list(cached_query[1])
+
     queries_to_try = []
     q_clean = (search_query or "").strip()
     if q_clean:
@@ -1407,6 +1418,9 @@ async def _fetch_candidate_files(
             if strict_season is not None:
                 files_list = [f for f in files_list if _file_matches_season(f, strict_season)]
             if files_list:
+                QUERY_POOL_CACHE[query_cache_key] = (loop.time(), list(files_list))
+                if len(QUERY_POOL_CACHE) > 300:
+                    QUERY_POOL_CACHE.pop(next(iter(QUERY_POOL_CACHE)))
                 if key:
                     _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
                 return files_list
@@ -4388,7 +4402,7 @@ async def ai_spell_check(chat_id, wrong_name):
     if globals().get("MULTIPLE_DB", False):
         tasks.append(fetch_candidates(Media2))
     try:
-        batches = await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.5)
+        batches = await asyncio.wait_for(asyncio.gather(*tasks), timeout=0.9)
     except Exception as exc:
         logger.warning("Fast typo lookup failed for %r: %s", query, exc)
         return None
