@@ -3844,14 +3844,20 @@ async def auto_filter(
                         BASE_SEARCH_POOL_CACHE[key] = candidate_pool
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
-                        if settings.get("spell_check", True):
+                        has_explicit_smart_filters = bool(
+                            smart_intent and any(
+                                smart_intent.get(field) is not None
+                                for field in ("season", "episode", "year", "language", "quality", "content_type")
+                            )
+                        )
+                        if settings.get("spell_check", True) and not has_explicit_smart_filters:
                             is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
                             if is_misspelled and is_misspelled.lower() != (message.text or "").lower():
                                 message.text = is_misspelled
                                 return await auto_filter(client, message)
                         return await advantage_spell_chok(client, message)
 
-                    if not skip_picker:
+                    if not skip_picker and not (smart_intent and smart_intent.get("season") is not None):
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         if shown_picker:
                             return
