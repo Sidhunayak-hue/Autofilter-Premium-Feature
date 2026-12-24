@@ -1,5 +1,6 @@
 import logging
 import re
+import uuid
 from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from info import ADMINS
@@ -18,17 +19,22 @@ def _admin(user_id):
         return False
 
 
+def _database():
+    database = getattr(db, "db", None)
+    return database if database is not None else None
+
+
 def _collection():
-    if not getattr(db, "db", None):
-        return None
-    return db.db[COLLECTION]
+    database = _database()
+    return database[COLLECTION] if database is not None else None
 
 
 async def is_notify_enabled():
     try:
-        if not getattr(db, "db", None):
+        database = _database()
+        if database is None:
             return False
-        doc = await db.db[SETTINGS].find_one({"_id": FEATURE_ID})
+        doc = await database[SETTINGS].find_one({"_id": FEATURE_ID})
         return bool(doc.get("enabled", False)) if doc else False
     except Exception:
         logger.exception("Notify Me setting read failed")
@@ -36,9 +42,10 @@ async def is_notify_enabled():
 
 
 async def set_notify_enabled(enabled):
-    if not getattr(db, "db", None):
+    database = _database()
+    if database is None:
         raise RuntimeError("MongoDB connection is unavailable")
-    await db.db[SETTINGS].update_one(
+    await database[SETTINGS].update_one(
         {"_id": FEATURE_ID},
         {"$set": {"enabled": bool(enabled)}},
         upsert=True,
@@ -111,21 +118,32 @@ async def notify_matching_requests(client, filename):
     return sent
 
 
-def notify_button(query):
-    return InlineKeyboardButton("🔔 Notify Me", callback_data="notifyreq")
+async def create_notify_button(query_text):
+    database = _database()
+    if database is None:
+        return None
+    token = uuid.uuid4().hex[:20]
+    await database["notify_me_query_tokens"].insert_one({
+        "_id": token,
+        "query": str(query_text or "").strip()[:150],
+        "created_at": __import__("datetime").datetime.utcnow(),
+    })
+    return InlineKeyboardButton("🔔 Notify Me", callback_data=f"notifyreq:{token}")
 
 
-@Client.on_callback_query(filters.regex(r"^notifyreq$"))
+@Client.on_callback_query(filters.regex(r"^notifyreq:[a-f0-9]{20}$"))
 async def notify_request_callback(client, query):
     from_user = query.from_user
     if not from_user:
         return await query.answer("Please open the bot in private chat first.", show_alert=True)
     if not await is_notify_enabled():
         return await query.answer("Notify Me is currently turned off.", show_alert=True)
-    original = getattr(query.message, "reply_to_message", None)
-    title = (getattr(original, "text", None) or getattr(original, "caption", None) or "").strip()
+    token = query.data.split(":", 1)[1]
+    database = _database()
+    token_doc = await database["notify_me_query_tokens"].find_one({"_id": token}) if database is not None else None
+    title = str((token_doc or {}).get("query") or "").strip()
     if not title:
-        return await query.answer("Please search for the title again and press Notify Me.", show_alert=True)
+        return await query.answer("This search button has expired. Please search again.", show_alert=True)
     result = await add_request(title, from_user.id, from_user.first_name)
     messages = {
         "saved": "🔔 I'll notify you when this title is added!",
@@ -133,7 +151,9 @@ async def notify_request_callback(client, query):
         "disabled": "Notify Me is currently turned off.",
         "invalid": "I couldn't read that title.",
     }
-    await query.answer(messages.get(result, "Couldn't save your request. Please try again."), show_alert=result not in {"saved", "exists"})
+    if result in {"saved", "exists"} and database is not None:
+        await database["notify_me_query_tokens"].delete_one({"_id": token})
+    await query.answer(messages.get(result, "Could not save your request. Please try again."), show_alert=result not in {"saved", "exists"})
 
 
 @Client.on_message(filters.command("notifysettings") & filters.private)

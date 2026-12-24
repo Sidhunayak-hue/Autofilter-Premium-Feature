@@ -1172,7 +1172,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     return True
 
 
-def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
+async def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
     google = quote_plus((query_text or "").strip())
     buttons = [[
         _colored_button(
@@ -1181,6 +1181,14 @@ def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
             url=f"https://www.google.com/search?q={google}",
         )
     ]]
+    try:
+        from plugins.notify_me import is_notify_enabled, create_notify_button
+        if await is_notify_enabled():
+            notify_btn = await create_notify_button(query_text)
+            if notify_btn:
+                buttons.append([notify_btn])
+    except Exception as exc:
+        logger.warning("Could not add Notify Me button: %s", exc)
     admin_url = (
         globals().get("OWNER_LNK")
         or globals().get("SUPPORT_CHAT_LNK")
@@ -4330,7 +4338,7 @@ async def advantage_spell_chok(client, message):
         k = await message.reply_photo(
             photo=NO_RESULTS_IMAGE,
             caption=NO_RESULTS_TEXT,
-            reply_markup=build_no_results_keyboard(search),
+            reply_markup=await build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
         asyncio.create_task(_delete_pair(k, message, 60))
