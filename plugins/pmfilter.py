@@ -1143,6 +1143,12 @@ def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
                 url=admin_url,
             )
         )
+    try:
+        from plugins.notify_me import is_notify_enabled, notify_button
+        if await is_notify_enabled():
+            buttons.append([notify_button(query_text)])
+    except Exception:
+        logger.exception("Could not build Notify Me button")
     return InlineKeyboardMarkup(buttons)
 
 

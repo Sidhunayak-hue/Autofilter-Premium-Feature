@@ -281,6 +281,12 @@ async def media_handler(bot, message):
     if not success:
         return
 
+    try:
+        from plugins.notify_me import notify_matching_requests
+        await notify_matching_requests(bot, media.file_name or "")
+    except Exception:
+        logger.exception("Notify Me processing failed after channel indexing")
+
     # Independent language-channel routing. This does not depend on or alter
     # the existing single-channel movie-update setting.
     try:

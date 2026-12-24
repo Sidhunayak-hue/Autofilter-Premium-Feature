@@ -47,10 +47,10 @@ async def set_notify_enabled(enabled):
 
 def normalize_title(value):
     value = str(value or "").lower()
-    value = re.sub(r"@\\S+|https?://\\S+", " ", value)
-    value = re.sub(r"\\b(?:19|20)\\d{2}\\b", " ", value)
-    value = re.sub(r"\\b(?:360p|480p|540p|720p|1080p|1440p|2160p|4k|web.?dl|webrip|bluray|brrip|hdrip|mkv|mp4|aac|hevc|x264|x265|hindi|tamil|telugu|malayalam|kannada|english|dubbed|esub)\\b", " ", value)
-    value = re.sub(r"^\\s*@?[\\w.]+\\s+ofcl\\s*[-–—:]?\\s*", " ", value)
+    value = re.sub(r"@\S+|https?://\S+", " ", value)
+    value = re.sub(r"\b(?:19|20)\d{2}\b", " ", value)
+    value = re.sub(r"\b(?:360p|480p|540p|720p|1080p|1440p|2160p|4k|web.?dl|webrip|bluray|brrip|hdrip|mkv|mp4|aac|hevc|x264|x265|hindi|tamil|telugu|malayalam|kannada|english|dubbed|esub)\b", " ", value)
+    value = re.sub(r"^\s*@?[\w.]+\s+ofcl\s*[-–—:]?\s*", " ", value)
     value = re.sub(r"[^a-z0-9]+", " ", value)
     return " ".join(value.split())
 
@@ -122,7 +122,10 @@ async def notify_request_callback(client, query):
         return await query.answer("Please open the bot in private chat first.", show_alert=True)
     if not await is_notify_enabled():
         return await query.answer("Notify Me is currently turned off.", show_alert=True)
-    title = query.data.split(":", 1)[1].strip()
+    original = getattr(query.message, "reply_to_message", None)
+    title = (getattr(original, "text", None) or getattr(original, "caption", None) or "").strip()
+    if not title:
+        return await query.answer("Please search for the title again and press Notify Me.", show_alert=True)
     result = await add_request(title, from_user.id, from_user.first_name)
     messages = {
         "saved": "🔔 I'll notify you when this title is added!",
