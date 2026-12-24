@@ -890,7 +890,7 @@ async def start(client, message):
                     message.from_user.id,
                     filesarr,
                     reply_to_msg=filesarr[-1],
-                    done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ғɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇssғᴜʟʟʏ !\\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
+                    done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ғɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇssғᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
                 )
 
             if quota_applies:
@@ -1181,8 +1181,8 @@ async def smart_search_panel(client, message):
         )
     ]])
     await message.reply_text(
-        "<b>SMART SEARCH V2 CONTROL</b>\\n\\n"
-        f"Status: <b>{status}</b>\\n"
+        "<b>SMART SEARCH V2 CONTROL</b>\n\n"
+        f"Status: <b>{status}</b>\n"
         "Toggle Smart Search without restarting the bot.",
         reply_markup=markup,
         parse_mode=enums.ParseMode.HTML,
@@ -1202,8 +1202,8 @@ async def smart_search_toggle_callback(client, query):
             )
         ]])
         await query.message.edit_text(
-            "<b>SMART SEARCH V2 CONTROL</b>\\n\\n"
-            f"Status: <b>{status}</b>\\n"
+            "<b>SMART SEARCH V2 CONTROL</b>\n\n"
+            f"Status: <b>{status}</b>\n"
             "Setting saved. It applies to new searches immediately.",
             reply_markup=markup,
             parse_mode=enums.ParseMode.HTML,
