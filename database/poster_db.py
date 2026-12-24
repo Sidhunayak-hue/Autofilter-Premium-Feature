@@ -100,7 +100,11 @@ async def find_poster_record(query: str):
     filter_query = {"title_key": title_key}
     if year:
         filter_query["year"] = year
-    sort_order = [("updated_at", -1)] if year else [("year", -1), ("updated_at", -1)]
+    # The newest channel upload must win when several posters share a title.
+    # If a year is supplied, the filter already constrains the candidate set;
+    # when it is omitted, do not let the numerically newest release year
+    # override the actual latest upload.
+    sort_order = [("updated_at", -1), ("message_id", -1)]
     record = await POSTERS.find_one(filter_query, sort=sort_order)
 
     # A short title/acronym such as KGF should also match a longer indexed
