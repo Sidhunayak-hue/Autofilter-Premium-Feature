@@ -4347,7 +4347,7 @@ async def advantage_spell_chok(client, message):
         k = await message.reply_photo(
             photo=NO_RESULTS_IMAGE,
             caption=NO_RESULTS_TEXT,
-            reply_markup=build_no_results_keyboard(search),
+            reply_markup=await build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
         asyncio.create_task(_delete_pair(k, message, 60))
