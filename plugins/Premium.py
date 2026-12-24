@@ -2690,6 +2690,323 @@ async def _get_reqst_invite_link(client: Client) -> str | None:
     return globals().get("GRP_LNK") or globals().get("UPDATE_CHNL_LNK")
 
 
+
+
+# =========================================================
+# ADMIN BULK DATABASE DELETION
+# Usage: /delete <movie or series title>
+# =========================================================
+DELETE_PICKERS = {}
+DELETE_PICKER_PAGE_SIZE = 8
+DELETE_PICKER_TTL = 30 * 60
+
+
+def _delete_picker_markup(token: str, state: dict):
+    files = state["files"]
+    selected = state["selected"]
+    page = state["page"]
+    total_pages = max(1, math.ceil(len(files) / DELETE_PICKER_PAGE_SIZE))
+    start = page * DELETE_PICKER_PAGE_SIZE
+    end = min(start + DELETE_PICKER_PAGE_SIZE, len(files))
+    buttons = []
+
+    for index in range(start, end):
+        name = files[index]["file_name"]
+        label = re.sub(r"\s+", " ", str(name or "Unnamed file")).strip()
+        if len(label) > 48:
+            label = label[:45] + "..."
+        prefix = "☑" if index in selected else "▫️"
+        buttons.append([
+            InlineKeyboardButton(
+                f"{prefix} {label}",
+                callback_data=f"mdtoggle#{token}#{index}"
+            )
+        ])
+
+    all_selected = len(selected) == len(files)
+    buttons.append([
+        InlineKeyboardButton(
+            "☐ Clear Selection" if all_selected else "☑ Select All",
+            callback_data=f"mdall#{token}"
+        )
+    ])
+
+    navigation = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"mdpage#{token}#{page-1}"))
+    navigation.append(InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="mdnoop"))
+    if page + 1 < total_pages:
+        navigation.append(InlineKeyboardButton("Next ➡️", callback_data=f"mdpage#{token}#{page+1}"))
+    if navigation:
+        buttons.append(navigation)
+
+    buttons.append([
+        InlineKeyboardButton(
+            f"🗑️ Delete Selected ({len(selected)})",
+            callback_data=f"mdreview#{token}"
+        ),
+        InlineKeyboardButton("✖️ Cancel", callback_data=f"mdcancel#{token}")
+    ])
+    return InlineKeyboardMarkup(buttons)
+
+
+def _delete_picker_text(query_text: str, state: dict) -> str:
+    total = len(state["files"])
+    selected = len(state["selected"])
+    page = state["page"] + 1
+    pages = max(1, math.ceil(total / DELETE_PICKER_PAGE_SIZE))
+    return (
+        "🗑️ <b>Database File Manager</b>\\n\\n"
+        f"🔎 Search: <b>{_esc(query_text)}</b>\\n"
+        f"📁 Matching files: <b>{total}</b>\\n"
+        f"☑️ Selected: <b>{selected}</b>\\n"
+        f"📄 Page: <b>{page}/{pages}</b>\\n\\n"
+        "Tap each file to select or unselect it, then press <b>Delete Selected</b>."
+    )
+
+
+def _get_delete_picker(token: str, user_id: int):
+    state = DELETE_PICKERS.get(token)
+    if not state or state.get("user_id") != int(user_id):
+        return None
+    created = state.get("created_at")
+    if created and (datetime.now(timezone.utc) - created).total_seconds() > DELETE_PICKER_TTL:
+        DELETE_PICKERS.pop(token, None)
+        return None
+    return state
+
+
+@Client.on_message(filters.command("delete"), group=-1)
+async def start_bulk_delete(client: Client, message):
+    user = message.from_user
+    if not user or not _is_admin(user.id):
+        return await message.reply_text("⛔ You are not authorized to use this command.")
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        return await message.reply_text(
+            "Usage: <code>/delete Movie Name</code>\\n"
+            "Example: <code>/delete Avatar</code>",
+            parse_mode=enums.ParseMode.HTML
+        )
+
+    keyword = parts[1].strip()
+    status = await message.reply_text(
+        f"🔎 Searching the database for <b>{_esc(keyword)}</b>...",
+        parse_mode=enums.ParseMode.HTML
+    )
+    try:
+        matches, _ = await get_bad_files(keyword)
+        unique = {}
+        for file in matches:
+            file_id = getattr(file, "file_id", None)
+            if not file_id:
+                file_id = getattr(file, "pk", None)
+            if not file_id:
+                continue
+            unique[str(file_id)] = {
+                "file_id": str(file_id),
+                "file_name": getattr(file, "file_name", None) or "Unnamed file"
+            }
+
+        files = list(unique.values())
+        if not files:
+            return await status.edit_text(
+                f"❗ No database files found for <b>{_esc(keyword)}</b>.",
+                parse_mode=enums.ParseMode.HTML
+            )
+
+        token = uuid.uuid4().hex[:10]
+        state = {
+            "user_id": int(user.id),
+            "query": keyword,
+            "files": files,
+            "selected": set(),
+            "page": 0,
+            "created_at": datetime.now(timezone.utc)
+        }
+        DELETE_PICKERS[token] = state
+        await status.edit_text(
+            _delete_picker_text(keyword, state),
+            reply_markup=_delete_picker_markup(token, state),
+            parse_mode=enums.ParseMode.HTML
+        )
+    except Exception as e:
+        logger.exception("Bulk delete search failed")
+        await status.edit_text(f"❌ Could not search database: <code>{_esc(e)}</code>",
+                               parse_mode=enums.ParseMode.HTML)
+
+
+@Client.on_callback_query(filters.regex(r"^mdtoggle#"), group=-1)
+async def bulk_delete_toggle(client: Client, query: CallbackQuery):
+    try:
+        _, token, index_text = query.data.split("#", 2)
+        state = _get_delete_picker(token, query.from_user.id)
+        if not state:
+            return await query.answer("This deletion session expired or belongs to another admin.", show_alert=True)
+        index = int(index_text)
+        if index < 0 or index >= len(state["files"]):
+            return await query.answer("Invalid file selection.", show_alert=True)
+        if index in state["selected"]:
+            state["selected"].remove(index)
+        else:
+            state["selected"].add(index)
+        await query.message.edit_text(
+            _delete_picker_text(state["query"], state),
+            reply_markup=_delete_picker_markup(token, state),
+            parse_mode=enums.ParseMode.HTML
+        )
+        await query.answer()
+    except Exception:
+        logger.exception("Bulk delete selection toggle failed")
+        await query.answer("Could not update selection.", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^mdall#"), group=-1)
+async def bulk_delete_select_all(client: Client, query: CallbackQuery):
+    token = query.data.split("#", 1)[1]
+    state = _get_delete_picker(token, query.from_user.id)
+    if not state:
+        return await query.answer("This deletion session expired or belongs to another admin.", show_alert=True)
+    if len(state["selected"]) == len(state["files"]):
+        state["selected"].clear()
+    else:
+        state["selected"] = set(range(len(state["files"])))
+    await query.message.edit_text(
+        _delete_picker_text(state["query"], state),
+        reply_markup=_delete_picker_markup(token, state),
+        parse_mode=enums.ParseMode.HTML
+    )
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^mdpage#"), group=-1)
+async def bulk_delete_page(client: Client, query: CallbackQuery):
+    try:
+        _, token, page_text = query.data.split("#", 2)
+        state = _get_delete_picker(token, query.from_user.id)
+        if not state:
+            return await query.answer("This deletion session expired or belongs to another admin.", show_alert=True)
+        total_pages = max(1, math.ceil(len(state["files"]) / DELETE_PICKER_PAGE_SIZE))
+        state["page"] = max(0, min(int(page_text), total_pages - 1))
+        await query.message.edit_text(
+            _delete_picker_text(state["query"], state),
+            reply_markup=_delete_picker_markup(token, state),
+            parse_mode=enums.ParseMode.HTML
+        )
+        await query.answer()
+    except Exception:
+        logger.exception("Bulk delete pagination failed")
+        await query.answer("Could not change page.", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^mdreview#"), group=-1)
+async def bulk_delete_review(client: Client, query: CallbackQuery):
+    token = query.data.split("#", 1)[1]
+    state = _get_delete_picker(token, query.from_user.id)
+    if not state:
+        return await query.answer("This deletion session expired or belongs to another admin.", show_alert=True)
+    if not state["selected"]:
+        return await query.answer("Select at least one file first.", show_alert=True)
+
+    selected_files = [state["files"][i] for i in sorted(state["selected"])]
+    preview = "\n".join(f"• {_esc(item['file_name'])}" for item in selected_files[:15])
+    if len(selected_files) > 15:
+        preview += f"\n• ...and {len(selected_files) - 15} more"
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Confirm Delete", callback_data=f"mdconfirm#{token}"),
+            InlineKeyboardButton("↩️ Back", callback_data=f"mdback#{token}")
+        ],
+        [InlineKeyboardButton("✖️ Cancel", callback_data=f"mdcancel#{token}")]
+    ])
+    await query.message.edit_text(
+        "⚠️ <b>Confirm Database Deletion</b>\n\n"
+        f"You are about to delete <b>{len(selected_files)}</b> selected file record(s):\n\n"
+        f"{preview}\n\n"
+        "<i>This removes database entries only. It does not delete the original Telegram channel messages.</i>",
+        reply_markup=keyboard,
+        parse_mode=enums.ParseMode.HTML
+    )
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^mdback#"), group=-1)
+async def bulk_delete_back(client: Client, query: CallbackQuery):
+    token = query.data.split("#", 1)[1]
+    state = _get_delete_picker(token, query.from_user.id)
+    if not state:
+        return await query.answer("This deletion session expired or belongs to another admin.", show_alert=True)
+    await query.message.edit_text(
+        _delete_picker_text(state["query"], state),
+        reply_markup=_delete_picker_markup(token, state),
+        parse_mode=enums.ParseMode.HTML
+    )
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^mdconfirm#"), group=-1)
+async def bulk_delete_confirm(client: Client, query: CallbackQuery):
+    token = query.data.split("#", 1)[1]
+    state = _get_delete_picker(token, query.from_user.id)
+    if not state:
+        return await query.answer("This deletion session expired or belongs to another admin.", show_alert=True)
+    if not state["selected"]:
+        return await query.answer("No files are selected.", show_alert=True)
+
+    chosen = [state["files"][i] for i in sorted(state["selected"])]
+    await query.answer("Deleting selected database entries...")
+    await query.message.edit_text(
+        f"⏳ Deleting <b>{len(chosen)}</b> selected file record(s)...",
+        parse_mode=enums.ParseMode.HTML
+    )
+    deleted = 0
+    failed = 0
+    async with lock:
+        for item in chosen:
+            file_id = item["file_id"]
+            try:
+                result = await Media.collection.delete_one({"_id": file_id})
+                removed = result.deleted_count
+                if MULTIPLE_DB:
+                    result2 = await Media2.collection.delete_one({"_id": file_id})
+                    removed += result2.deleted_count
+                if removed:
+                    deleted += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+                logger.exception("Bulk deletion failed for file id %s", file_id)
+
+    DELETE_PICKERS.pop(token, None)
+    await query.message.edit_text(
+        "✅ <b>Deletion Completed</b>\n\n"
+        f"🗑️ Selected: <b>{len(chosen)}</b>\n"
+        f"✅ Removed: <b>{deleted}</b>\n"
+        f"⚠️ Not removed / errors: <b>{failed}</b>\n\n"
+        "<i>Only database records were removed; Telegram channel messages remain untouched.</i>",
+        parse_mode=enums.ParseMode.HTML
+    )
+
+
+@Client.on_callback_query(filters.regex(r"^mdcancel#"), group=-1)
+async def bulk_delete_cancel(client: Client, query: CallbackQuery):
+    token = query.data.split("#", 1)[1]
+    state = _get_delete_picker(token, query.from_user.id)
+    if not state:
+        return await query.answer("This deletion session expired or belongs to another admin.", show_alert=True)
+    DELETE_PICKERS.pop(token, None)
+    await query.message.edit_text("❎ <b>Deletion cancelled. No database files were removed.</b>",
+                                  parse_mode=enums.ParseMode.HTML)
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^mdnoop$"), group=-1)
+async def bulk_delete_noop(client: Client, query: CallbackQuery):
+    await query.answer()
+
+
 @Client.on_callback_query(filters.regex(r"^(?!index#)"))
 async def cb_handler(client: Client, query: CallbackQuery):
     DreamxData = query.data
