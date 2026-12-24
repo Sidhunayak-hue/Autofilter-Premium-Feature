@@ -3,6 +3,7 @@ import re
 import uuid
 from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.enums import ButtonStyle
 from info import ADMINS
 from database.users_chats_db import db
 
@@ -128,7 +129,7 @@ async def create_notify_button(query_text):
         "query": str(query_text or "").strip()[:150],
         "created_at": __import__("datetime").datetime.utcnow(),
     })
-    return InlineKeyboardButton("🔔 Notify Me", callback_data=f"notifyreq:{token}")
+    return InlineKeyboardButton("🔔 Tell Me When It’s Uploaded", callback_data=f"notifyreq:{token}", style=ButtonStyle.PRIMARY)
 
 
 @Client.on_callback_query(filters.regex(r"^notifyreq:[a-f0-9]{20}$"), group=-1000)
@@ -146,8 +147,8 @@ async def notify_request_callback(client, query):
         return await query.answer("This search button has expired. Please search again.", show_alert=True)
     result = await add_request(title, from_user.id, from_user.first_name)
     messages = {
-        "saved": "🔔 I'll notify you when this title is added!",
-        "exists": "You're already on the notification list for this title.",
+        "saved": "🔔 I’ll tell you when this title is uploaded!",
+        "exists": "You’re already set to be notified when this title is uploaded.",
         "disabled": "Notify Me is currently turned off.",
         "invalid": "I couldn't read that title.",
     }
