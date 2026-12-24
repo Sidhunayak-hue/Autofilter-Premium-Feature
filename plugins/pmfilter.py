@@ -1121,7 +1121,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     return True
 
 
-def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
+async def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
     google = quote_plus((query_text or "").strip())
     buttons = [[
         _colored_button(
@@ -1143,6 +1143,12 @@ def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
                 url=admin_url,
             )
         )
+    try:
+        from plugins.notify_me import is_notify_enabled, notify_button
+        if await is_notify_enabled():
+            buttons.append([notify_button(query_text)])
+    except Exception:
+        logger.exception("Could not build Notify Me button")
     return InlineKeyboardMarkup(buttons)
 
 
@@ -3843,7 +3849,7 @@ async def auto_filter(
                 await message.reply_photo(
                     photo=NO_RESULTS_IMAGE,
                     caption=NO_RESULTS_TEXT,
-                    reply_markup=build_no_results_keyboard(search),
+                    reply_markup=await build_no_results_keyboard(search),
                     parse_mode=enums.ParseMode.HTML,
                 )
                 return
@@ -3978,7 +3984,7 @@ async def advantage_spell_chok(client, message):
         k = await message.reply_photo(
             photo=NO_RESULTS_IMAGE,
             caption=NO_RESULTS_TEXT,
-            reply_markup=build_no_results_keyboard(search),
+            reply_markup=await build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
         asyncio.create_task(_delete_pair(k, message, 60))
@@ -3987,7 +3993,7 @@ async def advantage_spell_chok(client, message):
         k = await message.reply_photo(
             photo=NO_RESULTS_IMAGE,
             caption=NO_RESULTS_TEXT,
-            reply_markup=build_no_results_keyboard(search),
+            reply_markup=await build_no_results_keyboard(search),
             parse_mode=enums.ParseMode.HTML,
         )
         asyncio.create_task(_delete_pair(k, message, 60))

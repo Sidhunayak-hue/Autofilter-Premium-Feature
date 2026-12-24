@@ -228,11 +228,18 @@ async def run_index_job(
         async def save_one(payload, message_id):
             async with save_semaphore:
                 try:
-                    return await save_file(
+                    outcome = await save_file(
                         payload,
                         source_chat_id=chat_id,
                         source_message_id=message_id
                     )
+                    if outcome[0]:
+                        try:
+                            from plugins.notify_me import notify_matching_requests
+                            await notify_matching_requests(bot_client, payload.file_name)
+                        except Exception:
+                            logger.exception("Notify Me processing failed during bulk indexing")
+                    return outcome
                 except Exception:
                     logger.exception("Failed indexing message %s", message_id)
                     return False, 3
