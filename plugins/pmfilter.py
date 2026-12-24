@@ -605,8 +605,8 @@ def parse_file_entry(file) -> dict:
     # Prefer the caption when it carries the actual episode/title metadata
     # but the Telegram file_name is generic (for example video_123.mkv).
     episode_marker = re.compile(
-        r"(?<![A-Z0-9])S\\s*0*\\d{1,2}\\s*[-._ ]?\\s*E(?:P|PISODE)?\\s*\\d{1,3}\\b|"
-        r"\\bSeason\\s*0*\\d{1,2}\\b",
+        r"(?<![A-Z0-9])S\s*0*\d{1,2}\s*[-._ ]?\s*E(?:P|PISODE)?\s*\d{1,3}\b|"
+        r"\bSeason\s*0*\d{1,2}\b",
         re.IGNORECASE,
     )
     name_has_episode = bool(episode_marker.search(clean_name))
