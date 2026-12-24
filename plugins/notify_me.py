@@ -131,7 +131,7 @@ async def create_notify_button(query_text):
     return InlineKeyboardButton("🔔 Notify Me", callback_data=f"notifyreq:{token}")
 
 
-@Client.on_callback_query(filters.regex(r"^notifyreq:[a-f0-9]{20}$"), group=90)
+@Client.on_callback_query(filters.regex(r"^notifyreq:[a-f0-9]{20}$"), group=-1000)
 async def notify_request_callback(client, query):
     from_user = query.from_user
     if not from_user:
@@ -156,8 +156,9 @@ async def notify_request_callback(client, query):
     await query.answer(messages.get(result, "Could not save your request. Please try again."), show_alert=result not in {"saved", "exists"})
 
 
-@Client.on_message(filters.command("notifysettings") & filters.private, group=90)
+@Client.on_message(filters.command("notifysettings") & filters.private, group=-1000)
 async def notify_settings_command(client, message):
+    logger.info("Notify settings command received from user_id=%s", message.from_user.id if message.from_user else 0)
     user_id = message.from_user.id if message.from_user else 0
     if not _admin(user_id):
         logger.warning("Notify settings denied for user_id=%s; check ADMINS environment variable", user_id)
@@ -175,7 +176,7 @@ async def notify_settings_command(client, message):
     )
 
 
-@Client.on_callback_query(filters.regex(r"^notifyswitch:"), group=90)
+@Client.on_callback_query(filters.regex(r"^notifyswitch:"), group=-1000)
 async def notify_switch_callback(client, query):
     user_id = query.from_user.id if query.from_user else 0
     if not _admin(user_id):
