@@ -4488,7 +4488,12 @@ async def spelling_suggestion_callback(client, query):
             cache_key=None,
         )
         if not files:
-            return await query.answer("No files found for that title.", show_alert=True)
+            try:
+                await query.message.edit_text("❗ No files found for the suggested title. Please try another spelling.")
+            except Exception:
+                pass
+            SPELL_SUGGESTIONS.pop(token, None)
+            return
         try:
             await query.message.delete()
         except Exception:
