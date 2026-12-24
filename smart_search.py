@@ -28,10 +28,10 @@ LANGUAGES = {
     "japanese": "japanese", "jpn": "japanese",
 }
 QUALITY_RE = re.compile(r"(?<![a-z0-9])(360p|480p|540p|720p|1080p|1440p|2160p|4k)(?![a-z0-9])", re.I)
-SEASON_RE = re.compile(r"(?<![a-z0-9])(?:season\\s*0*(\\d{1,2})|s\\s*0*(\\d{1,2})(?:\\s*[-._ ]?\\s*e(?:p|pisode)?\\s*0*(\\d{1,3}))?)(?![a-z0-9])", re.I)
-EPISODE_RE = re.compile(r"(?<![a-z0-9])(?:episode|ep)\\s*0*(\\d{1,3})(?![a-z0-9])", re.I)
-YEAR_RE = re.compile(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)")
-FILLER_RE = re.compile(r"\\b(?:please|pls|plz|find|search|show|give|send|want|need|movie|movies|film|films|series|webseries|web\\s+series|tv\\s+show|download|files?|link|available|in|with|for|the|a|an)\\b", re.I)
+SEASON_RE = re.compile(r"(?<![a-z0-9])(?:season\s*0*(\d{1,2})|s\s*0*(\d{1,2})(?:\s*[-._ ]?\s*e(?:p|pisode)?\s*0*(\d{1,3}))?)(?![a-z0-9])", re.I)
+EPISODE_RE = re.compile(r"(?<![a-z0-9])(?:episode|ep)\s*0*(\d{1,3})(?![a-z0-9])", re.I)
+YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+FILLER_RE = re.compile(r"\b(?:please|pls|plz|find|search|show|give|send|want|need|movie|movies|film|films|series|webseries|web\s+series|tv\s+show|download|files?|link|available|in|with|for|the|a|an)\b", re.I)
 
 
 async def get_smart_search_enabled():
@@ -62,7 +62,7 @@ async def set_smart_search_enabled(enabled: bool):
 
 def parse_smart_query(raw_query: str) -> dict:
     """Extract title + optional season/episode/year/language/quality/type."""
-    text = re.sub(r"@\\w+|https?://\\S+|www\\.\\S+", " ", str(raw_query or "")).strip()
+    text = re.sub(r"@\w+|https?://\S+|www\.\S+", " ", str(raw_query or "")).strip()
     intent = {
         "title": "",
         "season": None,
@@ -119,7 +119,7 @@ def parse_smart_query(raw_query: str) -> dict:
     # arbitrary gaps between title tokens.
     title = FILLER_RE.sub(" ", " ".join(words))
     title = re.sub(r"[^a-z0-9]+", " ", title)
-    intent["title"] = re.sub(r"\\s+", " ", title).strip()
+    intent["title"] = re.sub(r"\s+", " ", title).strip()
     query = intent["title"]
     if intent["year"]:
         query = f"{query} {intent['year']}".strip()
