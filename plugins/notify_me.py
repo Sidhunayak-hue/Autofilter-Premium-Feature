@@ -158,22 +158,37 @@ async def notify_request_callback(client, query):
 
 @Client.on_message(filters.command("notifysettings") & filters.private, group=-1000)
 async def notify_settings_command(client, message):
-    logger.info("Notify settings command received from user_id=%s", message.from_user.id if message.from_user else 0)
     user_id = message.from_user.id if message.from_user else 0
-    if not _admin(user_id):
-        logger.warning("Notify settings denied for user_id=%s; check ADMINS environment variable", user_id)
-        return await message.reply_text("⛔ This command is available to bot admins only. Please check that your Telegram user ID is included in the Render ADMINS environment variable.")
-    enabled = await is_notify_enabled()
-    await message.reply_text(
-        "<b>🔔 NOTIFY ME CONTROL</b>\n\n"
-        f"Status: <b>{'ON 🟢' if enabled else 'OFF 🔴'}</b>\n"
-        "Control automatic notifications when requested titles are indexed.",
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🟢 Turn ON", callback_data="notifyswitch:on"),
-            InlineKeyboardButton("🔴 Turn OFF", callback_data="notifyswitch:off"),
-        ]]),
-        parse_mode="html",
-    )
+    logger.info("Notify settings command received: user_id=%s chat_id=%s", user_id, message.chat.id)
+
+    # Reply before touching MongoDB so the command never appears to silently fail.
+    status_message = await message.reply_text("⏳ Checking Notify Me settings...")
+    try:
+        if not _admin(user_id):
+            logger.warning("Notify settings denied for user_id=%s; check Render ADMINS", user_id)
+            return await status_message.edit_text(
+                "⛔ Admin access required. Your Telegram ID is not listed in the bot's ADMINS configuration."
+            )
+
+        enabled = await is_notify_enabled()
+        await status_message.edit_text(
+            "<b>🔔 NOTIFY ME CONTROL</b>\\n\\n"
+            f"Status: <b>{'ON 🟢' if enabled else 'OFF 🔴'}</b>\\n"
+            "Control automatic notifications when requested titles are indexed.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🟢 Turn ON", callback_data="notifyswitch:on"),
+                InlineKeyboardButton("🔴 Turn OFF", callback_data="notifyswitch:off"),
+            ]]),
+            parse_mode="html",
+        )
+    except Exception:
+        logger.exception("Notify settings command failed for user_id=%s", user_id)
+        try:
+            await status_message.edit_text(
+                "⚠️ Couldn't load Notify Me settings. The command reached the bot, but an internal error occurred. Check Render logs."
+            )
+        except Exception:
+            logger.exception("Could not send Notify settings error reply")
 
 
 @Client.on_callback_query(filters.regex(r"^notifyswitch:"), group=-1000)
