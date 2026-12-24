@@ -19,6 +19,7 @@ from pyrogram.errors import FloodWait, ChatAdminRequired, UserNotParticipant, Me
 from database.ia_filterdb import Media, Media2, get_file_details, unpack_new_file_id, get_bad_files
 from database.users_chats_db import db
 from info import *
+from smart_search import get_smart_search_enabled, set_smart_search_enabled
 from utils import get_settings, save_group_settings, is_subscribed, is_req_subscribed, get_size, get_shortlink, is_check_admin, temp, get_readable_time, get_time, generate_settings_text, log_error, clean_filename
 import time
 import aiohttp
@@ -1168,3 +1169,47 @@ async def save_template(client, message):
     await message.reply(
         f"✅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴜᴘᴅᴀᴛᴇᴅ ᴛᴇᴍᴘʟᴀᴛᴇ ꜰᴏʀ <code>{title}</code> ᴛᴏ:\n\n{template}"
     )
+
+@Client.on_message(filters.command("smartsearch") & filters.user(ADMINS))
+async def smart_search_panel(client, message):
+    enabled = await get_smart_search_enabled()
+    status = "ON ✓" if enabled else "OFF ✗"
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton(
+            text=("🟢 Smart Search: ON" if enabled else "🔴 Smart Search: OFF"),
+            callback_data="smartsearch_toggle"
+        )
+    ]])
+    await message.reply_text(
+        "<b>SMART SEARCH V2 CONTROL</b>\\n\\n"
+        f"Status: <b>{status}</b>\\n"
+        "Toggle Smart Search without restarting the bot.",
+        reply_markup=markup,
+        parse_mode=enums.ParseMode.HTML,
+    )
+
+
+@Client.on_callback_query(filters.regex(r"^smartsearch_toggle$") & filters.user(ADMINS))
+async def smart_search_toggle_callback(client, query):
+    try:
+        enabled = not await get_smart_search_enabled()
+        await set_smart_search_enabled(enabled)
+        status = "ON ✓" if enabled else "OFF ✗"
+        markup = InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                text=("🟢 Smart Search: ON" if enabled else "🔴 Smart Search: OFF"),
+                callback_data="smartsearch_toggle"
+            )
+        ]])
+        await query.message.edit_text(
+            "<b>SMART SEARCH V2 CONTROL</b>\\n\\n"
+            f"Status: <b>{status}</b>\\n"
+            "Setting saved. It applies to new searches immediately.",
+            reply_markup=markup,
+            parse_mode=enums.ParseMode.HTML,
+        )
+        await query.answer(f"Smart Search {status}")
+    except Exception:
+        logger.exception("Smart Search toggle failed")
+        await query.answer("Could not update Smart Search. Check database connection.", show_alert=True)
+
