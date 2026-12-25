@@ -704,8 +704,10 @@ async def start(client, message):
     if len(message.command) == 2 and message.command[1].startswith('getfile'):
         movies = message.command[1].split("-", 1)[1] 
         movie = movies.replace('-',' ')
-        message.text = movie 
-        await auto_filter(client, message) 
+        message.text = movie
+        # Exact SxxEyy deep links must filter episode and requested language
+        # before any broad season/quality results can be displayed.
+        await auto_filter(client, message, deep_link=True)
         return
     
     data = message.command[1]
