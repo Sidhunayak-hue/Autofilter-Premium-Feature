@@ -1241,11 +1241,15 @@ async def send_no_files_log(client, message, query_text: str):
         text = (
             f"#No Files Found for this request,\n\n"
             f"id : {user_id}\n"
-            f"Name : {user_name}\n\n"
-            f"Message : {safe_query}\n\n"
+            f"Name : {html.escape(user_name)}\n\n"
+            f"Message : <code>{html.escape(safe_query)}</code>\n\n"
             f"ignore if spelling is wrong"
         )
-        await client.send_message(chat_id=int(log_chat), text=text)
+        await client.send_message(
+            chat_id=int(log_chat),
+            text=text,
+            parse_mode=enums.ParseMode.HTML,
+        )
     except Exception as e:
         logger.exception("Failed to send no-files log: %s", e)
 
