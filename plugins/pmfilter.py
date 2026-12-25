@@ -1120,7 +1120,7 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         # so it can present the available seasons instead of jumping straight into one season.
         year_suffix = f" {best_entry.get('year')}" if best_entry.get("year") else ""
         file_query = f"{title}{year_suffix}"
-        payload_query = re.sub(r"\s+", "-", str(file_query).strip())
+        payload_query = re.sub(r"[^A-Za-z0-9]+", "-", str(message.text or file_query).strip())[:60].strip("-")
         get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
         poster_caption = build_autopost_caption(
             is_series=is_series,
@@ -3994,7 +3994,7 @@ async def auto_filter(
             season_number = best_entry.get("season")
             is_series = best_entry.get("type") == "series" or season_number is not None
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
-            payload_query = re.sub(r"\s+", "-", str(search).strip())[:50].strip("-")
+            payload_query = re.sub(r"[^A-Za-z0-9]+", "-", str(message.text or search).strip())[:60].strip("-")
             get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
             source_files = base_pool_files or files
             qualities = [_extract_quality_from_file(f) for f in source_files]
