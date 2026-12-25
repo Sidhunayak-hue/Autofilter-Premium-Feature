@@ -4025,30 +4025,43 @@ async def auto_filter(
                         settings = {}
 
                     cache_key = f"{key}:{search}"
-                    files, offset, total_results = await get_ordered_page_files(
-                        message.chat.id,
-                        search,
-                        offset=0,
-                        settings=settings,
-                        cache_key=cache_key,
-                    )
 
                     if deep_link_quality:
+                        # The Get Files deep link carries the selected quality.
+                        # Restore season + quality BEFORE fetching the filtered pool;
+                        # otherwise the first filtered fetch runs with an empty state
+                        # and can mix seasons or lose the selected filter on pagination.
                         selected_deep_quality = str(deep_link_quality).lower().strip()
-                        files, offset, total_results = await get_combined_filtered_page_files(
-                            message.chat.id,
-                            search,
-                            quality=selected_deep_quality,
-                            lang_code=None,
-                            offset=0,
-                            settings=settings,
-                            key=key,
+                        season_match = re.search(r"\\bS\\s*0*(\\d{1,2})\\b", search, re.IGNORECASE)
+                        deep_season = int(season_match.group(1)) if season_match else None
+                        _set_active_filter_state(key, {
+                            "quality": selected_deep_quality,
+                            "language": None,
+                            "locked_quality": selected_deep_quality,
+                            "season": deep_season,
+                        })
+
+                        # Prime the full candidate cache, then apply strict season
+                        # and exact quality filtering before the first page is built.
+                        await get_ordered_page_files(
+                            message.chat.id, search, offset=0, settings=settings,
+                            cache_key=cache_key,
                         )
-                        logger.info(
-                            "GETFILE deep-link quality filter: chat=%s query=%r quality=%s matched=%s",
-                            message.chat.id, search, selected_deep_quality, total_results,
+                        files, offset, total_results = await get_combined_filtered_page_files(
+                            message.chat.id, search, quality=selected_deep_quality,
+                            lang_code=None, offset=0, settings=settings, key=key,
+                        )
+                        logger.warning(
+                            "GETFILE quality result: chat=%s query=%r season=%s quality=%s matched=%s",
+                            message.chat.id, search, deep_season,
+                            selected_deep_quality, total_results,
                         )
                         initial_quality = selected_deep_quality
+                    else:
+                        files, offset, total_results = await get_ordered_page_files(
+                            message.chat.id, search, offset=0, settings=settings,
+                            cache_key=cache_key,
+                        )
 
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
