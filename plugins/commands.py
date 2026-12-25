@@ -702,12 +702,18 @@ async def start(client, message):
         return  
     
     if len(message.command) == 2 and message.command[1].startswith('getfile'):
-        movies = message.command[1].split("-", 1)[1] 
-        movie = movies.replace('-',' ')
+        movies = message.command[1].split("-", 1)[1]
+        quality_match = re.search(r"-q(360p|480p|540p|720p|1080p|1440p|2160p|4k)$", movies, re.IGNORECASE)
+        deep_link_quality = quality_match.group(1).lower() if quality_match else None
+        if quality_match:
+            movies = movies[:quality_match.start()]
+        movie = movies.replace('-', ' ')
         message.text = movie
         # Exact SxxEyy deep links must filter episode and requested language
         # before any broad season/quality results can be displayed.
-        await auto_filter(client, message, deep_link=True)
+        await auto_filter(
+            client, message, deep_link=True, deep_link_quality=deep_link_quality
+        )
         return
     
     data = message.command[1]
