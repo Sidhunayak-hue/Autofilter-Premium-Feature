@@ -1208,21 +1208,10 @@ async def send_no_files_log(client, message, query_text: str):
             f"Message : <code>{html.escape(safe_query)}</code>\n\n"
             f"ignore if spelling is wrong"
         )
-        copy_markup = None
-        if safe_query:
-            # Telegram's native copy_text button copies the exact search query.
-            copy_markup = InlineKeyboardMarkup([[
-                InlineKeyboardButton(
-                    "📋 Copy Title",
-                    copy_text=safe_query[:256],
-                )
-            ]])
-
         await client.send_message(
             chat_id=int(log_chat),
             text=text,
             parse_mode=enums.ParseMode.HTML,
-            reply_markup=copy_markup,
         )
     except Exception as e:
         logger.exception("Failed to send no-files log: %s", e)
