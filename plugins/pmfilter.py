@@ -3783,35 +3783,35 @@ def _parse_deep_link_request(raw_text: str) -> dict | None:
     """Parse an exact series request embedded in a Get Files deep link."""
     text = re.sub(r"[-_]+", " ", str(raw_text or "")).strip()
     ep_match = re.search(
-        r"(?<![A-Z0-9])S\\s*0*(\\d{1,2})\\s*[-._ ]?\\s*E(?:P|PISODE)?\\s*0*(\\d{1,3})\\b",
+        r"(?<![A-Z0-9])S\s*0*(\d{1,2})\s*[-._ ]?\s*E(?:P|PISODE)?\s*0*(\d{1,3})\b",
         text, re.IGNORECASE,
     )
     if not ep_match:
         ep_match = re.search(
-            r"\\bSeason\\s*0*(\\d{1,2})\\s+Episode\\s*0*(\\d{1,3})\\b",
+            r"\bSeason\s*0*(\d{1,2})\s+Episode\s*0*(\d{1,3})\b",
             text, re.IGNORECASE,
         )
     if not ep_match:
         return None
 
     season, episode = int(ep_match.group(1)), int(ep_match.group(2))
-    year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", text)
+    year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)
     year = year_match.group(1) if year_match else ""
 
     language = None
     for canonical in ("telugu", "tamil", "hindi", "english", "malayalam", "kannada",
                       "bengali", "marathi", "punjabi", "gujarati", "korean", "japanese"):
-        if re.search(rf"\\b{canonical}\\b", text, re.IGNORECASE):
+        if re.search(rf"\b{canonical}\b", text, re.IGNORECASE):
             language = canonical
             break
 
     title = text[:ep_match.start()] + " " + text[ep_match.end():]
-    title = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", title)
+    title = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", title)
     if language:
-        title = re.sub(rf"\\b{re.escape(language)}\\b", " ", title, flags=re.IGNORECASE)
+        title = re.sub(rf"\b{re.escape(language)}\b", " ", title, flags=re.IGNORECASE)
     title = QUALITY_EXTRACT_RE.sub(" ", title)
-    title = re.sub(r"\\b(?:need|please|send|give|want|movie|series|files?|download|link)\\b", " ", title, flags=re.IGNORECASE)
-    title = re.sub(r"\\s+", " ", title).strip(" -_")
+    title = re.sub(r"\b(?:need|please|send|give|want|movie|series|files?|download|link)\b", " ", title, flags=re.IGNORECASE)
+    title = re.sub(r"\s+", " ", title).strip(" -_")
     if not title:
         return None
     return {"title": title, "year": year, "season": season, "episode": episode, "language": language}
@@ -3847,10 +3847,10 @@ async def _run_exact_deep_link_search(client, message, raw_text: str) -> bool:
         await message.reply_photo(
             photo=NO_RESULTS_IMAGE,
             caption=(
-                f"<blockquote><b>❗ No Exact Episode Found</b>\\n\\n"
-                f"<b>{_esc(detail)}</b>\\n"
-                f"Season {request['season']} • Episode {request['episode']}\\n"
-                f"Language: {_esc(request['language'].title() if request['language'] else 'Any')}\\n\\n"
+                f"<blockquote><b>❗ No Exact Episode Found</b>\n\n"
+                f"<b>{_esc(detail)}</b>\n"
+                f"Season {request['season']} • Episode {request['episode']}\n"
+                f"Language: {_esc(request['language'].title() if request['language'] else 'Any')}\n\n"
                 f"No matching files are currently available.</blockquote>"
             ),
             reply_markup=await build_no_results_keyboard(raw_text),
