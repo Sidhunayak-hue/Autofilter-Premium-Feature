@@ -4200,6 +4200,45 @@ async def auto_filter(
             logger.exception("Failed to send result: %s", e)
             return
 
+        # Get Files deep links are launched from a /start message. Bind their
+        # pagination session to the actual result message so callbacks always
+        # reference the message the user is interacting with.
+        if deep_link and sent is not None and getattr(sent, "id", None):
+            result_key = f"{message.chat.id}-{sent.id}"
+            result_state = dict(_get_active_filter_state(key) or {})
+            _cache_set(FRESH, result_key, search)
+            _cache_set(BUTTONS, result_key, search)
+            _store_temp_files(result_key, files)
+            if base_pool_files:
+                _cache_set(BASE_SEARCH_POOL_CACHE, result_key, list(base_pool_files))
+            elif direct_files:
+                _cache_set(BASE_SEARCH_POOL_CACHE, result_key, list(direct_files))
+            _set_active_filter_state(result_key, result_state)
+            await _save_page_session(result_key, search, result_state)
+
+            result_buttons = build_result_buttons(
+                page_files=files,
+                key=result_key,
+                offset=0,
+                next_offset=offset,
+                total=total_results,
+                req=req_user_id,
+                settings=settings,
+            )
+            try:
+                await sent.edit_reply_markup(
+                    reply_markup=InlineKeyboardMarkup(result_buttons)
+                )
+                logger.warning(
+                    "GETFILE pagination session rebound: old_key=%s result_key=%s result_message_id=%s",
+                    key, result_key, sent.id,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to bind Get Files pagination buttons to result message: key=%s",
+                    result_key,
+                )
+
         if settings.get('auto_delete', True):
             asyncio.create_task(_delete_pair(sent, message, _resolve_delete_seconds()))
         return
