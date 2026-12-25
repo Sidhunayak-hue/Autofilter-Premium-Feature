@@ -4273,7 +4273,12 @@ async def auto_filter(
         chat_type = getattr(getattr(message, "chat", None), "type", None)
         if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
             source_files = base_pool_files or direct_files or files
-            group_entries = build_search_entries(search, source_files, limit=15)
+            # Quality/season callbacks pass a narrowed query such as
+            # "Dark S01 1080p". The group card must identify the title from
+            # the base query, not treat season/quality tokens as title words.
+            # Keep the release year because it can disambiguate remakes.
+            group_search = _strip_season_tokens(_strip_quality_tokens(search)) or search
+            group_entries = build_search_entries(group_search, source_files, limit=15)
             # Never fall back to the first broad MongoDB result: it may be an
             # unrelated title that merely shares a word with the user's query.
             # If strict title matching finds nothing, report no match in the group.
