@@ -2271,9 +2271,20 @@ async def refercall(bot, query):
     await query.answer()
 
 
-@Client.on_callback_query(filters.regex(r"^next"))
+@Client.on_callback_query(filters.regex(r"^next_"), group=-1)
 async def next_page(bot, query):
-    ident, req, key, offset = query.data.split("_")
+    # Run pagination before broad callback handlers in other plugins.
+    logger.info(
+        "Pagination callback received: data=%s chat_id=%s message_id=%s",
+        query.data,
+        getattr(getattr(query, "message", None), "chat", None).id if getattr(query, "message", None) else None,
+        getattr(getattr(query, "message", None), "id", None),
+    )
+    try:
+        ident, req, key, offset = query.data.split("_", 3)
+    except ValueError:
+        logger.warning("Malformed pagination callback: %s", query.data)
+        return await query.answer("This page button is invalid. Please search again.", show_alert=True)
     actor_id = query.from_user.id if query.from_user else 0
     first_name = query.from_user.first_name if query.from_user else "Member"
     if int(req) not in [actor_id, 0]:
