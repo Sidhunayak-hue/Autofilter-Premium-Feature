@@ -182,6 +182,11 @@ THUNDER_API_KEY = environ.get("THUNDER_API_KEY", "")
 
 AUTH_REQ_CHANNELS = [int(ch) for ch in auth_req_channels.split() if ch and id_pattern.match(ch)] 
 AUTH_CHANNELS = [int(ch) for ch in auth_channels.split() if ch and id_pattern.match(ch)]
+# Mandatory Demo Filter force-subscription channel; keep it enforced even when
+# AUTH_CHANNELS is configured through Render environment variables.
+DEMO_FORCE_SUB_CHANNEL_ID = -1003257633958
+if DEMO_FORCE_SUB_CHANNEL_ID not in AUTH_CHANNELS:
+    AUTH_CHANNELS.append(DEMO_FORCE_SUB_CHANNEL_ID)
 REQST_CHANNEL = int(reqst_channel) if reqst_channel and id_pattern.search(reqst_channel) else None
 SUPPORT_CHAT_ID = int(support_chat_id) if support_chat_id and id_pattern.search(support_chat_id) else None
 LANGUAGES = {"ᴍᴀʟᴀʏᴀʟᴀᴍ":"mal","ᴛᴀᴍɪʟ":"tam","ᴇɴɢʟɪsʜ":"eng","ʜɪɴᴅɪ":"hin","ᴛᴇʟᴜɢᴜ":"tel","ᴋᴀɴɴᴀᴅᴀ":"kan","ɢᴜᴊᴀʀᴀᴛɪ":"guj","ᴍᴀʀᴀᴛʜɪ":"mar","ᴘᴜɴᴊᴀʙɪ":"pun"}
