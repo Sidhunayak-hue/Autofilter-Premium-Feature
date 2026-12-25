@@ -154,7 +154,36 @@ async def notify_request_callback(client, query):
     }
     if result in {"saved", "exists"} and database is not None:
         await database["notify_me_query_tokens"].delete_one({"_id": token})
+        # Show a persistent checkmark on the exact message whose button was clicked.
+        try:
+            markup = query.message.reply_markup
+            if markup:
+                rows = []
+                for row in markup.inline_keyboard:
+                    updated_row = []
+                    for button in row:
+                        if button.callback_data == query.data:
+                            updated_row.append(
+                                InlineKeyboardButton(
+                                    "✅ Notification Set",
+                                    callback_data="notifyreq_done",
+                                    style=ButtonStyle.SUCCESS,
+                                )
+                            )
+                        else:
+                            updated_row.append(button)
+                    rows.append(updated_row)
+                await query.message.edit_reply_markup(
+                    reply_markup=InlineKeyboardMarkup(rows)
+                )
+        except Exception:
+            logger.exception("Could not mark Notify Me button as completed")
     await query.answer(messages.get(result, "Could not save your request. Please try again."), show_alert=result not in {"saved", "exists"})
+
+
+@Client.on_callback_query(filters.regex(r"^notifyreq_done$"), group=-1000)
+async def notify_request_done_callback(client, query):
+    await query.answer("You’re already set to be notified for this title.")
 
 
 @Client.on_message(filters.command("notifysettings") & filters.private, group=-1000)
