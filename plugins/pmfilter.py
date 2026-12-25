@@ -234,6 +234,44 @@ async def _load_page_session(key: str):
         logger.warning("Could not restore pagination session %s: %s", key, e)
         return None
 
+async def _recover_callback_search(key: str, message):
+    """Recover a result query from cache, MongoDB, or the visible result caption."""
+    search = BUTTONS.get(key) or FRESH.get(key)
+    if search:
+        return str(search).strip()
+
+    search = await _load_page_session(key)
+    if search:
+        return str(search).strip()
+
+    # Older result messages may predate persistent sessions. Their own caption
+    # still contains the exact Target File label, so rebuild the session from it.
+    candidates = [
+        getattr(message, "caption", None),
+        getattr(message, "text", None),
+    ]
+    reply = getattr(message, "reply_to_message", None)
+    if reply is not None:
+        candidates.extend([
+            getattr(reply, "text", None),
+            getattr(reply, "caption", None),
+        ])
+
+    for raw in candidates:
+        if not raw:
+            continue
+        plain = html.unescape(re.sub(r"<[^>]*>", " ", str(raw)))
+        plain = re.sub(r"\\s+", " ", plain).strip()
+        match = re.search(r"Target\\s+File\\s*:\\s*(.+?)(?:\\n|$)", plain, re.IGNORECASE)
+        if match:
+            recovered = match.group(1).strip(" \\t:|")
+            if recovered:
+                _cache_set(FRESH, key, recovered)
+                await _save_page_session(key, recovered, _get_active_filter_state(key))
+                logger.info("Recovered pagination search from result message: key=%s query=%s", key, recovered)
+                return recovered
+    return None
+
 
 def _message_cache_key(msg) -> str | None:
     chat = getattr(msg, "chat", None)
@@ -2188,10 +2226,12 @@ async def next_page(bot, query):
         offset = int(offset)
     except Exception:
         offset = 0
-    search = BUTTONS.get(key) if BUTTONS.get(key) is not None else FRESH.get(key)
+    search = await _recover_callback_search(key, query.message)
     if not search:
-        search = await _load_page_session(key)
-    if not search:
+        logger.warning(
+            "Pagination session unavailable: key=%s chat_id=%s message_id=%s callback=%s",
+            key, query.message.chat.id, query.message.id, query.data,
+        )
         await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
         return
 
