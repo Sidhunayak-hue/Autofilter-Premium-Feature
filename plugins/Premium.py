@@ -4151,7 +4151,7 @@ async def auto_filter(
                     # "web series" describes the content type, not part of the
                     # title; language words are preferences, not title tokens.
                     search = re.sub(
-                        r"\\b(?:web\\s+series|tv\\s+series)\\b",
+                        r"\b(?:web\s+series|tv\s+series)\b",
                         " ",
                         search,
                         flags=re.IGNORECASE,
