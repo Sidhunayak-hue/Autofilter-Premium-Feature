@@ -3972,6 +3972,7 @@ async def auto_filter(
     base_pool_files=None,
     initial_quality=None,
     deep_link=False,
+    deep_link_quality=None,
 ):
     try:
         if deep_link and await _run_exact_deep_link_search(client, msg, msg.text or ""):
@@ -4032,6 +4033,19 @@ async def auto_filter(
                         cache_key=cache_key,
                     )
 
+                    if deep_link_quality:
+                        selected_deep_quality = str(deep_link_quality).lower().strip()
+                        files, offset, total_results = await get_combined_filtered_page_files(
+                            message.chat.id,
+                            search,
+                            quality=selected_deep_quality,
+                            lang_code=None,
+                            offset=0,
+                            settings=settings,
+                            key=key,
+                        )
+                        initial_quality = selected_deep_quality
+
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
                         if settings.get("spell_check", True):
@@ -4088,7 +4102,10 @@ async def auto_filter(
             season_number = best_entry.get("season")
             is_series = best_entry.get("type") == "series" or season_number is not None
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
-            payload_query = re.sub(r"[^A-Za-z0-9]+", "-", str(message.text or search).strip())[:60].strip("-")
+            payload_source = str(message.text or search).strip()
+            if initial_quality:
+                payload_source = f"{payload_source} q{str(initial_quality).lower().strip()}"
+            payload_query = re.sub(r"[^A-Za-z0-9]+", "-", payload_source)[:60].strip("-")
             get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
             source_files = base_pool_files or files
             qualities = [_extract_quality_from_file(f) for f in source_files]
