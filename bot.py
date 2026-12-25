@@ -1,7 +1,3 @@
-import sys
-import glob
-import importlib
-from pathlib import Path
 from pyrogram import Client, idle, __version__
 from pyrogram.raw.all import layer
 import time
@@ -35,16 +31,9 @@ logging.getLogger("aiohttp.web").setLevel(logging.ERROR)
 logging.getLogger("pymongo").setLevel(logging.WARNING)
 
 botStartTime = time.time()
-_plugins_loaded = False
 _clients_initialized = False
 _background_tasks_started = False
 _restart_notice_sent = False
-ppath = "plugins/*.py"
-files = sorted(glob.glob(ppath))
-
-
-ppath = "plugins/*.py"
-files = sorted(glob.glob(ppath))
 async def dreamxbotz_start():
     global _plugins_loaded, _clients_initialized
     global _background_tasks_started, _restart_notice_sent
@@ -62,30 +51,8 @@ async def dreamxbotz_start():
 
     
     
-    if not _plugins_loaded:
-        for name in files:
-            patt = Path(name)
-            plugin_name = patt.stem
-    
-            # Premium.py is the active filter plugin.
-            # Avoid loading duplicate handlers from pmfilter.py.
-            if plugin_name.lower() == "pmfilter":
-                print("Skipping duplicate plugin: pmfilter", flush=True)
-                continue
-    
-            plugins_dir = Path(name)
-            import_path = f"plugins.{plugin_name}"
-    
-            spec = importlib.util.spec_from_file_location(
-                import_path, plugins_dir
-            )
-            load = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(load)
-            sys.modules[import_path] = load
-    
-            print(f"DreamxBotz Imported => {plugin_name}", flush=True)
-        _plugins_loaded = True
-
+    # Pyrogram loads plugins during Client.start(). Keep plugin loading in
+    # one place so handlers are not imported/registered twice.
 
     # Telegram Bot API does not permit bots to fetch channel history
     # (messages.GetHistory returns BOT_METHOD_INVALID). New uploads are
