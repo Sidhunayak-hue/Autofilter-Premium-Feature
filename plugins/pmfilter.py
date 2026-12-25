@@ -3777,6 +3777,97 @@ async def cb_handler(client: Client, query: CallbackQuery):
         pass
 
 
+
+
+def _parse_deep_link_request(raw_text: str) -> dict | None:
+    """Parse an exact series request embedded in a Get Files deep link."""
+    text = re.sub(r"[-_]+", " ", str(raw_text or "")).strip()
+    ep_match = re.search(
+        r"(?<![A-Z0-9])S\\s*0*(\\d{1,2})\\s*[-._ ]?\\s*E(?:P|PISODE)?\\s*0*(\\d{1,3})\\b",
+        text, re.IGNORECASE,
+    )
+    if not ep_match:
+        ep_match = re.search(
+            r"\\bSeason\\s*0*(\\d{1,2})\\s+Episode\\s*0*(\\d{1,3})\\b",
+            text, re.IGNORECASE,
+        )
+    if not ep_match:
+        return None
+
+    season, episode = int(ep_match.group(1)), int(ep_match.group(2))
+    year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", text)
+    year = year_match.group(1) if year_match else ""
+
+    language = None
+    for canonical in ("telugu", "tamil", "hindi", "english", "malayalam", "kannada",
+                      "bengali", "marathi", "punjabi", "gujarati", "korean", "japanese"):
+        if re.search(rf"\\b{canonical}\\b", text, re.IGNORECASE):
+            language = canonical
+            break
+
+    title = text[:ep_match.start()] + " " + text[ep_match.end():]
+    title = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", title)
+    if language:
+        title = re.sub(rf"\\b{re.escape(language)}\\b", " ", title, flags=re.IGNORECASE)
+    title = QUALITY_EXTRACT_RE.sub(" ", title)
+    title = re.sub(r"\\b(?:need|please|send|give|want|movie|series|files?|download|link)\\b", " ", title, flags=re.IGNORECASE)
+    title = re.sub(r"\\s+", " ", title).strip(" -_")
+    if not title:
+        return None
+    return {"title": title, "year": year, "season": season, "episode": episode, "language": language}
+
+
+async def _run_exact_deep_link_search(client, message, raw_text: str) -> bool:
+    request = _parse_deep_link_request(raw_text)
+    if not request:
+        return False
+
+    title = request["title"]
+    candidates = await _fetch_candidate_files(
+        message.chat.id, title, strict_season=request["season"]
+    )
+    exact = []
+    for file in candidates:
+        if extract_season_episode(file) != (request["season"], request["episode"]):
+            continue
+        info = parse_file_entry(file)
+        file_title = simplify_search_query(info.get("title") or "")
+        wanted_title = simplify_search_query(title)
+        if file_title != wanted_title:
+            continue
+        file_year = str(info.get("year") or "").strip()
+        if request["year"] and file_year and file_year != request["year"]:
+            continue
+        if request["language"] and not _file_matches_language(file, request["language"]):
+            continue
+        exact.append(file)
+
+    if not exact:
+        detail = f"{title} ({request['year']})" if request["year"] else title
+        await message.reply_photo(
+            photo=NO_RESULTS_IMAGE,
+            caption=(
+                f"<blockquote><b>❗ No Exact Episode Found</b>\\n\\n"
+                f"<b>{_esc(detail)}</b>\\n"
+                f"Season {request['season']} • Episode {request['episode']}\\n"
+                f"Language: {_esc(request['language'].title() if request['language'] else 'Any')}\\n\\n"
+                f"No matching files are currently available.</blockquote>"
+            ),
+            reply_markup=await build_no_results_keyboard(raw_text),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        return True
+
+    query = f"{title} S{request['season']:02d}E{request['episode']:02d}"
+    if request["language"]:
+        query += f" {request['language'].title()}"
+    await auto_filter(
+        client, message, skip_picker=True, direct_search=query,
+        direct_files=sort_episode_files(exact), base_pool_files=exact,
+    )
+    return True
+
+
 async def auto_filter(
     client,
     msg,
@@ -3786,8 +3877,11 @@ async def auto_filter(
     direct_files=None,
     base_pool_files=None,
     initial_quality=None,
+    deep_link=False,
 ):
     try:
+        if deep_link and await _run_exact_deep_link_search(client, msg, msg.text or ""):
+            return
         if not spoll:
             message = msg
             key = f"{message.chat.id}-{message.id}"
