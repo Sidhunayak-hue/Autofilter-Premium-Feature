@@ -2045,7 +2045,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         if not base_label:
             return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
-                        season_match = re.search(r"\bS\s*0*(\d{1,2})\b", search, re.IGNORECASE)
+        season_match = re.search(r"\bSeason\s*0*(\d+)\b", base_label, flags=re.IGNORECASE)
         if season_match:
             s_num = int(season_match.group(1))
             clean_title = re.sub(r"\bSeason\s*0*\d+\b", "", base_label, flags=re.IGNORECASE).strip()
@@ -4032,7 +4032,7 @@ async def auto_filter(
                         # otherwise the first filtered fetch runs with an empty state
                         # and can mix seasons or lose the selected filter on pagination.
                         selected_deep_quality = str(deep_link_quality).lower().strip()
-                        season_match = re.search(r"\\bS\\s*0*(\\d{1,2})\\b", search, re.IGNORECASE)
+                        season_match = re.search(r"\bS\s*0*(\d{1,2})\b", search, re.IGNORECASE)
                         deep_season = int(season_match.group(1)) if season_match else None
                         _set_active_filter_state(key, {
                             "quality": selected_deep_quality,
