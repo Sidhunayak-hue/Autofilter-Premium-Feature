@@ -2295,8 +2295,21 @@ async def next_page(bot, query):
         offset = 0
     search = BUTTONS.get(key) if BUTTONS.get(key) is not None else FRESH.get(key)
     if not search:
-        await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
-        return
+        # Get Files deep links are created by pmfilter.py, which owns the
+        # persisted pagination session and its recovery logic. The Premium
+        # module has separate in-memory caches, so delegate cache misses to
+        # that handler instead of incorrectly reporting an expired session.
+        logger.warning(
+            "Pagination cache miss in Premium; delegating persisted session: key=%s chat_id=%s message_id=%s",
+            key, query.message.chat.id, query.message.id,
+        )
+        try:
+            from plugins import pmfilter
+            return await pmfilter.next_page(bot, query)
+        except Exception:
+            logger.exception("Failed to delegate pagination to pmfilter: key=%s", key)
+            await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
+            return
 
     settings = await get_settings(query.message.chat.id) or {}
     state = _get_active_filter_state(key)
