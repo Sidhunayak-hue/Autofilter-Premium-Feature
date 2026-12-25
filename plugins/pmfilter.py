@@ -2229,7 +2229,7 @@ async def refercall(bot, query):
 
 @Client.on_callback_query(filters.regex(r"^next"))
 async def next_page(bot, query):
-    logger.info(
+    logger.warning(
         "NEXT_PAGE callback received: data=%s chat_id=%s message_id=%s",
         query.data, query.message.chat.id, query.message.id,
     )
@@ -4059,7 +4059,7 @@ async def auto_filter(
                                 return await auto_filter(client, message)
                         return await advantage_spell_chok(client, message)
 
-                    if not skip_picker:
+                    if not skip_picker and not deep_link_quality:
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         if shown_picker:
                             return
