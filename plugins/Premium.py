@@ -811,6 +811,56 @@ def parse_file_entry(file) -> dict:
 
 
 
+def _requested_episode_from_text(value: str):
+    """Return (season, episode) only when the user explicitly requests an episode."""
+    text = str(value or "")
+    match = re.search(
+        r"(?<![A-Z0-9])S\\s*0*(\\d{1,2})\\s*E(?:P|PISODE)?\\s*0*(\\d{1,3})(?!\\d)",
+        text,
+        re.IGNORECASE,
+    )
+    if match:
+        return int(match.group(1)), int(match.group(2))
+
+    match = re.search(
+        r"\\bSeason\\s*0*(\\d{1,2})\\s*(?:Episode|Ep)\\s*0*(\\d{1,3})\\b",
+        text,
+        re.IGNORECASE,
+    )
+    if match:
+        return int(match.group(1)), int(match.group(2))
+
+    # "Episode 2" without a season conventionally means Season 1.
+    match = re.search(r"\\b(?:Episode|Ep)\\s*0*(\\d{1,3})\\b", text, re.IGNORECASE)
+    if match:
+        return 1, int(match.group(1))
+    return None
+
+
+def _file_has_requested_episode(file, season: int, episode: int) -> bool:
+    """Check the actual filename/caption for the requested season and episode."""
+    source = _clean_picker_source_text(
+        f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
+    )
+    source = re.sub(r"[._-]+", " ", source)
+
+    # Standard forms: S01E02, S1 EP 2, S01 Episode 02.
+    patterns = (
+        rf"(?<![A-Z0-9])S\\s*0*{season}\\s*E(?:P|PISODE)?\\s*0*{episode}(?!\\d)",
+        rf"(?<![A-Z0-9])S\\s*0*{season}\\s+Episode\\s+0*{episode}(?!\\d)",
+        rf"\\bSeason\\s+0*{season}\\s+Episode\\s+0*{episode}(?!\\d)",
+    )
+    if any(re.search(pattern, source, re.IGNORECASE) for pattern in patterns):
+        return True
+
+    # Episode-only filenames are accepted only for the conventional Season 1 request.
+    if season == 1 and re.search(
+        rf"\\b(?:EP|Episode)\\s*0*{episode}(?!\\d)", source, re.IGNORECASE
+    ):
+        return True
+    return False
+
+
 def collect_entry_qualities(entry: dict) -> list[str]:
     qualities = set(entry.get("qualities") or ())
     for f in entry.get("files") or []:
@@ -4318,6 +4368,30 @@ async def auto_filter(
                     search, len(source_files),
                 )
                 return
+            requested_episode = _requested_episode_from_text(getattr(message, "text", "") or "")
+            if requested_episode:
+                requested_ep_season, requested_ep_number = requested_episode
+                episode_matches = [
+                    f for f in source_files
+                    if _file_has_requested_episode(f, requested_ep_season, requested_ep_number)
+                ]
+                if not episode_matches:
+                    if poster_task and not poster_task.done():
+                        poster_task.cancel()
+                    await send_no_files_log(client, message, search or message.text)
+                    no_result_message = await message.reply_photo(
+                        photo=NO_RESULTS_IMAGE,
+                        caption=NO_RESULTS_TEXT,
+                        reply_markup=await build_no_results_keyboard(search or message.text),
+                        parse_mode=enums.ParseMode.HTML,
+                    )
+                    asyncio.create_task(_delete_pair(no_result_message, message, 60))
+                    logger.info(
+                        "Group episode request rejected: query=%r requested=S%02dE%02d candidates=%d",
+                        message.text, requested_ep_season, requested_ep_number, len(source_files),
+                    )
+                    return
+
             best_entry = group_entries[0]
             title = best_entry.get("title") or best_entry.get("label") or search
             year = str(best_entry.get("year") or "")
