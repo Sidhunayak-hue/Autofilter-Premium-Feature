@@ -2045,7 +2045,7 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         if not base_label:
             return await query.answer("Could not read selection. Please search again.", show_alert=True)
 
-        season_match = re.search(r"\bSeason\s*0*(\d+)\b", base_label, flags=re.IGNORECASE)
+                        season_match = re.search(r"\bS\s*0*(\d{1,2})\b", search, re.IGNORECASE)
         if season_match:
             s_num = int(season_match.group(1))
             clean_title = re.sub(r"\bSeason\s*0*\d+\b", "", base_label, flags=re.IGNORECASE).strip()
