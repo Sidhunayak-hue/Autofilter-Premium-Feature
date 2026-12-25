@@ -261,10 +261,10 @@ async def _recover_callback_search(key: str, message):
         if not raw:
             continue
         plain = html.unescape(re.sub(r"<[^>]*>", " ", str(raw)))
-        plain = re.sub(r"\\s+", " ", plain).strip()
-        match = re.search(r"Target\\s+File\\s*:\\s*(.+?)(?:\\n|$)", plain, re.IGNORECASE)
+        plain = re.sub(r"\s+", " ", plain).strip()
+        match = re.search(r"Target\s+File\s*:\s*(.+?)(?:\n|$)", plain, re.IGNORECASE)
         if match:
-            recovered = match.group(1).strip(" \\t:|")
+            recovered = match.group(1).strip(" \t:|")
             if recovered:
                 _cache_set(FRESH, key, recovered)
                 await _save_page_session(key, recovered, _get_active_filter_state(key))
