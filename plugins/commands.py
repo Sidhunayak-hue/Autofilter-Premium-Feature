@@ -703,7 +703,7 @@ async def start(client, message):
     
     if len(message.command) == 2 and message.command[1].startswith('getfile'):
         movies = message.command[1].split("-", 1)[1]
-        quality_match = re.search(r"-q(360p|480p|540p|720p|1080p|1440p|2160p|4k)$", movies, re.IGNORECASE)
+        quality_match = re.search(r"-q?(360p|480p|540p|720p|1080p|1440p|2160p|4k)$", movies, re.IGNORECASE)
         deep_link_quality = quality_match.group(1).lower() if quality_match else None
         if quality_match:
             movies = movies[:quality_match.start()]
