@@ -202,6 +202,39 @@ def _store_temp_files(key: str, files: list):
         temp.GETALL[key] = files
 
 
+async def _save_page_session(key: str, search: str, state: dict | None = None):
+    """Persist pagination lookup data so valid Next/Back buttons survive cache loss."""
+    try:
+        payload = {
+            "_id": str(key),
+            "search": str(search or ""),
+            "state": dict(state or {}),
+            "updated_at": datetime.now(timezone.utc),
+        }
+        await db.db["filter_page_sessions"].replace_one(
+            {"_id": str(key)}, payload, upsert=True
+        )
+    except Exception as e:
+        logger.warning("Could not persist pagination session %s: %s", key, e)
+
+
+async def _load_page_session(key: str):
+    """Restore a pagination session when its in-memory cache entry is missing."""
+    try:
+        doc = await db.db["filter_page_sessions"].find_one({"_id": str(key)})
+        if not doc or not doc.get("search"):
+            return None
+        search = str(doc["search"])
+        _cache_set(FRESH, key, search)
+        state = doc.get("state")
+        if isinstance(state, dict):
+            _set_active_filter_state(key, state)
+        return search
+    except Exception as e:
+        logger.warning("Could not restore pagination session %s: %s", key, e)
+        return None
+
+
 def _message_cache_key(msg) -> str | None:
     chat = getattr(msg, "chat", None)
     msg_id = getattr(msg, "id", None)
@@ -1710,6 +1743,7 @@ async def _render_result_page(
 ):
     _cache_set(BUTTONS, key, search)
     _store_temp_files(key, files)
+    await _save_page_session(key, search, _get_active_filter_state(key))
     if query.from_user:
         temp.SHORT[query.from_user.id] = query.message.chat.id
 
@@ -2156,11 +2190,15 @@ async def next_page(bot, query):
         offset = 0
     search = BUTTONS.get(key) if BUTTONS.get(key) is not None else FRESH.get(key)
     if not search:
+        search = await _load_page_session(key)
+    if not search:
         await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
         return
 
     settings = await get_settings(query.message.chat.id) or {}
     state = _get_active_filter_state(key)
+    # Refresh persisted filter state after restoring the search session.
+    await _save_page_session(key, search, state)
     strict_season = state.get("season")
 
     if state.get("quality") or state.get("language"):
@@ -4040,6 +4078,8 @@ async def auto_filter(
                 "locked_quality": None,
                 "season": detected_season,
             })
+
+        await _save_page_session(key, search, _get_active_filter_state(key))
 
         btn = build_result_buttons(
             page_files=files,
