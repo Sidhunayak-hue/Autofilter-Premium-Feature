@@ -260,11 +260,23 @@ async def _recover_callback_search(key: str, message):
     for raw in candidates:
         if not raw:
             continue
+        # Preserve line boundaries while extracting the title. Collapsing
+        # whitespace first would make the caption parser consume the footer too.
         plain = html.unescape(re.sub(r"<[^>]*>", " ", str(raw)))
-        plain = re.sub(r"\s+", " ", plain).strip()
-        match = re.search(r"Target\s+File\s*:\s*(.+?)(?:\n|$)", plain, re.IGNORECASE)
+        match = re.search(
+            r"Target\s+File\s*:\s*(.+?)(?:\r?\n|$)",
+            plain,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if not match:
+            normalized = re.sub(r"\s+", " ", plain).strip()
+            match = re.search(
+                r"Target\s+File\s*:\s*(.+?)(?:\s+⬇️|$)",
+                normalized,
+                re.IGNORECASE,
+            )
         if match:
-            recovered = match.group(1).strip(" \t:|")
+            recovered = re.sub(r"\s+", " ", match.group(1)).strip(" \t:|")
             if recovered:
                 _cache_set(FRESH, key, recovered)
                 await _save_page_session(key, recovered, _get_active_filter_state(key))
@@ -2217,7 +2229,11 @@ async def refercall(bot, query):
 
 @Client.on_callback_query(filters.regex(r"^next"))
 async def next_page(bot, query):
-    ident, req, key, offset = query.data.split("_")
+    logger.info(
+        "NEXT_PAGE callback received: data=%s chat_id=%s message_id=%s",
+        query.data, query.message.chat.id, query.message.id,
+    )
+    ident, req, key, offset = query.data.split("_", 3)
     actor_id = query.from_user.id if query.from_user else 0
     first_name = query.from_user.first_name if query.from_user else "Member"
     if int(req) not in [actor_id, 0]:
