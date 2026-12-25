@@ -4107,8 +4107,6 @@ async def auto_filter(
             is_series = best_entry.get("type") == "series" or season_number is not None
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
             payload_source = str(message.text or search).strip()
-            if initial_quality:
-                payload_source = f"{payload_source} q{str(initial_quality).lower().strip()}"
             payload_slug = re.sub(r"[^A-Za-z0-9]+", "-", payload_source).strip("-")
             payload_query = payload_slug[:50].rstrip("-") + (f"-q{str(initial_quality).lower().strip()}" if initial_quality else "")
             get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
