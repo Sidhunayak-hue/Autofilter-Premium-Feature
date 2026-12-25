@@ -84,28 +84,45 @@ async def is_req_subscribed(bot, user_id, rqfsub_channels):
 
 async def is_subscribed(bot, user_id, fsub_channels):
     btn = []
+    # Known public invite links for channels that may not expose an invite
+    # link to the bot. Membership is still checked using the numeric chat ID.
+    public_links = {
+        -1003257633958: "https://t.me/TrollerMawa_Ofcl",
+    }
 
     async def check_channel(channel_id):
         try:
-            await bot.get_chat_member(channel_id, user_id)
+            member = await bot.get_chat_member(channel_id, user_id)
+            status = getattr(member, "status", None)
+            status = getattr(status, "value", status)
+            if str(status).lower() not in {"owner", "administrator", "member"}:
+                raise UserNotParticipant
+            return None
         except UserNotParticipant:
             try:
-                chat = await bot.get_chat(int(channel_id))
-                invite_link = await bot.create_chat_invite_link(channel_id)
-                return InlineKeyboardButton(f"📢 Join {chat.title}", url=invite_link.invite_link)
+                link = public_links.get(int(channel_id)) if str(channel_id).lstrip("-").isdigit() else None
+                if not link:
+                    chat = await bot.get_chat(channel_id)
+                    if getattr(chat, "username", None):
+                        link = f"https://t.me/{chat.username}"
+                    else:
+                        invite_link = await bot.create_chat_invite_link(channel_id)
+                        link = invite_link.invite_link
+                    title = chat.title
+                else:
+                    title = "TrollerMawa Official"
+                return InlineKeyboardButton(f"📢 Join {title}", url=link)
             except Exception as e:
-                logger.warning(f"Failed to create invite for {channel_id}: {e}")
+                logger.warning("Failed to build force-sub link for %s: %s", channel_id, e)
         except Exception as e:
-            logger.exception(f"is_subscribed error for {channel_id}: {e}")
+            logger.exception("is_subscribed error for %s: %s", channel_id, e)
         return None
 
     tasks = [check_channel(channel_id) for channel_id in fsub_channels]
     results = await asyncio.gather(*tasks)
-
     for button in results:
         if button:
             btn.append([button])
-
     return btn
 
 
