@@ -815,7 +815,7 @@ def _requested_episode_from_text(value: str):
     """Return (season, episode) only when the user explicitly requests an episode."""
     text = str(value or "")
     match = re.search(
-        r"(?<![A-Z0-9])S\\s*0*(\\d{1,2})\\s*E(?:P|PISODE)?\\s*0*(\\d{1,3})(?!\\d)",
+        r"(?<![A-Z0-9])S\s*0*(\d{1,2})\s*E(?:P|PISODE)?\s*0*(\d{1,3})(?!\d)",
         text,
         re.IGNORECASE,
     )
@@ -823,7 +823,7 @@ def _requested_episode_from_text(value: str):
         return int(match.group(1)), int(match.group(2))
 
     match = re.search(
-        r"\\bSeason\\s*0*(\\d{1,2})\\s*(?:Episode|Ep)\\s*0*(\\d{1,3})\\b",
+        r"\bSeason\s*0*(\d{1,2})\s*(?:Episode|Ep)\s*0*(\d{1,3})\b",
         text,
         re.IGNORECASE,
     )
@@ -831,7 +831,7 @@ def _requested_episode_from_text(value: str):
         return int(match.group(1)), int(match.group(2))
 
     # "Episode 2" without a season conventionally means Season 1.
-    match = re.search(r"\\b(?:Episode|Ep)\\s*0*(\\d{1,3})\\b", text, re.IGNORECASE)
+    match = re.search(r"\b(?:Episode|Ep)\s*0*(\d{1,3})\b", text, re.IGNORECASE)
     if match:
         return 1, int(match.group(1))
     return None
@@ -846,16 +846,16 @@ def _file_has_requested_episode(file, season: int, episode: int) -> bool:
 
     # Standard forms: S01E02, S1 EP 2, S01 Episode 02.
     patterns = (
-        rf"(?<![A-Z0-9])S\\s*0*{season}\\s*E(?:P|PISODE)?\\s*0*{episode}(?!\\d)",
-        rf"(?<![A-Z0-9])S\\s*0*{season}\\s+Episode\\s+0*{episode}(?!\\d)",
-        rf"\\bSeason\\s+0*{season}\\s+Episode\\s+0*{episode}(?!\\d)",
+        rf"(?<![A-Z0-9])S\s*0*{season}\s*E(?:P|PISODE)?\s*0*{episode}(?!\d)",
+        rf"(?<![A-Z0-9])S\s*0*{season}\s+Episode\s+0*{episode}(?!\d)",
+        rf"\bSeason\s+0*{season}\s+Episode\s+0*{episode}(?!\d)",
     )
     if any(re.search(pattern, source, re.IGNORECASE) for pattern in patterns):
         return True
 
     # Episode-only filenames are accepted only for the conventional Season 1 request.
     if season == 1 and re.search(
-        rf"\\b(?:EP|Episode)\\s*0*{episode}(?!\\d)", source, re.IGNORECASE
+        rf"\b(?:EP|Episode)\s*0*{episode}(?!\d)", source, re.IGNORECASE
     ):
         return True
     return False
