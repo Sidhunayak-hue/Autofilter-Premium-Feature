@@ -4183,15 +4183,25 @@ async def auto_filter(
                     except Exception:
                         settings = {}
 
-                    cache_key = f"{key}:{search}"
-                    # Overlap TMDB poster lookup with the MongoDB search.
-                    # This removes poster-network wait from the serial search path
-                    # without changing the result message or its media.
+                    # Release years are metadata, not reliable filename tokens.
+                    # Many indexed episode files omit the year even though the
+                    # poster/title catalogue knows it (for example Dark 2017).
+                    # Search the DB by title, but preserve the original query for
+                    # build_search_entries() so it can still apply the year check.
+                    db_search = re.sub(
+                        r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)",
+                        " ",
+                        search,
+                    )
+                    db_search = re.sub(r"\\s+", " ", db_search).strip() or search
+
+                    cache_key = f"{key}:{db_search}"
+                    # Overlap poster lookup with the MongoDB search.
                     poster_task = asyncio.create_task(get_search_poster_url(search))
                     candidate_started = time.perf_counter()
                     files, offset, total_results = await get_ordered_page_files(
                         message.chat.id,
-                        search,
+                        db_search,
                         offset=0,
                         settings=settings,
                         cache_key=cache_key,
