@@ -4044,6 +4044,10 @@ async def auto_filter(
                             settings=settings,
                             key=key,
                         )
+                        logger.info(
+                            "GETFILE deep-link quality filter: chat=%s query=%r quality=%s matched=%s",
+                            message.chat.id, search, selected_deep_quality, total_results,
+                        )
                         initial_quality = selected_deep_quality
 
                     if not files:
@@ -4105,7 +4109,8 @@ async def auto_filter(
             payload_source = str(message.text or search).strip()
             if initial_quality:
                 payload_source = f"{payload_source} q{str(initial_quality).lower().strip()}"
-            payload_query = re.sub(r"[^A-Za-z0-9]+", "-", payload_source)[:60].strip("-")
+            payload_slug = re.sub(r"[^A-Za-z0-9]+", "-", payload_source).strip("-")
+            payload_query = payload_slug[:50].rstrip("-") + (f"-q{str(initial_quality).lower().strip()}" if initial_quality else "")
             get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
             source_files = base_pool_files or files
             qualities = [_extract_quality_from_file(f) for f in source_files]
