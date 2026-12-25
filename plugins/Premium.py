@@ -4147,10 +4147,26 @@ async def auto_filter(
                     message_text = message.text or ""
                     search = message_text.lower()
 
+                    # Interpret common request wording before querying MongoDB.
+                    # "web series" describes the content type, not part of the
+                    # title; language words are preferences, not title tokens.
+                    search = re.sub(
+                        r"\\b(?:web\\s+series|tv\\s+series)\\b",
+                        " ",
+                        search,
+                        flags=re.IGNORECASE,
+                    )
+
                     find = search.split(" ")
                     search = ""
-                    removes = ["in", "upload", "series", "full",
-                               "horror", "thriller", "mystery", "print", "file"]
+                    removes = [
+                        "in", "upload", "series", "full", "web", "tv",
+                        "horror", "thriller", "mystery", "print", "file",
+                        "telugu", "tel", "tamil", "tam", "malayalam", "mal",
+                        "kannada", "kan", "english", "eng", "hindi", "hin",
+                        "punjabi", "pun", "bengali", "ben", "marathi", "mar",
+                        "gujarati", "guj", "korean", "kor", "japanese", "jpn",
+                    ]
                     for x in find:
                         if x in removes:
                             continue
