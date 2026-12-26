@@ -12,7 +12,7 @@ from pyrogram.errors import (
 )
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, Message
 from info import ADMINS, LOG_CHANNEL
-from database.ia_filterdb import save_file
+from database.ia_filterdb import save_file, db
 from utils import temp
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,75 @@ if not hasattr(temp, "CANCEL"):
     temp.CANCEL = False
 if not hasattr(temp, "CURRENT"):
     temp.CURRENT = 0
+if not hasattr(temp, "SKIP_OVERRIDE"):
+    temp.SKIP_OVERRIDE = None
+
+INDEX_PROGRESS = db["index_progress"]
+
+
+async def _get_index_checkpoint(chat_id: int) -> int:
+    try:
+        doc = await INDEX_PROGRESS.find_one({"_id": str(chat_id)}, {"last_message_id": 1})
+        return int((doc or {}).get("last_message_id", 0) or 0)
+    except Exception:
+        logger.exception("Could not read index checkpoint for %s", chat_id)
+        return 0
+
+
+async def _save_index_checkpoint(chat_id: int, message_id: int):
+    try:
+        await INDEX_PROGRESS.update_one(
+            {"_id": str(chat_id)},
+            {"$max": {"last_message_id": int(message_id)}, "$set": {"updated_at": time.time()}},
+            upsert=True,
+        )
+    except Exception:
+        logger.exception("Could not save index checkpoint for %s", chat_id)
+
+
+@Client.on_message(filters.command("setskip") & filters.private)
+async def set_index_skip_cmd(client: Client, message: Message):
+    user_id = message.from_user.id if message.from_user else 0
+    if not _is_admin(user_id):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        return await message.reply_text("Usage: <code>/setskip 50000</code>", parse_mode=enums.ParseMode.HTML)
+    temp.SKIP_OVERRIDE = int(parts[1])
+    await message.reply_text(f"⏭️ Manual skip set to <code>{temp.SKIP_OVERRIDE}</code>. It will apply to the next indexing prompt.", parse_mode=enums.ParseMode.HTML)
+
+
+@Client.on_message(filters.command("getskip") & filters.private)
+async def get_index_skip_cmd(client: Client, message: Message):
+    user_id = message.from_user.id if message.from_user else 0
+    if not _is_admin(user_id):
+        return
+    value = "Automatic (per-channel checkpoint)" if temp.SKIP_OVERRIDE is None else str(temp.SKIP_OVERRIDE)
+    await message.reply_text(f"Current skip mode: <code>{value}</code>", parse_mode=enums.ParseMode.HTML)
+
+
+@Client.on_message(filters.command("resetskip") & filters.private)
+async def reset_index_skip_cmd(client: Client, message: Message):
+    user_id = message.from_user.id if message.from_user else 0
+    if not _is_admin(user_id):
+        return
+    temp.SKIP_OVERRIDE = None
+    await message.reply_text("✅ Automatic per-channel resume restored. Saved checkpoints are unchanged.", parse_mode=enums.ParseMode.HTML)
+
+
+@Client.on_message(filters.command("clearindexcheckpoint") & filters.private)
+async def clear_index_checkpoint_cmd(client: Client, message: Message):
+    user_id = message.from_user.id if message.from_user else 0
+    if not _is_admin(user_id):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        return await message.reply_text("Reply to a forwarded channel message and use <code>/clearindexcheckpoint CHAT_ID</code>.", parse_mode=enums.ParseMode.HTML)
+    try:
+        await INDEX_PROGRESS.delete_one({"_id": str(int(parts[1]))})
+        await message.reply_text("✅ Checkpoint cleared for that chat.", parse_mode=enums.ParseMode.HTML)
+    except ValueError:
+        await message.reply_text("Invalid chat ID.", parse_mode=enums.ParseMode.HTML)
 
 
 def _is_admin(user_id: int) -> bool:
@@ -141,7 +210,10 @@ async def index_forwarded_prompt(client: Client, message: Message):
     except Exception as e:
         logger.warning("Could not resolve forwarded chat %s: %s", src_chat, e)
 
-    skip = int(getattr(temp, "SKIP_NO", 0) or 0)
+    saved_checkpoint = await _get_index_checkpoint(int(resolved_chat_id))
+    manual_skip = getattr(temp, "SKIP_OVERRIDE", None)
+    skip = int(manual_skip if manual_skip is not None else saved_checkpoint)
+    skip_mode = "Manual" if manual_skip is not None else "Automatic resume"
     buttons = InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -160,7 +232,7 @@ async def index_forwarded_prompt(client: Client, message: Message):
         f"📌 <b>Chat:</b> <code>{chat_label}</code>\n"
         f"🆔 <b>Chat ID:</b> <code>{resolved_chat_id}</code>\n"
         f"📨 <b>Last Message ID:</b> <code>{last_msg_id}</code>\n"
-        f"⏭️ <b>Skip:</b> <code>{skip}</code>",
+        f"⏭️ <b>Skip:</b> <code>{skip}</code> ({skip_mode})",
         reply_markup=buttons,
         parse_mode=enums.ParseMode.HTML,
     )
@@ -186,6 +258,7 @@ async def run_index_job(
     temp.LOCK = True
     temp.CANCEL = False
     temp.CURRENT = int(skip or 0)
+    last_completed_id = int(skip or 0)
 
     try:
         try:
@@ -292,6 +365,10 @@ async def run_index_job(
                         else:
                             err_count += 1
 
+            # Save only fully scanned batches so a restart/cancel never skips unprocessed messages.
+            last_completed_id = batch_end
+            await _save_index_checkpoint(chat_id, last_completed_id)
+
             now = time.monotonic()
             if now - last_edit_time >= 3.0 or batch_end == end_id:
                 last_edit_time = now
@@ -319,6 +396,7 @@ async def run_index_job(
             f"<b>{heading}</b>\n\n"
             f"📌 <b>Chat:</b> <code>{chat_title}</code> (<code>{chat_id}</code>)\n"
             f"📥 <b>Files Indexed:</b> <code>{saved_count}</code>\n"
+            f"⏭️ <b>Resume From:</b> <code>{last_completed_id}</code>\n"
             f"♻️ <b>Duplicates Skipped:</b> <code>{dup_count}</code>\n"
             f"⚠️ <b>Errors:</b> <code>{err_count}</code>\n"
             f"🔎 <b>Messages Checked:</b> <code>{checked_count}</code>\n"
@@ -342,6 +420,7 @@ async def run_index_job(
         except Exception:
             pass
     finally:
+        temp.SKIP_OVERRIDE = None
         temp.LOCK = False
         temp.CANCEL = False
 
@@ -373,6 +452,9 @@ async def index_accept_cb(client: Client, query: CallbackQuery):
         skip = int(numeric_parts[2]) if len(numeric_parts) >= 3 else int(getattr(temp, "SKIP_NO", 0) or 0)
     except ValueError:
         return await query.answer("Invalid chat ID or message ID.", show_alert=True)
+
+    # Consume the one-time manual override after the prompt has been accepted.
+    temp.SKIP_OVERRIDE = None
 
     await query.answer("🚀 Starting indexing...")
 
