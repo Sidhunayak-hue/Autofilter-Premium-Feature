@@ -332,19 +332,22 @@ async def run_index_job(
             except Exception as e:
                 logger.exception("get_messages error for chat %s (%s-%s): %s", chat_id, batch_start, batch_end, e)
                 err_count += len(msg_ids)
-                continue
+                # Stop here: later checkpoints must not jump over this unread batch.
+                break
 
             if not isinstance(messages, list):
                 messages = [messages] if messages else []
 
             checked_count += len(messages)
             payload_jobs = []
+            batch_cancelled = False
             for msg in messages:
                 msg_id = getattr(msg, "id", None)
                 if msg_id:
                     temp.CURRENT = max(int(temp.CURRENT or 0), int(msg_id))
 
                 if temp.CANCEL:
+                    batch_cancelled = True
                     break
 
                 payload = _build_save_file_payload(msg)
@@ -366,6 +369,8 @@ async def run_index_job(
                             err_count += 1
 
             # Save only fully scanned batches so a restart/cancel never skips unprocessed messages.
+            if batch_cancelled or temp.CANCEL:
+                break
             last_completed_id = batch_end
             await _save_index_checkpoint(chat_id, last_completed_id)
 
