@@ -4212,7 +4212,9 @@ async def auto_filter(
 
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
-                        if settings.get("spell_check", True):
+                        # A deep link is already an explicit title/year/language
+                        # selection; never broaden it through typo suggestions.
+                        if not deep_link and settings.get("spell_check", True):
                             is_misspelled = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
                             if is_misspelled and is_misspelled.lower() != (message.text or "").lower():
                                 message.text = is_misspelled
