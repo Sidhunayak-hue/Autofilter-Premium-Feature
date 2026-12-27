@@ -4502,9 +4502,9 @@ async def auto_filter(
                     # Fuzzy catalogue corrections remain miss-only below.
                     correction_query = _strip_season_tokens(_strip_quality_tokens(search))
                     correction_query = re.sub(
-                        r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", correction_query
+                        r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                     )
-                    correction_query = re.sub(r"\\s+", " ", correction_query).strip()
+                    correction_query = re.sub(r"\s+", " ", correction_query).strip()
                     verified_alias = (
                         resolve_verified_alias(correction_query)
                         if settings.get("spell_check", True) and correction_query
