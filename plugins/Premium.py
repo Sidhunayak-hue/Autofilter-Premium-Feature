@@ -828,6 +828,30 @@ def parse_file_entry(file) -> dict:
         if year_match:
             year = year_match.group(1)
 
+    # Telegram may store a shortened file_name while the full release title
+    # and year remain in the indexed caption. Keep the filename-derived title,
+    # but use the caption as a metadata fallback when the filename has no year.
+    if not year and clean_caption:
+        caption_raw = re.sub(
+            r"\.(mkv|mp4|avi|mov|webm)$",
+            "",
+            clean_caption,
+            flags=re.IGNORECASE,
+        )
+        caption_raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", caption_raw)
+        caption_raw = re.sub(r"[._\-]+", " ", caption_raw)
+        caption_normalized = _RIP_COMPOUND_RE.sub(
+            lambda m: re.sub(r"[\s._-]+", "", m.group(0)).lower(),
+            caption_raw,
+        )
+        caption_cut = cut_pattern.search(caption_normalized)
+        caption_head = caption_normalized[:caption_cut.start()] if caption_cut else caption_normalized
+        caption_year = re.search(r"\b((?:19|20)\d{2})\b", caption_head)
+        if not caption_year:
+            caption_year = re.search(r"\b((?:19|20)\d{2})\b", caption_normalized)
+        if caption_year:
+            year = caption_year.group(1)
+
     head = _strip_season_tokens(head)
 
     noise_plus_rip = SEARCH_NOISE_TOKENS | {
