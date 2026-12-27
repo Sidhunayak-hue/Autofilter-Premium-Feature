@@ -168,7 +168,7 @@ SEARCH_NOISE_TOKENS = {
     "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali",
     "mar", "marathi", "guj", "gujarati", "kor", "korean", "jpn", "japanese",
     "nf", "netflix", "sonyliv", "amzn", "prime", "hotstar", "zee5", "jio", "aha",
-    "ofcl", "official", "full", "movie", "movies", "series", "season", "ep", "episode"
+    "ofcl", "official", "full", "movie", "movies", "series", "season", "ep", "episode", "and"
 }
 
 ALLOWED_AUTOPOST_QUALITIES = ("480p", "720p", "1080p")
@@ -1680,7 +1680,7 @@ async def _fetch_candidate_files(
                         token_coverage = sum(score >= 0.78 for score in token_scores) / len(token_scores)
                         # Require a strong whole-title match and coverage of
                         # every meaningful query token before accepting.
-                        if whole_score < 0.86 or token_coverage < 0.80:
+                        if whole_score < 0.80 or token_coverage < 0.75:
                             continue
                         if query_tokens and len(query_tokens) > 1 and min(token_scores) < 0.72:
                             continue
@@ -4821,14 +4821,14 @@ async def ai_spell_check(chat_id, wrong_name):
     title_query = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", query) if query_year else query
     title_query = _strip_season_tokens(_strip_quality_tokens(title_query))
     normalized_query = simplify_search_query(title_query)
-    query_words = [w for w in normalized_query.split() if len(w) >= 4]
+    query_words = [w for w in normalized_query.split() if len(w) >= 3]
     if not query_words:
         return None
 
     # Probe only a few short prefixes against MongoDB, capped per probe.
     # This avoids a full collection scan and keeps typo checks bounded.
     probes = []
-    for word in sorted(query_words, key=len, reverse=True)[:3]:
+    for word in sorted(query_words, key=len, reverse=True)[:4]:
         prefix = re.escape(word[:3] if len(word) >= 5 else word[:2])
         probes.append(re.compile(rf"(?<![a-z0-9]){prefix}[a-z]{{1,14}}(?![a-z0-9])", re.IGNORECASE))
 
@@ -4885,10 +4885,10 @@ async def ai_spell_check(chat_id, wrong_name):
             ]
             token_score = sum(token_scores) / max(1, len(token_scores))
             score = max(whole_score, token_score * 0.96)
-            threshold = 0.84 if len(q_tokens) == 1 else 0.78
+            threshold = 0.80 if len(q_tokens) == 1 else 0.70
             if score < threshold:
                 continue
-            if len(q_tokens) > 1 and sum(s >= 0.72 for s in token_scores) < len(q_tokens):
+            if len(q_tokens) > 1 and sum(s >= 0.70 for s in token_scores) < len(q_tokens):
                 continue
             key = (candidate_norm, file_year)
             if key in seen_titles:
@@ -4952,6 +4952,10 @@ async def spelling_suggestion_callback(client, query):
         except Exception:
             pass
         SPELL_SUGGESTIONS.pop(token, None)
+        # Re-enter the same title/season/quality picker flow as a normally
+        # typed corrected title. Directly passing files bypassed that picker.
+        if await maybe_show_simplified_picker(client, original_message, search_text, files):
+            return
         return await auto_filter(
             client,
             original_message,
