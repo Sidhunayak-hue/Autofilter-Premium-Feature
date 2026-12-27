@@ -2306,13 +2306,10 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         strict_season, selected_qual, len(season_pool), len(title_matches),
     )
 
-    if selected_qual:
-        matched_files = [
-            f for f in pool_files
-            if (_extract_quality_from_file(f) or "").lower().strip() == selected_qual
-        ]
-    else:
-        matched_files = pool_files
+    matched_files = (
+        _filter_files_by_quality_and_language(pool_files, quality=selected_qual)
+        if selected_qual else pool_files
+    )
 
     logger.info(
         "Quality callback results: title=%r season=%r quality=%r matched=%d",
