@@ -76,7 +76,7 @@ def rebuild_search_query(
 ) -> str:
     """Replace only the title while retaining year, episode, and quality constraints."""
     year_match = re.search(
-        r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", str(original_query or "")
+        r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(original_query or "")
     )
     suffix = [year_match.group(1)] if year_match else []
     if episode:
