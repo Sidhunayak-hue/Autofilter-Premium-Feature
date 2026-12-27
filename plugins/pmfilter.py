@@ -4052,17 +4052,19 @@ async def auto_filter(
                     # Treat year, language and content-type words as optional
                     # metadata rather than mandatory filename search terms.
                     # Keep season/episode markers for the existing picker flow.
-                    search = normalize_user_search_query(search)
-                    if not search:
-                        return
-
+                    # Parse season numbers before normalization: season is a
+                    # search-noise token, and Get Files URLs flatten "&" into spaces.
                     requested_seasons, multi_season_title = _extract_multi_season_request(search)
                     if requested_seasons:
-                        search = multi_season_title
+                        search = normalize_user_search_query(multi_season_title)
                         logger.info(
                             "Get Files multi-season request: seasons=%s title_query=%r",
                             requested_seasons, search,
                         )
+                    else:
+                        search = normalize_user_search_query(search)
+                    if not search:
+                        return
 
                     try:
                         settings = await get_settings(message.chat.id) or {}
