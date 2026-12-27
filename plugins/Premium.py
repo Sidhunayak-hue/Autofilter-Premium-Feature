@@ -4540,7 +4540,7 @@ async def auto_filter(
                     # query can return older files with the same words. Keep a small
                     # future window for announced/upcoming releases.
                     requested_year_match = re.search(
-                        r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", search
+                        r"(?<!\d)((?:19|20)\d{2})(?!\d)", search
                     )
                     if requested_year_match and not is_plausible_release_year(
                         requested_year_match.group(1)
