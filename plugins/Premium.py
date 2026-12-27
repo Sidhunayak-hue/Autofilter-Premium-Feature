@@ -603,7 +603,7 @@ def simplify_search_query(raw_text: str) -> str:
     text = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", text)
     # Treat title punctuation (including ampersands) as separators so
     # equivalent catalogue/file spellings normalize to the same title key.
-    text = re.sub(r"[._\\-:/\\\\()\\[\\]{}&'’!?,]+", " ", text)
+    text = re.sub(r"[._\-:/\\()\[\]{}&'’!?,]+", " ", text)
     tokens = [t for t in text.split() if t and t not in SEARCH_NOISE_TOKENS]
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
@@ -849,6 +849,35 @@ def parse_file_entry(file) -> dict:
     }
 
 
+
+
+def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
+    """Extract an explicit multi-season request and return its title."""
+    text = str(value or "")
+    patterns = (
+        re.compile(
+            r"\bseasons?\s*0*(\d{1,2})"
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:seasons?\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:S\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+    )
+    for pattern in patterns:
+        match = pattern.search(text)
+        if not match:
+            continue
+        numbers = [int(n) for n in re.findall(r"\d{1,2}", match.group(0))]
+        seasons = sorted({n for n in numbers if 1 <= n <= 20})
+        if len(seasons) < 2:
+            continue
+        title = re.sub(r"\s+", " ", text[:match.start()] + " " + text[match.end():]).strip(" ,&+.-_")
+        if title:
+            return seasons, title
+    return [], text
 
 
 def _requested_episode_from_text(value: str):
