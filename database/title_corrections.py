@@ -104,11 +104,10 @@ def rank_catalog_candidates(query: str, records) -> dict | None:
     """Return one high-confidence catalogue title; reject close alternatives."""
     normalized = normalize_title_key(query)
     compact = _phonetic_compact(query)
-    if len(compact) < 5:
-        return None
-
     year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(query or ""))
     requested_year = year_match.group(1) if year_match else ""
+    if len(compact) < 5 and not requested_year:
+        return None
     query_words = normalized.split()
     threshold = 0.82 if len(query_words) == 1 and len(compact) <= 6 else 0.89
 
