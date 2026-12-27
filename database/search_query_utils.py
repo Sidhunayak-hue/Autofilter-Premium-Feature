@@ -20,6 +20,29 @@ def extract_requested_release_year(query: str) -> str | None:
     match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(query or ""))
     return match.group(1) if match else None
 
+def extract_requested_language(query: str) -> str | None:
+    """Extract a supported language constraint from a Get Files deep link."""
+    text = str(query or "").casefold()
+    aliases = {
+        "telugu": ("telugu", "tel"),
+        "tamil": ("tamil", "tam"),
+        "malayalam": ("malayalam", "mal"),
+        "kannada": ("kannada", "kan"),
+        "english": ("english", "eng"),
+        "hindi": ("hindi", "hin"),
+        "punjabi": ("punjabi", "pun"),
+        "bengali": ("bengali", "ben"),
+        "marathi": ("marathi", "mar"),
+        "gujarati": ("gujarati", "guj"),
+        "korean": ("korean", "kor"),
+        "japanese": ("japanese", "jpn"),
+    }
+    for canonical, tokens in aliases.items():
+        pattern = r"(?<![a-z0-9])(?:" + "|".join(re.escape(token) for token in tokens) + r")(?![a-z0-9])"
+        if re.search(pattern, text):
+            return canonical
+    return None
+
 
 def extract_multi_season_request(value: str) -> tuple[list[int], str]:
     """Extract explicit season lists without interpreting quality digits as seasons."""
