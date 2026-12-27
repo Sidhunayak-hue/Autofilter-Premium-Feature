@@ -4708,7 +4708,7 @@ async def auto_filter(
 
             original_query = str(getattr(message, "text", "") or "")
             language_tokens = re.findall(
-                r"(?i)\\b(?:telugu|tel|tamil|tam|malayalam|mal|kannada|kan|english|eng|hindi|hin|punjabi|pun|bengali|ben|marathi|mar|gujarati|guj|korean|kor|japanese|jpn)\\b",
+                r"(?i)\b(?:telugu|tel|tamil|tam|malayalam|mal|kannada|kan|english|eng|hindi|hin|punjabi|pun|bengali|ben|marathi|mar|gujarati|guj|korean|kor|japanese|jpn)\b",
                 original_query,
             )
             payload_parts.extend(token.lower() for token in language_tokens)
