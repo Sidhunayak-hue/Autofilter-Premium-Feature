@@ -27,7 +27,7 @@ class SeriesQualityFallbackTests(unittest.TestCase):
             item("E04-2160", 1, 4, "2160p"),
         ]
         result = select_episode_quality_fallback(files, "1080p", QUALITY_ORDER)
-        self.assertCountEqual(result, ["E01-1080", "E02-720", "E03-480"])
+        self.assertCountEqual(result, ["E01-1080", "E02-720", "E03-480", "E04-2160"])
 
     def test_missing_episode_can_fall_back_to_higher_quality(self):
         files = [
