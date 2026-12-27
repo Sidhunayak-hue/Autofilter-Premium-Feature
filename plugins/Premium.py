@@ -1631,23 +1631,14 @@ async def _fetch_candidate_files(
     if not strict_season:
         title_query = _strip_season_tokens(_strip_quality_tokens(q_clean)) or q_clean
         normalized_query = simplify_search_query(title_query)
-        # Ignore years here; they are checked separately against parsed
-        # metadata. Keeping them out of the typo score prevents a title typo
-        # from being penalized for a year absent from the extracted title.
-        query_tokens = [
-            w for w in normalized_query.split()
-            if len(w) >= 4 and not re.fullmatch(r"(?:19|20)\\d{2}", w)
-        ]
-        if query_tokens:
+        query_tokens = [w for w in normalized_query.split() if len(w) >= 4]
+        compact_query = re.sub(r"[^a-z0-9]", "", normalized_query)
+        if len(query_tokens) >= 1 and len(compact_query) >= 6:
             probe_patterns = []
             for word in sorted(query_tokens, key=len, reverse=True)[:3]:
-                # Allow one inserted character between the first four query
-                # characters. This handles "poter" -> "potter" while still
-                # anchoring the probe to the beginning of a filename token.
-                probe_chars = word[:4]
-                head = re.escape(probe_chars[0]) + "".join(
-                    r"[a-z]?" + re.escape(char) for char in probe_chars[1:]
-                )
+                # Permit one inserted character after the first character;
+                # e.g. "akasam" can probe the stored token "aakasamlo".
+                head = re.escape(word[0]) + r"[a-z]?" + re.escape(word[1:4])
                 probe_patterns.append(re.compile(
                     rf"(?<![a-z0-9]){head}[a-z0-9]*",
                     re.IGNORECASE,
@@ -1683,24 +1674,26 @@ async def _fetch_candidate_files(
                     for candidate in batch:
                         info = parse_file_entry(candidate)
                         candidate_title = simplify_search_query(info.get("title") or "")
-                        candidate_words = candidate_title.split()
-                        if not candidate_words:
+                        candidate_compact = re.sub(r"[^a-z0-9]", "", candidate_title)
+                        if not candidate_compact:
                             continue
+                        whole_score = difflib.SequenceMatcher(
+                            None, compact_query, candidate_compact
+                        ).ratio()
                         token_scores = [
                             max((
                                 difflib.SequenceMatcher(None, token, found).ratio()
-                                for found in candidate_words
+                                for found in candidate_title.split()
                             ), default=0.0)
                             for token in query_tokens
                         ]
-                        # Every meaningful query word must independently
-                        # match a word in the stored title. This avoids the
-                        # old whole-string score rejecting longer official
-                        # titles such as "Harry Potter and the Philosopher's
-                        # Stone" when the user types only "harri poter".
-                        if not token_scores or min(token_scores) < 0.78:
+                        token_coverage = sum(score >= 0.78 for score in token_scores) / len(token_scores)
+                        # Require a strong whole-title match and coverage of
+                        # every meaningful query token before accepting.
+                        if whole_score < 0.80 or token_coverage < 0.75:
                             continue
-                        match_score = sum(token_scores) / len(token_scores)
+                        if query_tokens and len(query_tokens) > 1 and min(token_scores) < 0.72:
+                            continue
                         year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", q_clean)
                         requested_year = year_match.group(1) if year_match else ""
                         candidate_year = str(info.get("year") or "").strip()
@@ -1710,13 +1703,13 @@ async def _fetch_candidate_files(
                         if ident in seen_fuzzy:
                             continue
                         seen_fuzzy.add(ident)
-                        fuzzy_files.append((match_score, candidate))
+                        fuzzy_files.append((whole_score, candidate))
                 if fuzzy_files:
                     fuzzy_files.sort(key=lambda item: item[0], reverse=True)
                     # Keep only candidates close to the best score so a typo
                     # probe cannot mix unrelated titles into the result pool.
                     best_score = fuzzy_files[0][0]
-                    accepted = [item for score, item in fuzzy_files if best_score - score <= 0.08]
+                    accepted = [item for score, item in fuzzy_files if best_score - score <= 0.06]
                     if strict_season is not None:
                         accepted = [f for f in accepted if _file_matches_season(f, strict_season)]
                     if accepted:
