@@ -3,6 +3,7 @@ import unittest
 from database.search_query_utils import (
     extract_multi_season_request,
     matches_requested_title_year,
+    is_plausible_release_year,
 )
 
 
@@ -38,6 +39,15 @@ class YearQualifiedIdentityTests(unittest.TestCase):
 
     def test_exact_title_and_year_is_allowed(self):
         self.assertTrue(matches_requested_title_year("dark", "2017", "dark", "2017"))
+
+    def test_far_future_year_is_rejected(self):
+        self.assertFalse(is_plausible_release_year("2099", current_year=2026))
+
+    def test_near_future_year_is_allowed(self):
+        self.assertTrue(is_plausible_release_year("2027", current_year=2026))
+
+    def test_franchise_sequel_title_keeps_all_query_tokens(self):
+        self.assertTrue(matches_requested_title_year("jurassic park", "", "jurassic park iii", "2001"))
 
 
 if __name__ == "__main__":
