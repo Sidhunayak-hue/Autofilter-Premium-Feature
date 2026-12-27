@@ -23,6 +23,10 @@ class VerifiedAliasTests(unittest.TestCase):
         self.assertEqual(resolve_verified_alias("vrushskarma")["title"], "Vrushakarma")
         self.assertEqual(resolve_verified_alias("iam kathlan")["title"], "I Am Kathalan")
 
+    def test_common_english_title_typos(self):
+        self.assertEqual(resolve_verified_alias("Harri Poter")["title"], "Harry Potter")
+        self.assertEqual(resolve_verified_alias("the dark knigt")["title"], "The Dark Knight")
+
     def test_unverified_variants_are_not_forced(self):
         self.assertIsNone(resolve_verified_alias("avesvakarama"))
         self.assertIsNone(resolve_verified_alias("aakadam lo oka tara"))
