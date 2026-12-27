@@ -864,6 +864,12 @@ def _requested_episode_from_text(value: str):
         text,
         re.IGNORECASE,
     )
+    if not match:
+        match = re.search(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})\s+(?:Episode|Ep)\s*0*(\d{1,3})\b",
+            text,
+            re.IGNORECASE,
+        )
     if match:
         return int(match.group(1)), int(match.group(2))
 
@@ -4407,16 +4413,38 @@ async def auto_filter(
         # deep-link card. bot.py skips pmfilter.py and loads Premium.py instead.
         chat_type = getattr(getattr(message, "chat", None), "type", None)
         if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
-            source_files = base_pool_files or direct_files or files
-            # Quality/season callbacks pass a narrowed query such as
-            # "Dark S01 1080p". The group card must identify the title from
-            # the base query, not treat season/quality tokens as title words.
-            # Keep the release year because it can disambiguate remakes.
+            source_files = list(base_pool_files or direct_files or files or [])
+            # Enforce an explicitly requested episode before title grouping.
+            # The previous code only checked that the episode existed, then kept
+            # every other season/episode candidate in the group result pool.
+            requested_episode = _requested_episode_from_text(getattr(message, "text", "") or "")
+            if requested_episode:
+                requested_ep_season, requested_ep_number = requested_episode
+                source_files = [
+                    f for f in source_files
+                    if _file_has_requested_episode(f, requested_ep_season, requested_ep_number)
+                ]
+                if not source_files:
+                    if poster_task and not poster_task.done():
+                        poster_task.cancel()
+                    await send_no_files_log(client, message, search or message.text)
+                    no_result_message = await message.reply_photo(
+                        photo=NO_RESULTS_IMAGE,
+                        caption=NO_RESULTS_TEXT,
+                        reply_markup=await build_no_results_keyboard(search or message.text),
+                        parse_mode=enums.ParseMode.HTML,
+                    )
+                    asyncio.create_task(_delete_pair(no_result_message, message, 60))
+                    logger.info(
+                        "Group episode request rejected: query=%r requested=S%02dE%02d candidates=0",
+                        message.text, requested_ep_season, requested_ep_number,
+                    )
+                    return
+
+            # Build title entries only from the narrowed episode pool.
             group_search = _strip_season_tokens(_strip_quality_tokens(search)) or search
             group_entries = build_search_entries(group_search, source_files, limit=15)
-            # Never fall back to the first broad MongoDB result: it may be an
-            # unrelated title that merely shares a word with the user's query.
-            # If strict title matching finds nothing, report no match in the group.
+            # Never fall back to the first broad MongoDB result.
             if not group_entries:
                 if poster_task and not poster_task.done():
                     poster_task.cancel()
@@ -4433,30 +4461,6 @@ async def auto_filter(
                     search, len(source_files),
                 )
                 return
-            requested_episode = _requested_episode_from_text(getattr(message, "text", "") or "")
-            if requested_episode:
-                requested_ep_season, requested_ep_number = requested_episode
-                episode_matches = [
-                    f for f in source_files
-                    if _file_has_requested_episode(f, requested_ep_season, requested_ep_number)
-                ]
-                if not episode_matches:
-                    if poster_task and not poster_task.done():
-                        poster_task.cancel()
-                    await send_no_files_log(client, message, search or message.text)
-                    no_result_message = await message.reply_photo(
-                        photo=NO_RESULTS_IMAGE,
-                        caption=NO_RESULTS_TEXT,
-                        reply_markup=await build_no_results_keyboard(search or message.text),
-                        parse_mode=enums.ParseMode.HTML,
-                    )
-                    asyncio.create_task(_delete_pair(no_result_message, message, 60))
-                    logger.info(
-                        "Group episode request rejected: query=%r requested=S%02dE%02d candidates=%d",
-                        message.text, requested_ep_season, requested_ep_number, len(source_files),
-                    )
-                    return
-
             best_entry = group_entries[0]
             title = best_entry.get("title") or best_entry.get("label") or search
             year = str(best_entry.get("year") or "")
@@ -4465,7 +4469,8 @@ async def auto_filter(
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
             # Telegram deep-link payloads allow only A-Z, a-z, 0-9, "_" and "-".
             # Normalize whitespace and punctuation so the group button never gets an invalid URL.
-            payload_query = re.sub(r"[^A-Za-z0-9_-]+", "-", str(search or "").strip())
+            # Keep the original episode/language/year request in the PM deep link.
+            payload_query = re.sub(r"[^A-Za-z0-9_-]+", "-", str(message.text or search or "").strip())
             payload_query = re.sub(r"-{2,}", "-", payload_query).strip("-_")[:50]
             if not payload_query:
                 payload_query = "search"
