@@ -859,12 +859,12 @@ def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
     patterns = (
         re.compile(
             r"\bseasons?\s*0*(\d{1,2})"
-            r"(?P<tail>(?:\s*(?:,|&|\+|and|or)\s*(?:seasons?\s*)?0*\d{1,2})+)",
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:seasons?\s*)?0*\d{1,2})+)",
             re.IGNORECASE,
         ),
         re.compile(
             r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
-            r"(?P<tail>(?:\s*(?:,|&|\+|and|or)\s*(?:S\s*)?0*\d{1,2})+)",
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:S\s*)?0*\d{1,2})+)",
             re.IGNORECASE,
         ),
     )
@@ -878,6 +878,36 @@ def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
             continue
         title = (text[:match.start()] + " " + text[match.end():])
         title = re.sub(r"\s+", " ", title).strip(" ,&+.-_")
+        if title:
+            return seasons, title
+    return [], text
+
+
+
+def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
+    """Extract explicit multi-season requests and return the clean title."""
+    text = str(value or "")
+    patterns = (
+        re.compile(
+            r"\bseasons?\s*0*(\d{1,2})"
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:seasons?\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:S\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+    )
+    for pattern in patterns:
+        match = pattern.search(text)
+        if not match:
+            continue
+        numbers = [int(n) for n in re.findall(r"\d{1,2}", match.group(0))]
+        seasons = sorted({n for n in numbers if 1 <= n <= 20})
+        if len(seasons) < 2:
+            continue
+        title = re.sub(r"\s+", " ", text[:match.start()] + " " + text[match.end():]).strip(" ,&+.-_")
         if title:
             return seasons, title
     return [], text
