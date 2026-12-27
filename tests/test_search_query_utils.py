@@ -2,6 +2,7 @@ import unittest
 
 from database.search_query_utils import (
     normalize_search_punctuation,
+    build_search_tokens,
     extract_multi_season_request,
     extract_requested_season,
     extract_requested_release_year,
@@ -9,6 +10,23 @@ from database.search_query_utils import (
     matches_requested_title_year,
     is_plausible_release_year,
 )
+
+
+class IndexedSearchTokenTests(unittest.TestCase):
+    def test_tokens_share_query_punctuation_normalization(self):
+        self.assertEqual(
+            build_search_tokens("Harry Potter's Stone (2001)"),
+            ["2001", "harry", "potter", "s", "stone"],
+        )
+
+    def test_tokens_merge_filename_and_caption_without_duplicates(self):
+        self.assertEqual(
+            build_search_tokens("Dark S01", "Dark Season 1 1080p"),
+            ["1", "1080p", "dark", "s01", "season"],
+        )
+
+    def test_empty_values_produce_no_tokens(self):
+        self.assertEqual(build_search_tokens(None, ""), [])
 
 
 class SearchPunctuationNormalizationTests(unittest.TestCase):
