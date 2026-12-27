@@ -3,6 +3,7 @@ import unittest
 from database.search_query_utils import (
     normalize_search_punctuation,
     extract_multi_season_request,
+    extract_requested_season,
     extract_requested_release_year,
     matches_requested_title_year,
     is_plausible_release_year,
@@ -38,6 +39,20 @@ class MultiSeasonParsingTests(unittest.TestCase):
             extract_multi_season_request("Loki Seasons 1 and 2"),
             ([1, 2], "Loki"),
         )
+
+
+class RequestedSeasonParsingTests(unittest.TestCase):
+    def test_single_season_survives_getfile_slug_normalization(self):
+        self.assertEqual(extract_requested_season("/start getfile-Bridgerton-S04-q1080p"), 4)
+
+    def test_named_season_survives_getfile_slug_normalization(self):
+        self.assertEqual(extract_requested_season("/start getfile-Bridgerton-Season-04-1080p"), 4)
+
+    def test_episode_marker_is_not_misread_as_a_bare_season(self):
+        self.assertIsNone(extract_requested_season("/start getfile-Bridgerton-S04E11-1080p"))
+
+    def test_quality_digits_are_not_seasons(self):
+        self.assertIsNone(extract_requested_season("/start getfile-Bridgerton-1080p"))
 
 
 class YearQualifiedIdentityTests(unittest.TestCase):
