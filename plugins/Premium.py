@@ -4583,7 +4583,18 @@ async def auto_filter(
                                     match.group(1).lower()
                                     for match in QUALITY_EXTRACT_RE.finditer(search)
                                 ))
-                                suffix = ([year_match.group(1)] if year_match else []) + quality_tokens
+                                requested_episode_for_correction = _requested_episode_from_text(
+                                    getattr(message, "text", "") or search
+                                )
+                                episode_suffix = (
+                                    [f"S{requested_episode_for_correction[0]:02d}E{requested_episode_for_correction[1]:02d}"]
+                                    if requested_episode_for_correction else []
+                                )
+                                suffix = (
+                                    ([year_match.group(1)] if year_match else [])
+                                    + episode_suffix
+                                    + quality_tokens
+                                )
                                 corrected_search = " ".join([corrected_title, *suffix]).strip()
                                 canonical_search_for_no_results = corrected_search
 
