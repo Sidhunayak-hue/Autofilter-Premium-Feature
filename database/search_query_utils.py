@@ -15,6 +15,17 @@ def normalize_search_punctuation(value: str) -> str:
     text = str(value or "").casefold().translate(separators)
     return re.sub(r"\s+", " ", text).strip()
 
+def build_search_tokens(*values: str | None) -> list[str]:
+    """Build deterministic tokens for the MongoDB multikey search index.
+
+    Existing regex matching remains the final relevance check; tokens only
+    narrow the candidate set.
+    """
+    tokens: set[str] = set()
+    for value in values:
+        tokens.update(normalize_search_punctuation(value or "").split())
+    return sorted(token for token in tokens if token)
+
 def extract_requested_release_year(query: str) -> str | None:
     """Extract one explicit four-digit release year from a search query."""
     match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(query or ""))
