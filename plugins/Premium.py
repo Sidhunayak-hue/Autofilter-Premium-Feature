@@ -1670,12 +1670,13 @@ async def _fetch_candidate_files(
                             ), default=0.0)
                             for token in query_tokens
                         ]
-                        token_coverage = sum(score >= 0.78 for score in token_scores) / len(token_scores)
-                        # Require a strong whole-title match and coverage of
-                        # every meaningful query token before accepting.
-                        if whole_score < 0.80 or token_coverage < 0.75:
+                        # Match every meaningful query token, but allow the
+                        # indexed title to carry sequel subtitles. For example,
+                        # "jurasic park" must also retrieve "Jurassic Park III
+                        # The Lost World", not just the first film.
+                        if not token_scores or min(token_scores) < 0.78:
                             continue
-                        if query_tokens and len(query_tokens) > 1 and min(token_scores) < 0.72:
+                        if whole_score < 0.45:
                             continue
                         year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", q_clean)
                         requested_year = year_match.group(1) if year_match else ""
@@ -1686,7 +1687,7 @@ async def _fetch_candidate_files(
                         if ident in seen_fuzzy:
                             continue
                         seen_fuzzy.add(ident)
-                        fuzzy_files.append((whole_score, candidate))
+                        fuzzy_files.append((min(token_scores), candidate))
                 if fuzzy_files:
                     fuzzy_files.sort(key=lambda item: item[0], reverse=True)
                     # Keep only candidates close to the best score so a typo
