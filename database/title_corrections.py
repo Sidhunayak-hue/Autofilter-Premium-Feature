@@ -68,6 +68,25 @@ def resolve_verified_alias(query: str) -> dict | None:
         return None
     return {"title": canonical, "source": "verified_alias", "score": 1.0}
 
+def rebuild_search_query(
+    original_query: str,
+    canonical_title: str,
+    quality_tokens=None,
+    episode=None,
+) -> str:
+    """Replace only the title while retaining year, episode, and quality constraints."""
+    year_match = re.search(
+        r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", str(original_query or "")
+    )
+    suffix = [year_match.group(1)] if year_match else []
+    if episode:
+        suffix.append(f"S{int(episode[0]):02d}E{int(episode[1]):02d}")
+    for quality in quality_tokens or []:
+        value = str(quality or "").strip().lower()
+        if value and value not in suffix:
+            suffix.append(value)
+    return " ".join([str(canonical_title or "").strip(), *suffix]).strip()
+
 def _phonetic_compact(value: str) -> str:
     text = re.sub(r"[^a-z0-9]", "", normalize_title_key(value))
     # Common Romanized South-Indian spelling differences. These are used
