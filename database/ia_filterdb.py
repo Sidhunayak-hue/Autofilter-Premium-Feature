@@ -16,7 +16,10 @@ from marshmallow import ValidationError
 
 from info import *
 from utils import get_settings, save_group_settings
-from database.search_query_utils import normalize_search_punctuation
+from database.search_query_utils import (
+    normalize_search_punctuation,
+    build_search_tokens,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -118,13 +121,14 @@ class Media(Document):
     file_type = fields.StrField(allow_none=True)
     mime_type = fields.StrField(allow_none=True)
     caption = fields.StrField(allow_none=True)
+    search_tokens = fields.ListField(fields.StrField(), allow_none=True)
 
     # ThunderF2L source information
     source_chat_id = fields.IntField(allow_none=True)
     source_message_id = fields.IntField(allow_none=True)
 
     class Meta:
-        indexes = ("$file_name",)
+        indexes = ("$file_name", "search_tokens")
         collection_name = COLLECTION_NAME
 
 
@@ -296,6 +300,7 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
             file_type=media.file_type,
             mime_type=media.mime_type,
             caption=caption,
+            search_tokens=build_search_tokens(file_name, caption),
             source_chat_id=source_chat_id,
             source_message_id=source_message_id
         )
@@ -498,6 +503,66 @@ def _build_query_regex(query: str):
 
 
 # =========================================================
+# INDEXED SEARCH CANDIDATE FILTER
+# =========================================================
+
+def _build_indexed_candidate_filter(query):
+    """Narrow regex searches with indexed tokens while preserving legacy docs.
+
+    The original filename/caption regex remains mandatory. Documents not yet
+    backfilled are included through the missing-field branch so migration can
+    run gradually without causing false no-result responses.
+    """
+    queries = query if isinstance(query, list) else [query]
+    query_filters = []
+
+    for item in queries:
+        raw_normalized = normalize_search_punctuation(item or "")
+        if raw_normalized in QUALITY_ALIASES:
+            words = [raw_normalized]
+        else:
+            words = _normalize_query_string(str(item or "")).split()
+
+        if not words:
+            return None
+
+        word_filters = []
+        for word in words:
+            aliases = (
+                REGIONAL_LANGUAGE_ALIASES.get(word)
+                or QUALITY_ALIASES.get(word)
+                or [word]
+            )
+            alias_filters = []
+            for alias in aliases:
+                alias_tokens = normalize_search_punctuation(alias).split()
+                if alias_tokens:
+                    alias_filters.append({
+                        "search_tokens": {"$all": alias_tokens}
+                    })
+            if not alias_filters:
+                return None
+            word_filters.append({"$or": alias_filters})
+
+        query_filters.append({"$and": word_filters})
+
+    if not query_filters:
+        return None
+
+    indexed_match = (
+        query_filters[0]
+        if len(query_filters) == 1
+        else {"$or": query_filters}
+    )
+    return {
+        "$or": [
+            indexed_match,
+            {"search_tokens": {"$exists": False}},
+        ]
+    }
+
+
+# =========================================================
 # BUILD DATABASE FILTER
 # =========================================================
 
@@ -616,6 +681,18 @@ async def get_search_results(
 
         if not mongo_filter:
             return [], "", 0
+
+        # Use the multikey token index to reduce candidates. Keep the original
+        # regex filter in the same $and expression for identical search
+        # semantics, and retain an explicit legacy branch during backfill.
+        indexed_candidates = _build_indexed_candidate_filter(query)
+        if indexed_candidates:
+            mongo_filter = {
+                "$and": [
+                    mongo_filter,
+                    indexed_candidates,
+                ]
+            }
 
         # -------------------------------------------------
         # ULTRA FAST MODE
