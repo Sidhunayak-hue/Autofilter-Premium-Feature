@@ -3888,6 +3888,11 @@ def _parse_deep_link_request(raw_text: str) -> dict | None:
             text, re.IGNORECASE,
         )
     if not ep_match:
+        ep_match = re.search(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})\s+Episode\s*0*(\d{1,3})\b",
+            text, re.IGNORECASE,
+        )
+    if not ep_match:
         return None
 
     season, episode = int(ep_match.group(1)), int(ep_match.group(2))
