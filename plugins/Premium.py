@@ -4566,9 +4566,9 @@ async def auto_filter(
                         # This keeps the existing fast path and all file filters intact.
                         correction_query = _strip_season_tokens(_strip_quality_tokens(search))
                         correction_query = re.sub(
-                            r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", correction_query
+                            r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                         )
-                        correction_query = re.sub(r"\\s+", " ", correction_query).strip()
+                        correction_query = re.sub(r"\s+", " ", correction_query).strip()
                         correction = None
                         if settings.get("spell_check", True) and correction_query:
                             correction = await resolve_title_correction(correction_query)
@@ -4577,7 +4577,7 @@ async def auto_filter(
                             corrected_title = str(correction.get("title") or "").strip()
                             if corrected_title:
                                 year_match = re.search(
-                                    r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", search
+                                    r"(?<!\d)((?:19|20)\d{2})(?!\d)", search
                                 )
                                 quality_tokens = list(dict.fromkeys(
                                     match.group(1).lower()
@@ -4597,11 +4597,11 @@ async def auto_filter(
                                     # failed query's pool before retrying the canonical title.
                                     BASE_SEARCH_POOL_CACHE.pop(key, None)
                                     corrected_db_search = re.sub(
-                                        r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)",
+                                        r"(?<!\d)(?:19|20)\d{2}(?!\d)",
                                         " ", corrected_search,
                                     )
                                     corrected_db_search = re.sub(
-                                        r"\\s+", " ", corrected_db_search
+                                        r"\s+", " ", corrected_db_search
                                     ).strip() or corrected_search
                                     files, offset, total_results = await get_ordered_page_files(
                                         message.chat.id,
