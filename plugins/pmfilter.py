@@ -1140,13 +1140,19 @@ async def _open_entry_results_directly(
         )
         pool_files = [f for f in raw_pool if _file_matches_entry(f, entry)] or raw_pool
 
-    if selected_qual:
-        matched_files = [
-            f for f in pool_files
-            if (_extract_quality_from_file(f) or "").lower() == selected_qual
-        ]
-    else:
-        matched_files = pool_files
+    # Route quality-picker selections through the same per-episode fallback
+    # used by filter callbacks. Exact-filtering here would discard every
+    # alternate-quality episode before auto_filter can build the final list.
+    matched_files = (
+        _filter_files_by_quality_and_language(pool_files, quality=selected_qual)
+        if selected_qual
+        else pool_files
+    )
+    logger.info(
+        "PICK_QUALITY_FALLBACK title=%r season=%s selected=%s candidates=%d results=%d",
+        search_base, strict_season, selected_qual or "all",
+        len(pool_files), len(matched_files),
+    )
 
     if picker_msg is not None:
         try:
