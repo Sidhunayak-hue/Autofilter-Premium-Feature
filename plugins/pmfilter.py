@@ -4164,21 +4164,22 @@ async def auto_filter(
                         deep_pool = await _fetch_candidate_files(
                             message.chat.id, search, key=key
                         )
+                        deep_candidate_count = len(deep_pool)
                         if deep_requested_year:
                             wanted_title = simplify_search_query(
                                 _strip_season_tokens(_strip_quality_tokens(search))
                             )
-                            deep_pool = [
-                                candidate for candidate in deep_pool
-                                if (
-                                    (lambda info: matches_requested_title_year(
-                                        wanted_title,
-                                        deep_requested_year,
-                                        simplify_search_query(info.get("title") or ""),
-                                        str(info.get("year") or "").strip(),
-                                    ))(parse_file_entry(candidate))
-                                )
-                            ]
+                            year_matched_pool = []
+                            for candidate in deep_pool:
+                                info = parse_file_entry(candidate)
+                                if matches_requested_title_year(
+                                    wanted_title,
+                                    deep_requested_year,
+                                    simplify_search_query(info.get("title") or ""),
+                                    str(info.get("year") or "").strip(),
+                                ):
+                                    year_matched_pool.append(candidate)
+                            deep_pool = year_matched_pool
                         if deep_requested_language:
                             deep_pool = [
                                 candidate for candidate in deep_pool
@@ -4205,7 +4206,7 @@ async def auto_filter(
                         logger.info(
                             "GETFILE_METADATA_FILTER title_query=%r year=%r language=%r candidates=%d matched=%d quality=%r",
                             search, deep_requested_year, deep_requested_language,
-                            len(await _fetch_candidate_files(message.chat.id, search, key=key)) if False else len(deep_pool),
+                            deep_candidate_count,
                             total_results, deep_link_quality,
                         )
 
