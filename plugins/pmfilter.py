@@ -29,6 +29,7 @@ from database.search_query_utils import (
     extract_requested_language,
     matches_requested_title_year,
 )
+from database.series_quality_utils import select_episode_quality_fallback
 import asyncio
 import difflib
 import html
@@ -1576,11 +1577,38 @@ def _filter_files_by_quality_and_language(
 ) -> list:
     matched = list(files or [])
     q_norm = (quality or "").lower().strip()
-    if q_norm and q_norm != "all":
-        matched = [f for f in matched if _extract_quality_from_file(f) == q_norm]
+
+    # Apply language first so fallback can never introduce another audio track.
     if lang_code and lang_code != "all":
         matched = [f for f in matched if _file_matches_language(f, lang_code)]
-    return matched
+
+    if not q_norm or q_norm == "all":
+        return matched
+
+    episode_entries = []
+    has_episode_metadata = False
+    for file in matched:
+        episode = extract_season_episode(file)
+        if episode is not None:
+            has_episode_metadata = True
+        episode_entries.append({
+            "file": file,
+            "episode_key": episode,
+            "quality": _extract_quality_from_file(file),
+            "size": _file_size_bytes(file),
+        })
+
+    # Movies and non-episodic files retain exact quality matching. For series,
+    # keep the requested quality per episode and fill only gaps with the best
+    # available lower quality. The episode key includes season number.
+    if has_episode_metadata:
+        return select_episode_quality_fallback(
+            episode_entries,
+            selected_quality=q_norm,
+            quality_order=QUALITY_ORDER,
+        )
+
+    return [f for f in matched if _extract_quality_from_file(f) == q_norm]
 
 
 async def get_combined_filtered_page_files(
