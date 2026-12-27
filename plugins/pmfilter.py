@@ -4079,7 +4079,7 @@ async def auto_filter(
                         # otherwise the first filtered fetch runs with an empty state
                         # and can mix seasons or lose the selected filter on pagination.
                         selected_deep_quality = str(deep_link_quality).lower().strip()
-                        season_match = re.search(r"\\bS\\s*0*(\\d{1,2})\\b", search, re.IGNORECASE) if not requested_seasons else None
+                        season_match = re.search(r"\bS\s*0*(\d{1,2})\b", search, re.IGNORECASE) if not requested_seasons else None
                         deep_season = int(season_match.group(1)) if season_match else None
                         _set_active_filter_state(key, {
                             "quality": selected_deep_quality,
