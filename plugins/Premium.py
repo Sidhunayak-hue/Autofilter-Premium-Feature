@@ -605,6 +605,43 @@ def simplify_search_query(raw_text: str) -> str:
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
 
+_SEARCH_METADATA_SEPARATORS_RE = re.compile(r"\\s*[·‧•|]\\s*")
+_SEARCH_GENRE_WORDS = {
+    "action", "adventure", "animation", "biography", "comedy", "crime",
+    "documentary", "drama", "family", "fantasy", "history", "horror",
+    "music", "musical", "mystery", "romance", "sci", "fi", "scifi",
+    "science", "fiction", "sport", "sports", "thriller", "war", "western",
+}
+
+
+def strip_search_metadata(raw_query: str) -> str:
+    """Remove separated genre/runtime labels while preserving the full title."""
+    raw = str(raw_query or "").strip()
+    if not raw:
+        return ""
+
+    segments = _SEARCH_METADATA_SEPARATORS_RE.split(raw)
+    title = segments[0].strip()
+    runtime_re = re.compile(
+        r"(?i)\\b\\d+\\s*(?:h|hr|hrs|hour|hours)"
+        r"(?:\\s*\\d+\\s*(?:m|min|mins|minute|minutes))?\\b"
+        r"|\\b\\d+\\s*(?:m|min|mins|minute|minutes)\\b"
+    )
+
+    for segment in segments[1:]:
+        without_runtime = runtime_re.sub(" ", segment).strip(" \\t,;:/-")
+        if not without_runtime:
+            continue
+        words = re.findall(r"[a-z]+", without_runtime.casefold())
+        if words and all(word in _SEARCH_GENRE_WORDS for word in words):
+            continue
+        title += " " + segment
+
+    # Runtime labels may also be appended to the title without a separator.
+    title = runtime_re.sub(" ", title)
+    return re.sub(r"\\s+", " ", title).strip()
+
+
 def _extract_quality_from_file(file) -> str | None:
     text = f"{getattr(file, 'file_name', '') or ''} {getattr(file, 'caption', '') or ''}"
     qm = QUALITY_EXTRACT_RE.search(text)
@@ -4254,6 +4291,10 @@ async def auto_filter(
                     search = search.replace("-", " ")
                     search = search.replace(":", "")
 
+                    # Remove only clearly separated genre/runtime metadata.
+                    # Keep the title and year intact for title/year matching.
+                    search = strip_search_metadata(search)
+
                     # Explicit season requests must be hard filters, not
                     # ordinary title searches that can return Season 1.
                     requested_season_match = re.search(
@@ -4283,11 +4324,11 @@ async def auto_filter(
                     # Search the DB by title, but preserve the original query for
                     # build_search_entries() so it can still apply the year check.
                     db_search = re.sub(
-                        r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)",
+                        r"(?<!\d)(?:19|20)\d{2}(?!\d)",
                         " ",
                         search,
                     )
-                    db_search = re.sub(r"\\s+", " ", db_search).strip() or search
+                    db_search = re.sub(r"\s+", " ", db_search).strip() or search
 
                     cache_key = f"{key}:{db_search}"
                     # Overlap poster lookup with the MongoDB search.
