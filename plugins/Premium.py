@@ -22,7 +22,7 @@ from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidD
 from database.refer import referdb
 from database.users_chats_db import db
 from database.poster_db import find_poster_record
-from database.title_corrections import resolve_title_correction, normalize_title_key
+from database.title_corrections import resolve_title_correction, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
 import html
@@ -4576,9 +4576,6 @@ async def auto_filter(
                         if correction:
                             corrected_title = str(correction.get("title") or "").strip()
                             if corrected_title:
-                                year_match = re.search(
-                                    r"(?<!\d)((?:19|20)\d{2})(?!\d)", search
-                                )
                                 quality_tokens = list(dict.fromkeys(
                                     match.group(1).lower()
                                     for match in QUALITY_EXTRACT_RE.finditer(search)
@@ -4586,16 +4583,12 @@ async def auto_filter(
                                 requested_episode_for_correction = _requested_episode_from_text(
                                     getattr(message, "text", "") or search
                                 )
-                                episode_suffix = (
-                                    [f"S{requested_episode_for_correction[0]:02d}E{requested_episode_for_correction[1]:02d}"]
-                                    if requested_episode_for_correction else []
+                                corrected_search = rebuild_search_query(
+                                    search,
+                                    corrected_title,
+                                    quality_tokens=quality_tokens,
+                                    episode=requested_episode_for_correction,
                                 )
-                                suffix = (
-                                    ([year_match.group(1)] if year_match else [])
-                                    + episode_suffix
-                                    + quality_tokens
-                                )
-                                corrected_search = " ".join([corrected_title, *suffix]).strip()
                                 canonical_search_for_no_results = corrected_search
 
                                 if normalize_title_key(corrected_title) != normalize_title_key(correction_query):
