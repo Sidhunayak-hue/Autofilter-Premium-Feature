@@ -6,7 +6,7 @@ import re
 
 def extract_requested_release_year(query: str) -> str | None:
     """Extract one explicit four-digit release year from a search query."""
-    match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", str(query or ""))
+    match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(query or ""))
     return match.group(1) if match else None
 
 
