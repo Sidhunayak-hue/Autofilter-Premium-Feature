@@ -66,7 +66,13 @@ def matches_requested_title_year(
         # Accept the complete requested phrase at token boundaries anywhere in
         # the parsed title, but only after the exact release year is verified.
         title_pattern = rf"(?:^| ){re.escape(query_title)}(?: |$)"
-        if not re.search(title_pattern, file_title):
+        title_match = re.search(title_pattern, file_title)
+        if not title_match:
+            return False
+        # Permit a short leading label (e.g. "Batman") but not a query
+        # buried deep inside an unrelated title/description.
+        leading_words = file_title[:title_match.start()].strip().split()
+        if len(leading_words) > 2:
             return False
     return True
 
