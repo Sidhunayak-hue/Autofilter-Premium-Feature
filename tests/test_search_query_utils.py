@@ -69,6 +69,14 @@ class YearQualifiedIdentityTests(unittest.TestCase):
     def test_exact_title_and_year_is_allowed(self):
         self.assertTrue(matches_requested_title_year("dark", "2017", "dark", "2017"))
 
+    def test_justice_league_2017_rejects_other_year(self):
+        self.assertTrue(matches_requested_title_year(
+            "justice league", "2017", "justice league", "2017",
+        ))
+        self.assertFalse(matches_requested_title_year(
+            "justice league", "2017", "justice league", "2021",
+        ))
+
     def test_franchise_subtitle_with_exact_year_is_allowed(self):
         self.assertTrue(matches_requested_title_year(
             "pirates of the caribbean", "2003",
@@ -117,6 +125,12 @@ class YearQualifiedIdentityTests(unittest.TestCase):
         self.assertEqual(extract_requested_release_year("The Dark Knight 2008"), "2008")
         self.assertEqual(extract_requested_release_year("Avatar 2099"), "2099")
         self.assertIsNone(extract_requested_release_year("Pirates of the Caribbean"))
+
+    def test_getfile_slug_keeps_justice_league_release_year(self):
+        self.assertEqual(
+            extract_requested_release_year("Justice-League-2017-telugu"),
+            "2017",
+        )
 
     def test_getfile_slug_preserves_language_constraint(self):
         self.assertEqual(
