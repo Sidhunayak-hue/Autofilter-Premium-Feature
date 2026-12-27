@@ -115,7 +115,37 @@ async def notify_matching_requests(client, filename):
             await col.update_one({"_id": request["_id"]}, {"$set": {"status": "notified"}})
             sent += 1
         except Exception as exc:
-            logger.warning("Notify Me delivery failed for user %s: %s", request.get("user_id"), exc)
+            # Do not retry users the bot can never message (blocked bot,
+            # deleted account, or a private chat the user has never opened).
+            error_name = type(exc).__name__
+            if error_name in {
+                "PeerIdInvalid",
+                "UserIsBlocked",
+                "InputUserDeactivated",
+                "UserDeactivated",
+                "ChatWriteForbidden",
+            }:
+                await col.update_one(
+                    {"_id": request["_id"]},
+                    {
+                        "$set": {
+                            "status": "undeliverable",
+                            "delivery_error": error_name,
+                            "delivery_failed_at": __import__("datetime").datetime.utcnow(),
+                        }
+                    },
+                )
+                logger.info(
+                    "Notify Me request marked undeliverable for user %s: %s",
+                    request.get("user_id"),
+                    error_name,
+                )
+            else:
+                logger.warning(
+                    "Notify Me delivery failed for user %s: %s",
+                    request.get("user_id"),
+                    exc,
+                )
     return sent
 
 
