@@ -66,7 +66,8 @@ def extract_requested_season(value: str) -> int | None:
     return int(next(group for group in match.groups() if group))
 
 
-def matches_requested_title_year(    query_title: str,
+def matches_requested_title_year(
+    query_title: str,
     query_year: str,
     file_title: str,
     file_year: str,
