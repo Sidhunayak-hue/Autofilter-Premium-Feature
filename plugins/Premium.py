@@ -4424,6 +4424,10 @@ async def auto_filter(
 ):
     poster_task = None
     request_started = time.perf_counter()
+    # Defaults are required for picker callbacks, which enter through the
+    # direct_search/direct_files path and skip the normal query parser.
+    requested_seasons = []
+    requested_season = None
     try:
         if not spoll:
             message = msg
