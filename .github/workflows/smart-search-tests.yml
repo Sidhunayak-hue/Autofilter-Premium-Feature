@@ -6,6 +6,7 @@ on:
       - smart-search-spelling-upgrade
       - smart-search-verification-fixes
       - smart-search-ci-fix
+      - fix/philosophers-apostrophe-search
   pull_request:
     branches:
       - main
