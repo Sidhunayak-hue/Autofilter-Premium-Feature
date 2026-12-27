@@ -25,7 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
-from database.search_query_utils import extract_multi_season_request, matches_requested_title_year
+from database.search_query_utils import extract_multi_season_request, matches_requested_title_year, is_plausible_release_year
 import html
 import hashlib
 import re
@@ -999,7 +999,11 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
                     )
                     for token in q_tokens
                 ]
-                if title_ratio < 0.86 or not token_scores or min(token_scores) < 0.78:
+                # Franchise searches may match a full base title plus a sequel
+                # subtitle (e.g. "Jurassic Park II The Lost World"). Require every
+                # query token to match, but do not require the entire longer sequel
+                # title to have near-identical length.
+                if not token_scores or min(token_scores) < 0.78 or title_ratio < 0.45:
                     continue
 
             has_token = True
@@ -4531,6 +4535,26 @@ async def auto_filter(
                                 correction_query, canonical_title,
                             )
 
+                    # Reject impossible far-future release years before the title-only DB
+                    # query can return older files with the same words. Keep a small
+                    # future window for announced/upcoming releases.
+                    requested_year_match = re.search(
+                        r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", search
+                    )
+                    if requested_year_match and not is_plausible_release_year(
+                        requested_year_match.group(1)
+                    ):
+                        logger.info(
+                            "SMART_SEARCH_YEAR_REJECT query=%r requested_year=%s",
+                            search, requested_year_match.group(1),
+                        )
+                        if poster_task and not poster_task.done():
+                            poster_task.cancel()
+                        await send_no_files_log(client, message, search)
+                        return await advantage_spell_chok(
+                            client, message, search_override=search, skip_suggestions=True
+                        )
+
                     # Release years are metadata, not reliable filename tokens.
                     # Many indexed episode files omit the year even though the
                     # poster/title catalogue knows it (for example Dark 2017).
@@ -4555,11 +4579,37 @@ async def auto_filter(
                         cache_key=cache_key,
                         strict_season=requested_season,
                     )
+                    # Keep the complete DB candidate pool for title grouping. The
+                    # paginated first page can contain only one franchise entry (e.g.
+                    # Jurassic Park 1993) while later pages contain its sequels.
+                    candidate_pool = await _fetch_candidate_files(
+                        message.chat.id, db_search, key=key,
+                        strict_season=requested_season,
+                    )
+                    if requested_year_match:
+                        requested_year = requested_year_match.group(1)
+                        candidate_pool = [
+                            candidate for candidate in candidate_pool
+                            if matches_requested_title_year(
+                                simplify_search_query(_strip_season_tokens(db_search)),
+                                requested_year,
+                                simplify_search_query(parse_file_entry(candidate).get("title") or ""),
+                                str(parse_file_entry(candidate).get("year") or ""),
+                            )
+                        ]
+                        if not candidate_pool:
+                            logger.info(
+                                "SMART_SEARCH_YEAR_NO_MATCH query=%r requested_year=%s",
+                                search, requested_year,
+                            )
+                            if poster_task and not poster_task.done():
+                                poster_task.cancel()
+                            await send_no_files_log(client, message, search)
+                            return await advantage_spell_chok(
+                                client, message, search_override=search, skip_suggestions=True
+                            )
+                        files, offset, total_results = _paginate_files(candidate_pool, 0, settings)
                     if requested_seasons:
-                        # get_ordered_page_files has populated the full title
-                        # candidate pool. Filter it before pagination so every
-                        # requested season remains available to the page/filter UI.
-                        candidate_pool = await _fetch_candidate_files(message.chat.id, db_search, key=key)
                         season_files = [
                             candidate for candidate in candidate_pool
                             if any(_file_matches_season(candidate, season) for season in requested_seasons)
@@ -4567,10 +4617,14 @@ async def auto_filter(
                         base_pool_files = season_files
                         _cache_set(BASE_SEARCH_POOL_CACHE, key, season_files)
                         files, offset, total_results = _paginate_files(season_files, 0, settings)
+                        candidate_pool = season_files
                         logger.info(
                             "MULTI_SEASON_FILTER query=%r seasons=%s candidates=%d matched=%d",
                             search, requested_seasons, len(candidate_pool), total_results,
                         )
+                    else:
+                        base_pool_files = candidate_pool
+                        _cache_set(BASE_SEARCH_POOL_CACHE, key, candidate_pool)
 
                     logger.info("SEARCH_TIMING stage=candidate_complete query=%r ms=%.1f files=%d total=%d", search, (time.perf_counter() - candidate_started) * 1000, len(files or []), total_results)
 
