@@ -247,6 +247,89 @@ def _store_temp_files(key: str, files: list):
         temp.GETALL[key] = files
 
 
+async def _save_page_session(key: str, search: str, state: dict | None = None):
+    """Persist Get Files pagination state without importing the legacy plugin."""
+    try:
+        payload = {
+            "_id": str(key),
+            "search": str(search or ""),
+            "state": dict(state or {}),
+            "updated_at": datetime.now(timezone.utc),
+        }
+        await db.db["filter_page_sessions"].replace_one(
+            {"_id": str(key)}, payload, upsert=True
+        )
+    except Exception as e:
+        logger.warning("Could not persist pagination session %s: %s", key, e)
+
+
+async def _load_page_session(key: str):
+    """Restore a persisted pagination session when process-local caches are gone."""
+    try:
+        doc = await db.db["filter_page_sessions"].find_one({"_id": str(key)})
+        if not doc or not doc.get("search"):
+            return None
+        search = str(doc["search"])
+        _cache_set(FRESH, key, search)
+        state = doc.get("state")
+        if isinstance(state, dict):
+            _set_active_filter_state(key, state)
+        return search
+    except Exception as e:
+        logger.warning("Could not restore pagination session %s: %s", key, e)
+        return None
+
+
+async def _recover_callback_search(key: str, message):
+    """Recover the query from memory, the persisted session, or its result caption."""
+    search = BUTTONS.get(key) or FRESH.get(key)
+    if search:
+        return str(search).strip()
+
+    search = await _load_page_session(key)
+    if search:
+        return str(search).strip()
+
+    candidates = [
+        getattr(message, "caption", None),
+        getattr(message, "text", None),
+    ]
+    reply = getattr(message, "reply_to_message", None)
+    if reply is not None:
+        candidates.extend([
+            getattr(reply, "text", None),
+            getattr(reply, "caption", None),
+        ])
+
+    for raw in candidates:
+        if not raw:
+            continue
+        plain = html.unescape(re.sub(r"<[^>]*>", " ", str(raw)))
+        match = re.search(
+            r"Target\s+File\s*:\s*(.+?)(?:\r?\n|$)",
+            plain,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if not match:
+            normalized = re.sub(r"\s+", " ", plain).strip()
+            match = re.search(
+                r"Target\s+File\s*:\s*(.+?)(?:\s+⬇️|$)",
+                normalized,
+                re.IGNORECASE,
+            )
+        if match:
+            recovered = re.sub(r"\s+", " ", match.group(1)).strip(" \t:|")
+            if recovered:
+                _cache_set(FRESH, key, recovered)
+                await _save_page_session(key, recovered, _get_active_filter_state(key))
+                logger.info(
+                    "Recovered pagination search from result message: key=%s query=%s",
+                    key, recovered,
+                )
+                return recovered
+    return None
+
+
 def _message_cache_key(msg) -> str | None:
     chat = getattr(msg, "chat", None)
     msg_id = getattr(msg, "id", None)
@@ -2543,26 +2626,18 @@ async def next_page(bot, query):
         offset = int(offset)
     except Exception:
         offset = 0
-    search = BUTTONS.get(key) if BUTTONS.get(key) is not None else FRESH.get(key)
+    search = await _recover_callback_search(key, query.message)
     if not search:
-        # Get Files deep links are created by pmfilter.py, which owns the
-        # persisted pagination session and its recovery logic. The Premium
-        # module has separate in-memory caches, so delegate cache misses to
-        # that handler instead of incorrectly reporting an expired session.
         logger.warning(
-            "Pagination cache miss in Premium; delegating persisted session: key=%s chat_id=%s message_id=%s",
+            "Pagination session unavailable in Premium: key=%s chat_id=%s message_id=%s",
             key, query.message.chat.id, query.message.id,
         )
-        try:
-            from plugins import pmfilter
-            return await pmfilter.next_page(bot, query)
-        except Exception:
-            logger.exception("Failed to delegate pagination to pmfilter: key=%s", key)
-            await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
-            return
+        await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
+        return
 
     settings = await get_settings(query.message.chat.id) or {}
     state = _get_active_filter_state(key)
+    await _save_page_session(key, search, state)
     strict_season = state.get("season")
 
     if state.get("quality") or state.get("language"):
@@ -4542,6 +4617,7 @@ async def _run_exact_deep_link_search(
         direct_files=sort_episode_files(exact),
         base_pool_files=exact,
         initial_quality=deep_link_quality,
+        persist_session=True,
     )
     return True
 
@@ -4557,6 +4633,7 @@ async def auto_filter(
     initial_quality=None,
     deep_link=False,
     deep_link_quality=None,
+    persist_session=False,
 ):
     poster_task = None
     request_started = time.perf_counter()
@@ -5179,6 +5256,10 @@ async def auto_filter(
             "locked_quality": q_init or None,
             "season": detected_season,
         })
+        if deep_link or persist_session:
+            await _save_page_session(
+                key, search, _get_active_filter_state(key)
+            )
 
         btn = build_result_buttons(
             page_files=files,
