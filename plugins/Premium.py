@@ -605,7 +605,7 @@ def simplify_search_query(raw_text: str) -> str:
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
 
-_SEARCH_METADATA_SEPARATORS_RE = re.compile(r"\\s*[·‧•|]\\s*")
+_SEARCH_METADATA_SEPARATORS_RE = re.compile(r"\s*[·‧•|]\s*")
 _SEARCH_GENRE_WORDS = {
     "action", "adventure", "animation", "biography", "comedy", "crime",
     "documentary", "drama", "family", "fantasy", "history", "horror",
@@ -623,13 +623,13 @@ def strip_search_metadata(raw_query: str) -> str:
     segments = _SEARCH_METADATA_SEPARATORS_RE.split(raw)
     title = segments[0].strip()
     runtime_re = re.compile(
-        r"(?i)\\b\\d+\\s*(?:h|hr|hrs|hour|hours)"
-        r"(?:\\s*\\d+\\s*(?:m|min|mins|minute|minutes))?\\b"
-        r"|\\b\\d+\\s*(?:m|min|mins|minute|minutes)\\b"
+        r"(?i)\b\d+\s*(?:h|hr|hrs|hour|hours)"
+        r"(?:\s*\d+\s*(?:m|min|mins|minute|minutes))?\b"
+        r"|\b\d+\s*(?:m|min|mins|minute|minutes)\b"
     )
 
     for segment in segments[1:]:
-        without_runtime = runtime_re.sub(" ", segment).strip(" \\t,;:/-")
+        without_runtime = runtime_re.sub(" ", segment).strip(" \t,;:/-")
         if not without_runtime:
             continue
         words = re.findall(r"[a-z]+", without_runtime.casefold())
@@ -639,7 +639,7 @@ def strip_search_metadata(raw_query: str) -> str:
 
     # Runtime labels may also be appended to the title without a separator.
     title = runtime_re.sub(" ", title)
-    return re.sub(r"\\s+", " ", title).strip()
+    return re.sub(r"\s+", " ", title).strip()
 
 
 def _extract_quality_from_file(file) -> str | None:
