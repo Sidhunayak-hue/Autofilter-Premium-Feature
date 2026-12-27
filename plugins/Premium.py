@@ -4584,16 +4584,35 @@ async def auto_filter(
                         strict_season=requested_season,
                     )
                     if requested_year:
-                        candidate_pool = [
-                            candidate for candidate in candidate_pool
-                            if matches_requested_title_year(
-                                simplify_search_query(_strip_season_tokens(db_search)),
-                                requested_year,
-                                simplify_search_query(parse_file_entry(candidate).get("title") or ""),
-                                str(parse_file_entry(candidate).get("year") or ""),
+                        year_query_title = simplify_search_query(_strip_season_tokens(db_search))
+                        year_candidate_rows = []
+                        year_matches = []
+                        year_counts = {}
+                        for candidate in candidate_pool:
+                            parsed_candidate = parse_file_entry(candidate)
+                            parsed_title = simplify_search_query(parsed_candidate.get("title") or "")
+                            parsed_year = str(parsed_candidate.get("year") or "")
+                            year_counts[parsed_year or "<missing>"] = year_counts.get(parsed_year or "<missing>", 0) + 1
+                            is_year_match = matches_requested_title_year(
+                                year_query_title, requested_year, parsed_title, parsed_year
                             )
-                        ]
+                            if is_year_match:
+                                year_matches.append(candidate)
+                            elif len(year_candidate_rows) < 8:
+                                raw_name = str(getattr(candidate, "file_name", "") or getattr(candidate, "caption", "") or "")
+                                year_candidate_rows.append({
+                                    "type": type(candidate).__name__,
+                                    "file_name": raw_name[:180],
+                                    "parsed_title": parsed_title[:140],
+                                    "parsed_year": parsed_year or "<missing>",
+                                })
+                        candidate_pool = year_matches
                         if not candidate_pool:
+                            logger.info(
+                                "SMART_SEARCH_YEAR_DIAGNOSTIC query=%r requested_year=%s normalized_query=%r candidate_count=%d parsed_year_counts=%r rejected_samples=%r",
+                                search, requested_year, year_query_title,
+                                sum(year_counts.values()), year_counts, year_candidate_rows,
+                            )
                             logger.info(
                                 "SMART_SEARCH_YEAR_NO_MATCH query=%r requested_year=%s",
                                 search, requested_year,
