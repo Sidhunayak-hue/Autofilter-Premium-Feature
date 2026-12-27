@@ -26,6 +26,7 @@ from database.title_corrections import resolve_title_correction, resolve_verifie
 import asyncio
 import difflib
 from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_season, matches_requested_title_year, is_plausible_release_year
+from database.series_quality_utils import select_episode_quality_fallback
 import html
 import hashlib
 import re
@@ -1250,13 +1251,10 @@ async def _open_entry_results_directly(
         len(season_pool), len(scoped_files),
     )
 
-    if selected_qual:
-        matched_files = [
-            f for f in pool_files
-            if (_extract_quality_from_file(f) or "").lower().strip() == selected_qual
-        ]
-    else:
-        matched_files = pool_files
+    matched_files = (
+        _filter_files_by_quality_and_language(pool_files, quality=selected_qual)
+        if selected_qual else pool_files
+    )
 
     logger.info(
         "Picker result filtering complete: title=%r season=%r quality=%r matched=%d",
@@ -1765,11 +1763,39 @@ def _filter_files_by_quality_and_language(
 ) -> list:
     matched = list(files or [])
     q_norm = (quality or "").lower().strip()
-    if q_norm and q_norm != "all":
-        matched = [f for f in matched if _extract_quality_from_file(f) == q_norm]
+
+    # Restrict language before selecting fallback qualities so another audio
+    # track can never be introduced to fill a missing episode.
     if lang_code and lang_code != "all":
         matched = [f for f in matched if _file_matches_language(f, lang_code)]
-    return matched
+
+    if not q_norm or q_norm == "all":
+        return matched
+
+    episode_entries = []
+    has_episode_metadata = False
+    for file in matched:
+        episode = extract_season_episode(file)
+        if episode is not None:
+            has_episode_metadata = True
+        episode_entries.append({
+            "file": file,
+            "episode_key": episode,
+            "quality": _extract_quality_from_file(file),
+            "size": _file_size_bytes(file),
+        })
+
+    # Series: retain one best/nearest file per episode, including unknown
+    # quality only when no recognized quality exists for that episode.
+    # Movies and other non-episodic files remain exact-quality matches.
+    if has_episode_metadata:
+        return select_episode_quality_fallback(
+            episode_entries,
+            selected_quality=q_norm,
+            quality_order=QUALITY_ORDER,
+        )
+
+    return [f for f in matched if _extract_quality_from_file(f) == q_norm]
 
 
 async def get_combined_filtered_page_files(
@@ -2280,13 +2306,10 @@ async def pick_quality_callback(client: Client, query: CallbackQuery):
         strict_season, selected_qual, len(season_pool), len(title_matches),
     )
 
-    if selected_qual:
-        matched_files = [
-            f for f in pool_files
-            if (_extract_quality_from_file(f) or "").lower().strip() == selected_qual
-        ]
-    else:
-        matched_files = pool_files
+    matched_files = (
+        _filter_files_by_quality_and_language(pool_files, quality=selected_qual)
+        if selected_qual else pool_files
+    )
 
     logger.info(
         "Quality callback results: title=%r season=%r quality=%r matched=%d",
