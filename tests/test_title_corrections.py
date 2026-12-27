@@ -22,6 +22,10 @@ class VerifiedAliasTests(unittest.TestCase):
         self.assertEqual(resolve_verified_alias("vrushskarma")["title"], "Vrushakarma")
         self.assertEqual(resolve_verified_alias("iam kathlan")["title"], "I Am Kathalan")
 
+    def test_unverified_variants_are_not_forced(self):
+        self.assertIsNone(resolve_verified_alias("avesvakarama"))
+        self.assertIsNone(resolve_verified_alias("aakadam lo oka tara"))
+
 class CatalogueScoringTests(unittest.TestCase):
     def test_joined_split_and_phonetic_spelling(self):
         result = rank_catalog_candidates(
