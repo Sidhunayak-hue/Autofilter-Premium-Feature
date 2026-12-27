@@ -38,7 +38,8 @@ from datetime import datetime, timedelta, timezone
 lock = asyncio.Lock()
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.WARNING)
+# Search-stage diagnostics are needed to verify matching accuracy and latency.
+logger.setLevel(logging.INFO)
 
 
 TIMEZONE = "Asia/Kolkata"
@@ -600,7 +601,9 @@ def simplify_search_query(raw_text: str) -> str:
     text = (raw_text or "").strip().lower()
     text = re.sub(r"@\S+|https?://\S+|www\.\S+", " ", text)
     text = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", text)
-    text = re.sub(r"[._\-:/\\()\[\]{}]+", " ", text)
+    # Treat title punctuation (including ampersands) as separators so
+    # equivalent catalogue/file spellings normalize to the same title key.
+    text = re.sub(r"[._\\-:/\\\\()\\[\\]{}&'’!?,]+", " ", text)
     tokens = [t for t in text.split() if t and t not in SEARCH_NOISE_TOKENS]
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
@@ -848,71 +851,6 @@ def parse_file_entry(file) -> dict:
 
 
 
-def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
-    """Extract explicit multi-season requests and return (seasons, clean title).
-
-    Supports forms such as Loki Season 1 & 2, Seasons 1 and 2,
-    Season 1, Season 2, and S01 + S02. Single-season requests stay
-    on the existing strict-season path.
-    """
-    text = str(value or "")
-    patterns = (
-        re.compile(
-            r"\bseasons?\s*0*(\d{1,2})"
-            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:seasons?\s*)?0*\d{1,2})+)",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
-            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:S\s*)?0*\d{1,2})+)",
-            re.IGNORECASE,
-        ),
-    )
-    for pattern in patterns:
-        match = pattern.search(text)
-        if not match:
-            continue
-        numbers = [int(n) for n in re.findall(r"\d{1,2}", match.group(0))]
-        seasons = sorted({n for n in numbers if 1 <= n <= 20})
-        if len(seasons) < 2:
-            continue
-        title = (text[:match.start()] + " " + text[match.end():])
-        title = re.sub(r"\s+", " ", title).strip(" ,&+.-_")
-        if title:
-            return seasons, title
-    return [], text
-
-
-
-def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
-    """Extract explicit multi-season requests and return the clean title."""
-    text = str(value or "")
-    patterns = (
-        re.compile(
-            r"\bseasons?\s*0*(\d{1,2})"
-            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:seasons?\s*)?0*\d{1,2})+)",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
-            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:S\s*)?0*\d{1,2})+)",
-            re.IGNORECASE,
-        ),
-    )
-    for pattern in patterns:
-        match = pattern.search(text)
-        if not match:
-            continue
-        numbers = [int(n) for n in re.findall(r"\d{1,2}", match.group(0))]
-        seasons = sorted({n for n in numbers if 1 <= n <= 20})
-        if len(seasons) < 2:
-            continue
-        title = re.sub(r"\s+", " ", text[:match.start()] + " " + text[match.end():]).strip(" ,&+.-_")
-        if title:
-            return seasons, title
-    return [], text
-
-
 def _requested_episode_from_text(value: str):
     """Return (season, episode) only when the user explicitly requests an episode."""
     text = str(value or "")
@@ -1054,10 +992,10 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
             if len(query_token) <= 2:
                 has_token = query_token in title_tokens
             else:
-                has_token = (
-                    query_token in title_tokens
-                    or any(t.startswith(query_token) for t in title_tokens)
-                )
+                # A partial prefix is not proof of a title match:
+                # "dark" must not pull in "Darkness Falls". Exact tokens
+                # still match sequels such as "Deadpool & Wolverine".
+                has_token = query_token in title_tokens
 
         ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
 
@@ -1243,7 +1181,22 @@ async def _open_entry_results_directly(
     if scoped_files:
         pool_files = scoped_files
     else:
-        pool_files = season_pool
+        # Never fall back to the entire broad DB result pool after a user has
+        # selected a specific title. The picker snapshot was grouped by this
+        # exact title/year/season and is the only safe fallback.
+        snapshot_files = list(entry.get("files") or [])
+        pool_files = [
+            f for f in snapshot_files
+            if (
+                (strict_season is None or _file_matches_season(f, strict_season))
+                and _file_matches_entry(f, entry)
+            )
+        ]
+        logger.warning(
+            "SMART_SEARCH strict_title_fallback title=%r year=%r db_candidates=%d snapshot_candidates=%d safe_fallback=%d",
+            entry.get("title"), entry.get("year"), len(season_pool),
+            len(snapshot_files), len(pool_files),
+        )
 
     logger.info(
         "Picker result filtering: title=%r season=%r quality=%r candidates=%d title_matches=%d",
@@ -4834,9 +4787,9 @@ async def ai_spell_check(chat_id, wrong_name):
     if not query:
         return None
 
-    year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", query)
+    year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", query)
     query_year = year_match.group(1) if year_match else ""
-    title_query = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", query) if query_year else query
+    title_query = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", query) if query_year else query
     title_query = _strip_season_tokens(_strip_quality_tokens(title_query))
     normalized_query = simplify_search_query(title_query)
     query_words = [w for w in normalized_query.split() if len(w) >= 4]
