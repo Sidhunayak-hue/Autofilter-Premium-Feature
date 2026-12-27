@@ -52,6 +52,21 @@ class YearQualifiedIdentityTests(unittest.TestCase):
             "the dark knight", "2008", "the dark knight rises", "2012",
         ))
 
+    def test_prefixed_title_with_exact_year_is_allowed(self):
+        self.assertTrue(matches_requested_title_year(
+            "the dark knight", "2008", "batman the dark knight", "2008",
+        ))
+
+    def test_prefixed_title_with_wrong_year_is_rejected(self):
+        self.assertFalse(matches_requested_title_year(
+            "the dark knight", "2008", "batman the dark knight rises", "2012",
+        ))
+
+    def test_query_phrase_deep_inside_unrelated_title_is_rejected(self):
+        self.assertFalse(matches_requested_title_year(
+            "dark knight", "2008", "a tribute to the dark knight fan edit", "2008",
+        ))
+
     def test_release_year_is_extracted_from_query(self):
         self.assertEqual(extract_requested_release_year("The Dark Knight 2008"), "2008")
         self.assertEqual(extract_requested_release_year("Avatar 2099"), "2099")
