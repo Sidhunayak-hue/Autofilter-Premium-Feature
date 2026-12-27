@@ -2,6 +2,7 @@ import unittest
 
 from database.search_query_utils import (
     extract_multi_season_request,
+    extract_requested_release_year,
     matches_requested_title_year,
     is_plausible_release_year,
 )
@@ -28,8 +29,8 @@ class MultiSeasonParsingTests(unittest.TestCase):
 
 
 class YearQualifiedIdentityTests(unittest.TestCase):
-    def test_same_title_without_filename_year_is_allowed(self):
-        self.assertTrue(matches_requested_title_year("dark", "2017", "dark", ""))
+    def test_same_title_without_filename_year_is_rejected_as_ambiguous(self):
+        self.assertFalse(matches_requested_title_year("joker", "2019", "joker", ""))
 
     def test_other_title_containing_dark_is_rejected(self):
         self.assertFalse(matches_requested_title_year("dark", "2017", "dark matter", ""))
@@ -39,6 +40,22 @@ class YearQualifiedIdentityTests(unittest.TestCase):
 
     def test_exact_title_and_year_is_allowed(self):
         self.assertTrue(matches_requested_title_year("dark", "2017", "dark", "2017"))
+
+    def test_franchise_subtitle_with_exact_year_is_allowed(self):
+        self.assertTrue(matches_requested_title_year(
+            "pirates of the caribbean", "2003",
+            "pirates of the caribbean the curse of the black pearl", "2003",
+        ))
+
+    def test_franchise_title_with_wrong_year_is_rejected(self):
+        self.assertFalse(matches_requested_title_year(
+            "the dark knight", "2008", "the dark knight rises", "2012",
+        ))
+
+    def test_release_year_is_extracted_from_query(self):
+        self.assertEqual(extract_requested_release_year("The Dark Knight 2008"), "2008")
+        self.assertEqual(extract_requested_release_year("Avatar 2099"), "2099")
+        self.assertIsNone(extract_requested_release_year("Pirates of the Caribbean"))
 
     def test_far_future_year_is_rejected(self):
         self.assertFalse(is_plausible_release_year("2099", current_year=2026))
