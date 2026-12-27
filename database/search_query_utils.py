@@ -53,3 +53,17 @@ def matches_requested_title_year(
     if query_year and file_title != query_title:
         return False
     return True
+
+
+def is_plausible_release_year(year: str | int, current_year: int | None = None, max_future_years: int = 2) -> bool:
+    """Reject nonsensical far-future release years while allowing upcoming titles."""
+    from datetime import datetime
+
+    try:
+        value = int(str(year).strip())
+    except (TypeError, ValueError):
+        return False
+    if value < 1888:
+        return False
+    now_year = int(current_year if current_year is not None else datetime.now().year)
+    return value <= now_year + max(0, int(max_future_years))
