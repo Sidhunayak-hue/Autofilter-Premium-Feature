@@ -47,6 +47,24 @@ class YearQualifiedIdentityTests(unittest.TestCase):
             "pirates of the caribbean the curse of the black pearl", "2003",
         ))
 
+    def test_numbered_franchise_filename_matches_full_subtitle_and_year(self):
+        self.assertTrue(matches_requested_title_year(
+            "pirates caribbean curse black pearl", "2003",
+            "pirates caribbean 1 curse black pearl", "2003",
+        ))
+
+    def test_numbered_franchise_filename_matches_short_title_and_year(self):
+        self.assertTrue(matches_requested_title_year(
+            "pirates caribbean", "2003",
+            "pirates caribbean 1 curse black pearl", "2003",
+        ))
+
+    def test_numbered_franchise_filename_still_rejects_wrong_year(self):
+        self.assertFalse(matches_requested_title_year(
+            "pirates caribbean curse black pearl", "2003",
+            "pirates caribbean 1 curse black pearl", "2006",
+        ))
+
     def test_franchise_title_with_wrong_year_is_rejected(self):
         self.assertFalse(matches_requested_title_year(
             "the dark knight", "2008", "the dark knight rises", "2012",
