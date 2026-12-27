@@ -1,0 +1,61 @@
+import unittest
+
+from database.title_corrections import (
+    rank_catalog_candidates,
+    resolve_verified_alias,
+)
+
+class VerifiedAliasTests(unittest.TestCase):
+    def test_idupu_variants(self):
+        self.assertEqual(resolve_verified_alias("idupu kagitham")["title"], "Idupu Kayitham")
+        self.assertEqual(resolve_verified_alias("idupukaithamu")["title"], "Idupu Kayitham")
+
+    def test_aakasam_phonetic_variants(self):
+        self.assertEqual(resolve_verified_alias("aakasam lo oka thara")["title"], "Aakasamlo Oka Tara")
+
+    def test_unavailable_title_aliases(self):
+        self.assertEqual(resolve_verified_alias("dada move")["title"], "Dada")
+        self.assertEqual(resolve_verified_alias("reaility")["title"], "Reality")
+
+    def test_uploaded_title_aliases(self):
+        self.assertEqual(resolve_verified_alias("vishaka")["title"], "Vishakha")
+        self.assertEqual(resolve_verified_alias("vrushskarma")["title"], "Vrushakarma")
+        self.assertEqual(resolve_verified_alias("iam kathlan")["title"], "I Am Kathalan")
+
+class CatalogueScoringTests(unittest.TestCase):
+    def test_joined_split_and_phonetic_spelling(self):
+        result = rank_catalog_candidates(
+            "aakasam lo oka thara",
+            [{"title": "Aakasamlo Oka Tara", "title_key": "aakasamlo oka tara"}],
+        )
+        self.assertEqual(result["title"], "Aakasamlo Oka Tara")
+
+    def test_english_typo(self):
+        result = rank_catalog_candidates(
+            "hary potter",
+            [{"title": "Harry Potter", "title_key": "harry potter"}],
+        )
+        self.assertEqual(result["title"], "Harry Potter")
+
+    def test_year_is_a_constraint(self):
+        result = rank_catalog_candidates(
+            "Dada 2026",
+            [
+                {"title": "Dada", "title_key": "dada", "year": 2018},
+                {"title": "Dada", "title_key": "dada", "year": 2026},
+            ],
+        )
+        self.assertEqual(result["year"], "2026")
+
+    def test_ambiguous_candidates_are_rejected(self):
+        result = rank_catalog_candidates(
+            "the ledg",
+            [
+                {"title": "The Ledge", "title_key": "the ledge"},
+                {"title": "The Lodge", "title_key": "the lodge"},
+            ],
+        )
+        self.assertIsNone(result)
+
+if __name__ == "__main__":
+    unittest.main()
