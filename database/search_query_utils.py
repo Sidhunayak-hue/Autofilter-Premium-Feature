@@ -101,7 +101,7 @@ def extract_requested_season(value: str) -> int | None:
     # A plain trailing number is a common shorthand for a season request:
     # "Vadhandhi 2" means Season 2. Restrict it to 1–20 and require a title
     # before it so years, quality labels, and standalone numbers are ignored.
-    bare_season = re.search(r"(?<!\\S)(?:0*([1-9]|1[0-9]|20))\\s*$", text)
+    bare_season = re.search(r"(?<!\S)(?:0*([1-9]|1[0-9]|20))\s*$", text)
     if bare_season and text[:bare_season.start()].strip():
         return int(bare_season.group(1))
     return None
