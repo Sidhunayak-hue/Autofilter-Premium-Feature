@@ -3,6 +3,7 @@ import unittest
 from database.title_corrections import (
     rank_catalog_candidates,
     resolve_verified_alias,
+    rebuild_search_query,
 )
 
 class VerifiedAliasTests(unittest.TestCase):
@@ -25,6 +26,15 @@ class VerifiedAliasTests(unittest.TestCase):
     def test_unverified_variants_are_not_forced(self):
         self.assertIsNone(resolve_verified_alias("avesvakarama"))
         self.assertIsNone(resolve_verified_alias("aakadam lo oka tara"))
+
+    def test_query_rebuild_preserves_year_episode_and_quality(self):
+        rebuilt = rebuild_search_query(
+            "misspelled title 2026 S01E02 1080p",
+            "Canonical Title",
+            quality_tokens=["1080p"],
+            episode=(1, 2),
+        )
+        self.assertEqual(rebuilt, "Canonical Title 2026 S01E02 1080p")
 
 class CatalogueScoringTests(unittest.TestCase):
     def test_joined_split_and_phonetic_spelling(self):
