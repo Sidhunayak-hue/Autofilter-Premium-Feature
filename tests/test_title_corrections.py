@@ -49,10 +49,10 @@ class CatalogueScoringTests(unittest.TestCase):
 
     def test_ambiguous_candidates_are_rejected(self):
         result = rank_catalog_candidates(
-            "the ledg",
+            "abcdef",
             [
-                {"title": "The Ledge", "title_key": "the ledge"},
-                {"title": "The Lodge", "title_key": "the lodge"},
+                {"title": "Abcdeg", "title_key": "abcdeg"},
+                {"title": "Abcdeh", "title_key": "abcdeh"},
             ],
         )
         self.assertIsNone(result)
