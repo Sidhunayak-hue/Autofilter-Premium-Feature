@@ -656,6 +656,36 @@ def simplify_search_query(raw_text: str) -> str:
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
 
+
+def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
+    """Extract explicit multi-season requests and return the clean title."""
+    text = str(value or "")
+    patterns = (
+        re.compile(
+            r"\bseasons?\s*0*(\d{1,2})"
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:seasons?\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
+            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:S\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+    )
+    for pattern in patterns:
+        match = pattern.search(text)
+        if not match:
+            continue
+        numbers = [int(n) for n in re.findall(r"\d{1,2}", match.group(0))]
+        seasons = sorted({n for n in numbers if 1 <= n <= 20})
+        if len(seasons) < 2:
+            continue
+        title = re.sub(r"\s+", " ", text[:match.start()] + " " + text[match.end():]).strip(" ,&+.-_")
+        if title:
+            return seasons, title
+    return [], text
+
+
 def normalize_user_search_query(raw_text: str) -> str:
     """Reduce a natural-language request to its searchable title.
 
@@ -4026,6 +4056,14 @@ async def auto_filter(
                     if not search:
                         return
 
+                    requested_seasons, multi_season_title = _extract_multi_season_request(search)
+                    if requested_seasons:
+                        search = multi_season_title
+                        logger.info(
+                            "Get Files multi-season request: seasons=%s title_query=%r",
+                            requested_seasons, search,
+                        )
+
                     try:
                         settings = await get_settings(message.chat.id) or {}
                     except Exception:
@@ -4039,7 +4077,7 @@ async def auto_filter(
                         # otherwise the first filtered fetch runs with an empty state
                         # and can mix seasons or lose the selected filter on pagination.
                         selected_deep_quality = str(deep_link_quality).lower().strip()
-                        season_match = re.search(r"\bS\s*0*(\d{1,2})\b", search, re.IGNORECASE)
+                        season_match = re.search(r"\\bS\\s*0*(\\d{1,2})\\b", search, re.IGNORECASE) if not requested_seasons else None
                         deep_season = int(season_match.group(1)) if season_match else None
                         _set_active_filter_state(key, {
                             "quality": selected_deep_quality,
@@ -4054,6 +4092,18 @@ async def auto_filter(
                             message.chat.id, search, offset=0, settings=settings,
                             cache_key=cache_key,
                         )
+                        if requested_seasons:
+                            candidate_pool = list(BASE_SEARCH_POOL_CACHE.get(key) or [])
+                            season_files = [
+                                candidate for candidate in candidate_pool
+                                if any(_file_matches_season(candidate, season) for season in requested_seasons)
+                            ]
+                            base_pool_files = season_files
+                            _cache_set(BASE_SEARCH_POOL_CACHE, key, season_files)
+                            logger.info(
+                                "GETFILE_MULTI_SEASON_FILTER query=%r seasons=%s candidates=%d matched=%d",
+                                search, requested_seasons, len(candidate_pool), len(season_files),
+                            )
                         files, offset, total_results = await get_combined_filtered_page_files(
                             message.chat.id, search, quality=selected_deep_quality,
                             lang_code=None, offset=0, settings=settings, key=key,
@@ -4069,6 +4119,19 @@ async def auto_filter(
                             message.chat.id, search, offset=0, settings=settings,
                             cache_key=cache_key,
                         )
+                        if requested_seasons:
+                            candidate_pool = list(BASE_SEARCH_POOL_CACHE.get(key) or files or [])
+                            season_files = [
+                                candidate for candidate in candidate_pool
+                                if any(_file_matches_season(candidate, season) for season in requested_seasons)
+                            ]
+                            base_pool_files = season_files
+                            _cache_set(BASE_SEARCH_POOL_CACHE, key, season_files)
+                            files, offset, total_results = _paginate_files(season_files, 0, settings)
+                            logger.info(
+                                "MULTI_SEASON_FILTER query=%r seasons=%s candidates=%d matched=%d",
+                                search, requested_seasons, len(candidate_pool), total_results,
+                            )
 
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
@@ -4079,7 +4142,7 @@ async def auto_filter(
                                 return await auto_filter(client, message)
                         return await advantage_spell_chok(client, message)
 
-                    if not skip_picker and not deep_link_quality:
+                    if not skip_picker and not deep_link_quality and not requested_seasons:
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         if shown_picker:
                             return
@@ -4153,11 +4216,12 @@ async def auto_filter(
             _cache_set(BASE_SEARCH_POOL_CACHE, key, list(direct_files))
 
         detected_season = None
-        for f in (base_pool_files or direct_files or files or []):
-            s_val = _extract_file_season(f)
-            if s_val is not None:
-                detected_season = s_val
-                break
+        if not locals().get("requested_seasons"):
+            for f in (base_pool_files or direct_files or files or []):
+                s_val = _extract_file_season(f)
+                if s_val is not None:
+                    detected_season = s_val
+                    break
 
         if initial_quality:
             q_init = str(initial_quality).lower().strip()
