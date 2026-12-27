@@ -905,6 +905,16 @@ def _requested_episode_from_text(value: str):
     if match:
         return int(match.group(1)), int(match.group(2))
 
+    # Compact alternative notation: 1x02, 2x10, etc.
+    match = re.search(
+        r"(?<![A-Z0-9])(\d{1,2})\s*[xX]\s*0*(\d{1,3})(?!\d)",
+        text,
+    )
+    if match:
+        season, episode = int(match.group(1)), int(match.group(2))
+        if 1 <= season <= 20:
+            return season, episode
+
     # "Episode 2" without a season conventionally means Season 1.
     match = re.search(r"\b(?:Episode|Ep)\s*0*(\d{1,3})\b", text, re.IGNORECASE)
     if match:
