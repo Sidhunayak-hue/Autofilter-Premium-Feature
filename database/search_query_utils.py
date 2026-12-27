@@ -54,6 +54,18 @@ def extract_multi_season_request(value: str) -> tuple[list[int], str]:
     return [], text
 
 
+def extract_requested_season(value: str) -> int | None:
+    """Extract one season marker from a search or /start deep-link payload."""
+    text = re.sub(r"[-_]+", " ", str(value or ""))
+    match = re.search(
+        r"(?<![A-Z0-9])(?:S\s*0*(1[0-9]|20|[1-9])|Season\s*0*(1[0-9]|20|[1-9]))(?![A-Z0-9])",
+        text, re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return int(next(group for group in match.groups() if group))
+
+
 def matches_requested_title_year(
     query_title: str,
     query_year: str,

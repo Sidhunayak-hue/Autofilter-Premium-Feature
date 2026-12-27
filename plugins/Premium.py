@@ -25,7 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
-from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, matches_requested_title_year, is_plausible_release_year
+from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_season, matches_requested_title_year, is_plausible_release_year
 import html
 import hashlib
 import re
@@ -4435,6 +4435,12 @@ async def auto_filter(
             key = f"{message.chat.id}-{message.id}"
             if direct_search is not None and direct_files is not None:
                 search = direct_search
+                # Picker callbacks bypass the normal text parser. Preserve the
+                # selected season so the group Get Files link cannot widen to
+                # every season when its series entry has no season field.
+                requested_seasons, _ = _extract_multi_season_request(str(search))
+                if not requested_seasons:
+                    requested_season = extract_requested_season(search)
                 # Picker callbacks arrive through this direct-result path. Start
                 # poster resolution here too, otherwise selected movie/quality
                 # results bypass the Telegram Poster DB entirely.

@@ -23,6 +23,7 @@ from Script import script
 from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty
 from database.refer import referdb
 from database.users_chats_db import db
+from database.search_query_utils import extract_requested_season
 import asyncio
 import difflib
 import html
@@ -4079,8 +4080,15 @@ async def auto_filter(
                         # otherwise the first filtered fetch runs with an empty state
                         # and can mix seasons or lose the selected filter on pagination.
                         selected_deep_quality = str(deep_link_quality).lower().strip()
-                        season_match = re.search(r"\bS\s*0*(\d{1,2})\b", search, re.IGNORECASE) if not requested_seasons else None
-                        deep_season = int(season_match.group(1)) if season_match else None
+                        # Search normalization strips S04, so parse the original
+                        # /start payload before building the filtered candidate pool.
+                        # Otherwise the selected quality is applied with season=None.
+                        deep_season = (
+                            extract_requested_season(message.text or "")
+                            if not requested_seasons else None
+                        )
+                        if deep_season is None and not requested_seasons:
+                            deep_season = extract_requested_season(search)
                         _set_active_filter_state(key, {
                             "quality": selected_deep_quality,
                             "language": None,
@@ -4092,7 +4100,7 @@ async def auto_filter(
                         # and exact quality filtering before the first page is built.
                         await get_ordered_page_files(
                             message.chat.id, search, offset=0, settings=settings,
-                            cache_key=cache_key,
+                            cache_key=cache_key, strict_season=deep_season,
                         )
                         if requested_seasons:
                             candidate_pool = await _fetch_candidate_files(message.chat.id, search, key=key)
