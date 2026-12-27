@@ -848,6 +848,41 @@ def parse_file_entry(file) -> dict:
 
 
 
+def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
+    """Extract explicit multi-season requests and return (seasons, clean title).
+
+    Supports forms such as Loki Season 1 & 2, Seasons 1 and 2,
+    Season 1, Season 2, and S01 + S02. Single-season requests stay
+    on the existing strict-season path.
+    """
+    text = str(value or "")
+    patterns = (
+        re.compile(
+            r"\bseasons?\s*0*(\d{1,2})"
+            r"(?P<tail>(?:\s*(?:,|&|\+|and|or)\s*(?:seasons?\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
+            r"(?P<tail>(?:\s*(?:,|&|\+|and|or)\s*(?:S\s*)?0*\d{1,2})+)",
+            re.IGNORECASE,
+        ),
+    )
+    for pattern in patterns:
+        match = pattern.search(text)
+        if not match:
+            continue
+        numbers = [int(n) for n in re.findall(r"\d{1,2}", match.group(0))]
+        seasons = sorted({n for n in numbers if 1 <= n <= 20})
+        if len(seasons) < 2:
+            continue
+        title = (text[:match.start()] + " " + text[match.end():])
+        title = re.sub(r"\s+", " ", title).strip(" ,&+.-_")
+        if title:
+            return seasons, title
+    return [], text
+
+
 def _requested_episode_from_text(value: str):
     """Return (season, episode) only when the user explicitly requests an episode."""
     text = str(value or "")
@@ -4420,23 +4455,34 @@ async def auto_filter(
                     # Keep the title and year intact for title/year matching.
                     search = strip_search_metadata(search)
 
-                    # Explicit season requests must be hard filters, not
-                    # ordinary title searches that can return Season 1.
-                    requested_season_match = re.search(
-                        r"\b(?:s\s*0*(1[0-9]|20|[1-9])|season\s*0*(1[0-9]|20|[1-9]))\b",
-                        search,
-                        re.IGNORECASE,
-                    )
-                    requested_season = (
-                        int(next(g for g in requested_season_match.groups() if g))
-                        if requested_season_match else None
-                    )
-                    if requested_season is not None:
-                        search = _strip_season_tokens(search) or search
+                    # Multi-season requests must search by title first, then
+                    # filter the complete candidate pool to every requested season.
+                    # Example: "Loki Season 1 & 2" must search "Loki", not "Loki & 2".
+                    requested_seasons, multi_season_title = _extract_multi_season_request(search)
+                    requested_season = None
+                    if requested_seasons:
+                        search = multi_season_title
                         logger.info(
-                            "Explicit season request detected: season=%d title_query=%r",
-                            requested_season, search,
+                            "Explicit multi-season request detected: seasons=%s title_query=%r",
+                            requested_seasons, search,
                         )
+                    else:
+                        # Preserve the existing strict single-season behavior.
+                        requested_season_match = re.search(
+                            r"\b(?:s\s*0*(1[0-9]|20|[1-9])|season\s*0*(1[0-9]|20|[1-9]))\b",
+                            search,
+                            re.IGNORECASE,
+                        )
+                        requested_season = (
+                            int(next(g for g in requested_season_match.groups() if g))
+                            if requested_season_match else None
+                        )
+                        if requested_season is not None:
+                            search = _strip_season_tokens(search) or search
+                            logger.info(
+                                "Explicit season request detected: season=%d title_query=%r",
+                                requested_season, search,
+                            )
 
                     try:
                         settings = await get_settings(message.chat.id) or {}
@@ -4467,6 +4513,23 @@ async def auto_filter(
                         cache_key=cache_key,
                         strict_season=requested_season,
                     )
+                    if requested_seasons:
+                        # get_ordered_page_files has populated the full title
+                        # candidate pool. Filter it before pagination so every
+                        # requested season remains available to the page/filter UI.
+                        candidate_pool = list(BASE_SEARCH_POOL_CACHE.get(key) or files or [])
+                        season_files = [
+                            candidate for candidate in candidate_pool
+                            if any(_file_matches_season(candidate, season) for season in requested_seasons)
+                        ]
+                        base_pool_files = season_files
+                        _cache_set(BASE_SEARCH_POOL_CACHE, key, season_files)
+                        files, offset, total_results = _paginate_files(season_files, 0, settings)
+                        logger.info(
+                            "MULTI_SEASON_FILTER query=%r seasons=%s candidates=%d matched=%d",
+                            search, requested_seasons, len(candidate_pool), total_results,
+                        )
+
                     logger.info("SEARCH_TIMING stage=candidate_complete query=%r ms=%.1f files=%d total=%d", search, (time.perf_counter() - candidate_started) * 1000, len(files or []), total_results)
 
                     if not files:
@@ -4504,7 +4567,7 @@ async def auto_filter(
                                 return
                         return await advantage_spell_chok(client, message)
 
-                    if not skip_picker:
+                    if not skip_picker and not requested_seasons:
                         picker_started = time.perf_counter()
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         logger.info("SEARCH_TIMING stage=picker query=%r ms=%.1f shown=%s", search, (time.perf_counter() - picker_started) * 1000, shown_picker)
@@ -4634,11 +4697,14 @@ async def auto_filter(
             _cache_set(BASE_SEARCH_POOL_CACHE, key, list(direct_files))
 
         detected_season = None
-        for f in (base_pool_files or direct_files or files or []):
-            s_val = _extract_file_season(f)
-            if s_val is not None:
-                detected_season = s_val
-                break
+        # Keep combined multi-season results unscoped for quality/language filters
+        # and pagination; the full filtered pool already contains only requested seasons.
+        if not locals().get("requested_seasons"):
+            for f in (base_pool_files or direct_files or files or []):
+                s_val = _extract_file_season(f)
+                if s_val is not None:
+                    detected_season = s_val
+                    break
 
         if initial_quality:
             q_init = str(initial_quality).lower().strip()
