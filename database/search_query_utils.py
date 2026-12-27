@@ -60,10 +60,13 @@ def matches_requested_title_year(
         # so never treat an unlabelled file as a confirmed year match.
         if not file_year or file_year != query_year:
             return False
-        # Allow a franchise subtitle after the complete requested title
-        # (e.g. Pirates of the Caribbean: The Curse of the Black Pearl),
-        # but never a title that merely contains the query in the middle.
-        if file_title != query_title and not file_title.startswith(query_title + " "):
+        # Indexed filenames may prefix the canonical title with a character/
+        # franchise label (e.g. "Batman the Dark Knight 2008"), or append a
+        # subtitle (e.g. "Pirates of the Caribbean: The Curse of the Black Pearl").
+        # Accept the complete requested phrase at token boundaries anywhere in
+        # the parsed title, but only after the exact release year is verified.
+        title_pattern = rf"(?:^| ){re.escape(query_title)}(?: |$)"
+        if not re.search(title_pattern, file_title):
             return False
     return True
 
