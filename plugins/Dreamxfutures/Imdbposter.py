@@ -447,11 +447,43 @@ async def get_movie_detailsx(query, id=False, file=None):
                         ):
                             continue
 
+                        # Do not let a merely similar title supply a poster.
+                        # Short titles are especially prone to false positives
+                        # (for example, "Varam" must never resolve to "Varsham").
+                        def _normalise_match_title(value):
+                            return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+                        query_key = _normalise_match_title(search_query)
+                        candidate_key = _normalise_match_title(title)
+                        if not query_key or not candidate_key:
+                            continue
+
                         similarity = difflib.SequenceMatcher(
                             None,
-                            current_query.lower(),
-                            title.lower()
+                            query_key,
+                            candidate_key
                         ).ratio()
+
+                        length_ratio = (
+                            min(len(query_key), len(candidate_key))
+                            / max(len(query_key), len(candidate_key))
+                        )
+                        exact_title_match = query_key == candidate_key
+                        strong_fuzzy_match = (
+                            len(query_key) >= 6
+                            and len(candidate_key) >= 6
+                            and similarity >= 0.92
+                            and length_ratio >= 0.85
+                        )
+                        if not (exact_title_match or strong_fuzzy_match):
+                            logger.info(
+                                "TMDB poster candidate rejected: query=%r candidate=%r similarity=%.3f length_ratio=%.3f",
+                                search_query,
+                                title,
+                                similarity,
+                                length_ratio,
+                            )
+                            continue
 
                         candidate_date = (
                             item.get("first_air_date")
