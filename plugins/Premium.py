@@ -4617,7 +4617,6 @@ async def _run_exact_deep_link_search(
         direct_files=sort_episode_files(exact),
         base_pool_files=exact,
         initial_quality=deep_link_quality,
-        persist_session=True,
     )
     return True
 
@@ -4633,7 +4632,6 @@ async def auto_filter(
     initial_quality=None,
     deep_link=False,
     deep_link_quality=None,
-    persist_session=False,
 ):
     poster_task = None
     request_started = time.perf_counter()
@@ -5256,10 +5254,9 @@ async def auto_filter(
             "locked_quality": q_init or None,
             "season": detected_season,
         })
-        if deep_link or persist_session:
-            await _save_page_session(
-                key, search, _get_active_filter_state(key)
-            )
+        await _save_page_session(
+            key, search, _get_active_filter_state(key)
+        )
 
         btn = build_result_buttons(
             page_files=files,
