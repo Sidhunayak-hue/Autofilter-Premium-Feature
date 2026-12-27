@@ -30,15 +30,21 @@ class SingleActiveSearchHandlerTests(unittest.TestCase):
         self.assertFalse(any(module == "pmfilter" for module, _ in imports))
 
         premium_tree = _tree(ROOT / "plugins" / "Premium.py")
-        premium_imports = [
-            (node.module, {alias.name for alias in node.names})
-            for node in premium_tree.body
-            if isinstance(node, ast.ImportFrom)
-        ]
+        premium_imports = []
+        for node in ast.walk(premium_tree):
+            if isinstance(node, ast.ImportFrom):
+                premium_imports.append(
+                    (node.module, {alias.name for alias in node.names})
+                )
+            elif isinstance(node, ast.Import):
+                premium_imports.extend(
+                    (alias.name, {alias.asname or alias.name.split(".")[0]})
+                    for alias in node.names
+                )
         self.assertFalse(any(
             module == "pmfilter" or (
                 module == "plugins" and "pmfilter" in names
-            )
+            ) or module == "plugins.pmfilter"
             for module, names in premium_imports
         ))
 
