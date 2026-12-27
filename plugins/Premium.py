@@ -4538,7 +4538,11 @@ def _parse_deep_link_request(raw_text: str) -> dict | None:
     title = text[:ep_match.start()] + " " + text[ep_match.end():]
     title = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", title)
     if language:
-        title = re.sub(rf"\b{re.escape(language)}\b", " ", title, flags=re.IGNORECASE)
+        for language_token in LANGUAGE_ALIASES.get(language, {language}):
+            title = re.sub(
+                rf"\b{re.escape(language_token)}\b", " ", title,
+                flags=re.IGNORECASE,
+            )
     title = QUALITY_EXTRACT_RE.sub(" ", title)
     title = re.sub(
         r"\b(?:need|please|send|give|want|movie|series|files?|download|link)\b",
@@ -4617,6 +4621,7 @@ async def _run_exact_deep_link_search(
         direct_files=sort_episode_files(exact),
         base_pool_files=exact,
         initial_quality=deep_link_quality,
+        initial_language=request["language"],
     )
     return True
 
@@ -4632,6 +4637,7 @@ async def auto_filter(
     initial_quality=None,
     deep_link=False,
     deep_link_quality=None,
+    initial_language=None,
 ):
     poster_task = None
     request_started = time.perf_counter()
@@ -5247,7 +5253,7 @@ async def auto_filter(
                     break
 
         q_init = str(initial_quality or deep_link_quality or "").lower().strip()
-        language_state = deep_requested_language if deep_link else None
+        language_state = deep_requested_language if deep_link else initial_language
         _set_active_filter_state(key, {
             "quality": q_init or None,
             "language": language_state,
