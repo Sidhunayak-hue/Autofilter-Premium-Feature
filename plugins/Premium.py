@@ -1550,6 +1550,109 @@ async def _fetch_candidate_files(
                     _cache_set(BASE_SEARCH_POOL_CACHE, key, files_list)
                 return files_list
 
+    # Strict matching is always attempted first. Only when every exact DB
+    # variant misses, run a bounded typo-tolerant lookup against likely title
+    # tokens. This catches joined/split words and a single extra/missing
+    # character without weakening normal Mongo search or its false-positive
+    # protections.
+    if not strict_season:
+        title_query = _strip_season_tokens(_strip_quality_tokens(q_clean)) or q_clean
+        normalized_query = simplify_search_query(title_query)
+        query_tokens = [w for w in normalized_query.split() if len(w) >= 4]
+        compact_query = re.sub(r"[^a-z0-9]", "", normalized_query)
+        if len(query_tokens) >= 1 and len(compact_query) >= 6:
+            probe_patterns = []
+            for word in sorted(query_tokens, key=len, reverse=True)[:3]:
+                # Permit one inserted character after the first character;
+                # e.g. "akasam" can probe the stored token "aakasamlo".
+                head = re.escape(word[0]) + r"[a-z]?" + re.escape(word[1:4])
+                probe_patterns.append(re.compile(
+                    rf"(?<![a-z0-9]){head}[a-z0-9]*",
+                    re.IGNORECASE,
+                ))
+
+            async def _fuzzy_probe(model):
+                async def _one_probe(rx):
+                    query_filter = {"$or": [{"file_name": rx}, {"caption": rx}]}
+                    try:
+                        return await model.find(query_filter).sort("$natural", -1).limit(120).to_list(length=120)
+                    except Exception as exc:
+                        logger.debug("Bounded fuzzy probe failed: %s", exc)
+                        return []
+                batches = await asyncio.gather(*(_one_probe(rx) for rx in probe_patterns))
+                merged, seen_ids = [], set()
+                for batch in batches:
+                    for item in batch:
+                        ident = getattr(item, "file_id", None) or getattr(item, "file_name", None)
+                        if ident in seen_ids:
+                            continue
+                        seen_ids.add(ident)
+                        merged.append(item)
+                return merged
+
+            try:
+                probe_tasks = [_fuzzy_probe(Media)]
+                if globals().get("MULTIPLE_DB", False):
+                    probe_tasks.append(_fuzzy_probe(Media2))
+                probe_batches = await asyncio.wait_for(asyncio.gather(*probe_tasks), timeout=1.2)
+                fuzzy_files = []
+                seen_fuzzy = set()
+                for batch in probe_batches:
+                    for candidate in batch:
+                        info = parse_file_entry(candidate)
+                        candidate_title = simplify_search_query(info.get("title") or "")
+                        candidate_compact = re.sub(r"[^a-z0-9]", "", candidate_title)
+                        if not candidate_compact:
+                            continue
+                        whole_score = difflib.SequenceMatcher(
+                            None, compact_query, candidate_compact
+                        ).ratio()
+                        token_scores = [
+                            max((
+                                difflib.SequenceMatcher(None, token, found).ratio()
+                                for found in candidate_title.split()
+                            ), default=0.0)
+                            for token in query_tokens
+                        ]
+                        token_coverage = sum(score >= 0.78 for score in token_scores) / len(token_scores)
+                        # Require a strong whole-title match and coverage of
+                        # every meaningful query token before accepting.
+                        if whole_score < 0.86 or token_coverage < 0.80:
+                            continue
+                        if query_tokens and len(query_tokens) > 1 and min(token_scores) < 0.72:
+                            continue
+                        year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", q_clean)
+                        requested_year = year_match.group(1) if year_match else ""
+                        candidate_year = str(info.get("year") or "").strip()
+                        if requested_year and candidate_year and requested_year != candidate_year:
+                            continue
+                        ident = getattr(candidate, "file_id", None) or getattr(candidate, "file_name", None)
+                        if ident in seen_fuzzy:
+                            continue
+                        seen_fuzzy.add(ident)
+                        fuzzy_files.append((whole_score, candidate))
+                if fuzzy_files:
+                    fuzzy_files.sort(key=lambda item: item[0], reverse=True)
+                    # Keep only candidates close to the best score so a typo
+                    # probe cannot mix unrelated titles into the result pool.
+                    best_score = fuzzy_files[0][0]
+                    accepted = [item for score, item in fuzzy_files if best_score - score <= 0.06]
+                    if strict_season is not None:
+                        accepted = [f for f in accepted if _file_matches_season(f, strict_season)]
+                    if accepted:
+                        logger.info(
+                            "Bounded fuzzy DB fallback matched query=%r files=%d best_score=%.3f",
+                            search_query, len(accepted), best_score,
+                        )
+                        QUERY_POOL_CACHE[query_cache_key] = (loop.time(), list(accepted))
+                        if len(QUERY_POOL_CACHE) > 300:
+                            QUERY_POOL_CACHE.pop(next(iter(QUERY_POOL_CACHE)))
+                        if key:
+                            _cache_set(BASE_SEARCH_POOL_CACHE, key, accepted)
+                        return accepted
+            except Exception as exc:
+                logger.warning("Bounded fuzzy fallback failed for %r: %s", search_query, exc)
+
     if key and temp.GETALL.get(key):
         fallback = list(temp.GETALL[key])
         if strict_season is not None:
