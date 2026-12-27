@@ -963,7 +963,23 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
             )
 
             if not phrase_match:
-                continue
+                # The bounded DB fallback can return a close title spelling
+                # (for example "akasamlo" vs "aakasamlo"). Accept it only
+                # when the complete phrase is highly similar and every query
+                # token has a close counterpart in the parsed title.
+                title_ratio = difflib.SequenceMatcher(None, q, norm_title).ratio()
+                token_scores = [
+                    max(
+                        (
+                            difflib.SequenceMatcher(None, token, title_token).ratio()
+                            for title_token in title_tokens
+                        ),
+                        default=0.0,
+                    )
+                    for token in q_tokens
+                ]
+                if title_ratio < 0.86 or not token_scores or min(token_scores) < 0.78:
+                    continue
 
             has_token = True
 
