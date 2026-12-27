@@ -28,7 +28,7 @@ class ActiveSeriesQualityWiringTests(unittest.TestCase):
                 self.assertNotIn("_extract_quality_from_file(f)", callback)
 
     def test_each_filter_quality_helper_uses_episode_fallback_utility(self):
-        for module_path in ACTIVE_FILTER_MODULES:
+        for module_path in FILTER_IMPLEMENTATIONS:
             with self.subTest(module=module_path.name):
                 helper = _function_source(
                     module_path, "_filter_files_by_quality_and_language"
