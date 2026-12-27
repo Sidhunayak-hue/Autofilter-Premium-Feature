@@ -22,6 +22,7 @@ from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidD
 from database.refer import referdb
 from database.users_chats_db import db
 from database.poster_db import find_poster_record
+from database.title_corrections import resolve_title_correction, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
 import html
@@ -4420,6 +4421,7 @@ async def auto_filter(
     # direct_search/direct_files path and skip the normal query parser.
     requested_seasons = []
     requested_season = None
+    canonical_search_for_no_results = None
     try:
         if not spoll:
             message = msg
@@ -4559,39 +4561,142 @@ async def auto_filter(
                     logger.info("SEARCH_TIMING stage=candidate_complete query=%r ms=%.1f files=%d total=%d", search, (time.perf_counter() - candidate_started) * 1000, len(files or []), total_results)
 
                     if not files:
-                        if poster_task and not poster_task.done():
-                            poster_task.cancel()
-                        await send_no_files_log(client, message, search or message.text)
-                        if settings.get("spell_check", True):
-                            corrected = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
-                            if corrected and simplify_search_query(corrected) != simplify_search_query(search):
-                                token = uuid.uuid4().hex[:12]
-                                SPELL_SUGGESTIONS[token] = {
-                                    "corrected": corrected,
-                                    "original": search,
-                                    "user_id": message.from_user.id if message.from_user else 0,
-                                    "created_at": datetime.now(timezone.utc),
-                                }
-                                while len(SPELL_SUGGESTIONS) > 200:
-                                    SPELL_SUGGESTIONS.pop(next(iter(SPELL_SUGGESTIONS)))
-                                suggestion_markup = InlineKeyboardMarkup([
-                                    [InlineKeyboardButton(
-                                        f"✅ Search {corrected[:40]}",
-                                        callback_data=f"spellfix#{token}",
-                                    )],
-                                    [InlineKeyboardButton(
-                                        "🔎 Search Original Text",
-                                        callback_data=f"spellorig#{token}",
-                                    )],
-                                ])
-                                suggestion = await message.reply_text(
-                                    f"🔎 <b>Did you mean:</b> <code>{_esc(corrected)}</code>?",
-                                    reply_markup=suggestion_markup,
-                                    parse_mode=enums.ParseMode.HTML,
+                        # Only after the normal indexed search misses, resolve the
+                        # title against verified aliases and the bounded poster catalogue.
+                        # This keeps the existing fast path and all file filters intact.
+                        correction_query = _strip_season_tokens(_strip_quality_tokens(search))
+                        correction_query = re.sub(
+                            r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
+                        )
+                        correction_query = re.sub(r"\s+", " ", correction_query).strip()
+                        correction = None
+                        if settings.get("spell_check", True) and correction_query:
+                            correction = await resolve_title_correction(correction_query)
+
+                        if correction:
+                            corrected_title = str(correction.get("title") or "").strip()
+                            if corrected_title:
+                                quality_tokens = list(dict.fromkeys(
+                                    match.group(1).lower()
+                                    for match in QUALITY_EXTRACT_RE.finditer(search)
+                                ))
+                                requested_episode_for_correction = _requested_episode_from_text(
+                                    getattr(message, "text", "") or search
                                 )
-                                asyncio.create_task(_delete_pair(suggestion, message, 90))
-                                return
-                        return await advantage_spell_chok(client, message)
+                                corrected_search = rebuild_search_query(
+                                    search,
+                                    corrected_title,
+                                    quality_tokens=quality_tokens,
+                                    episode=requested_episode_for_correction,
+                                )
+                                canonical_search_for_no_results = corrected_search
+
+                                if normalize_title_key(corrected_title) != normalize_title_key(correction_query):
+                                    logger.info(
+                                        "SMART_SEARCH_CORRECTION query=%r canonical=%r source=%s score=%s",
+                                        correction_query, corrected_title,
+                                        correction.get("source"), correction.get("score"),
+                                    )
+                                    # The pool cache is message-scoped. Clear the
+                                    # failed query's pool before retrying the canonical title.
+                                    BASE_SEARCH_POOL_CACHE.pop(key, None)
+                                    corrected_db_search = re.sub(
+                                        r"(?<!\d)(?:19|20)\d{2}(?!\d)",
+                                        " ", corrected_search,
+                                    )
+                                    corrected_db_search = re.sub(
+                                        r"\s+", " ", corrected_db_search
+                                    ).strip() or corrected_search
+                                    files, offset, total_results = await get_ordered_page_files(
+                                        message.chat.id,
+                                        corrected_db_search,
+                                        offset=0,
+                                        settings=settings,
+                                        cache_key=f"{key}:{corrected_db_search}",
+                                        strict_season=requested_season,
+                                    )
+                                    if requested_seasons:
+                                        candidate_pool = await _fetch_candidate_files(
+                                            message.chat.id, corrected_db_search, key=key
+                                        )
+                                        season_files = [
+                                            candidate for candidate in candidate_pool
+                                            if any(
+                                                _file_matches_season(candidate, season)
+                                                for season in requested_seasons
+                                            )
+                                        ]
+                                        base_pool_files = season_files
+                                        _cache_set(BASE_SEARCH_POOL_CACHE, key, season_files)
+                                        files, offset, total_results = _paginate_files(
+                                            season_files, 0, settings
+                                        )
+                                    else:
+                                        base_pool_files = list(
+                                            BASE_SEARCH_POOL_CACHE.get(key) or files or []
+                                        )
+
+                                    if files:
+                                        search = corrected_search
+                                        db_search = corrected_db_search
+                                        cache_key = f"{key}:{db_search}"
+                                        if poster_task and not poster_task.done():
+                                            poster_task.cancel()
+                                        poster_task = asyncio.create_task(
+                                            get_search_poster_url(search)
+                                        )
+                                        logger.info(
+                                            "SMART_SEARCH_CORRECTION_RESULT query=%r canonical=%r files=%d total=%d",
+                                            correction_query, corrected_title,
+                                            len(files), total_results,
+                                        )
+
+                        if not files:
+                            if poster_task and not poster_task.done():
+                                poster_task.cancel()
+                            await send_no_files_log(
+                                client, message, search or message.text
+                            )
+                            # A known title that is not uploaded should go straight
+                            # to the normal no-results/Notify Me flow, not unrelated
+                            # external title suggestions.
+                            if canonical_search_for_no_results:
+                                return await advantage_spell_chok(
+                                    client,
+                                    message,
+                                    search_override=canonical_search_for_no_results,
+                                    skip_suggestions=True,
+                                )
+                            if settings.get("spell_check", True):
+                                corrected = await ai_spell_check(chat_id=message.chat.id, wrong_name=search)
+                                if corrected and simplify_search_query(corrected) != simplify_search_query(search):
+                                    token = uuid.uuid4().hex[:12]
+                                    SPELL_SUGGESTIONS[token] = {
+                                        "corrected": corrected,
+                                        "original": search,
+                                        "user_id": message.from_user.id if message.from_user else 0,
+                                        "created_at": datetime.now(timezone.utc),
+                                    }
+                                    while len(SPELL_SUGGESTIONS) > 200:
+                                        SPELL_SUGGESTIONS.pop(next(iter(SPELL_SUGGESTIONS)))
+                                    suggestion_markup = InlineKeyboardMarkup([
+                                        [InlineKeyboardButton(
+                                            f"✅ Search {corrected[:40]}",
+                                            callback_data=f"spellfix#{token}",
+                                        )],
+                                        [InlineKeyboardButton(
+                                            "🔎 Search Original Text",
+                                            callback_data=f"spellorig#{token}",
+                                        )],
+                                    ])
+                                    suggestion = await message.reply_text(
+                                        f"🔎 <b>Did you mean:</b> <code>{_esc(corrected)}</code>?",
+                                        reply_markup=suggestion_markup,
+                                        parse_mode=enums.ParseMode.HTML,
+                                    )
+                                    asyncio.create_task(_delete_pair(suggestion, message, 90))
+                                    return
+                            return await advantage_spell_chok(client, message)
 
                     if not skip_picker and not requested_seasons:
                         picker_started = time.perf_counter()
@@ -4977,8 +5082,19 @@ async def spelling_suggestion_callback(client, query):
         logger.exception("Spelling suggestion search failed: %s", exc)
         return await query.answer("Search failed. Please try again.", show_alert=True)
 
-async def advantage_spell_chok(client, message):
-    search = message.text
+async def advantage_spell_chok(
+    client, message, search_override=None, skip_suggestions=False
+):
+    search = str(search_override or message.text or "")
+    if skip_suggestions:
+        no_result = await message.reply_photo(
+            photo=NO_RESULTS_IMAGE,
+            caption=NO_RESULTS_TEXT,
+            reply_markup=await build_no_results_keyboard(search),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        asyncio.create_task(_delete_pair(no_result, message, 60))
+        return
     try:
         movies = await get_poster(search, bulk=True)
     except Exception:

@@ -1,0 +1,22 @@
+name: Smart Search correction tests
+
+on:
+  push:
+    branches:
+      - smart-search-spelling-upgrade
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  correction-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile changed Python files
+        run: python -m py_compile plugins/Premium.py database/title_corrections.py tests/test_title_corrections.py
+      - name: Run Smart Search regression tests
+        run: python -m unittest discover -s tests -p "test_title_corrections.py" -v
