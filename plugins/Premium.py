@@ -4547,7 +4547,7 @@ async def auto_filter(
                         # get_ordered_page_files has populated the full title
                         # candidate pool. Filter it before pagination so every
                         # requested season remains available to the page/filter UI.
-                        candidate_pool = list(BASE_SEARCH_POOL_CACHE.get(key) or files or [])
+                        candidate_pool = await _fetch_candidate_files(message.chat.id, db_search, key=key)
                         season_files = [
                             candidate for candidate in candidate_pool
                             if any(_file_matches_season(candidate, season) for season in requested_seasons)
