@@ -25,7 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
-from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_season, matches_requested_title_year, is_plausible_release_year
+from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_language, extract_requested_season, matches_requested_title_year, is_plausible_release_year
 from database.series_quality_utils import select_episode_quality_fallback
 import html
 import hashlib
@@ -245,6 +245,89 @@ def _store_temp_files(key: str, files: list):
             temp.GETALL[key] = files
     except Exception:
         temp.GETALL[key] = files
+
+
+async def _save_page_session(key: str, search: str, state: dict | None = None):
+    """Persist Get Files pagination state without importing the legacy plugin."""
+    try:
+        payload = {
+            "_id": str(key),
+            "search": str(search or ""),
+            "state": dict(state or {}),
+            "updated_at": datetime.now(timezone.utc),
+        }
+        await db.db["filter_page_sessions"].replace_one(
+            {"_id": str(key)}, payload, upsert=True
+        )
+    except Exception as e:
+        logger.warning("Could not persist pagination session %s: %s", key, e)
+
+
+async def _load_page_session(key: str):
+    """Restore a persisted pagination session when process-local caches are gone."""
+    try:
+        doc = await db.db["filter_page_sessions"].find_one({"_id": str(key)})
+        if not doc or not doc.get("search"):
+            return None
+        search = str(doc["search"])
+        _cache_set(FRESH, key, search)
+        state = doc.get("state")
+        if isinstance(state, dict):
+            _set_active_filter_state(key, state)
+        return search
+    except Exception as e:
+        logger.warning("Could not restore pagination session %s: %s", key, e)
+        return None
+
+
+async def _recover_callback_search(key: str, message):
+    """Recover the query from memory, the persisted session, or its result caption."""
+    search = BUTTONS.get(key) or FRESH.get(key)
+    if search:
+        return str(search).strip()
+
+    search = await _load_page_session(key)
+    if search:
+        return str(search).strip()
+
+    candidates = [
+        getattr(message, "caption", None),
+        getattr(message, "text", None),
+    ]
+    reply = getattr(message, "reply_to_message", None)
+    if reply is not None:
+        candidates.extend([
+            getattr(reply, "text", None),
+            getattr(reply, "caption", None),
+        ])
+
+    for raw in candidates:
+        if not raw:
+            continue
+        plain = html.unescape(re.sub(r"<[^>]*>", " ", str(raw)))
+        match = re.search(
+            r"Target\s+File\s*:\s*(.+?)(?:\r?\n|$)",
+            plain,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if not match:
+            normalized = re.sub(r"\s+", " ", plain).strip()
+            match = re.search(
+                r"Target\s+File\s*:\s*(.+?)(?:\s+⬇️|$)",
+                normalized,
+                re.IGNORECASE,
+            )
+        if match:
+            recovered = re.sub(r"\s+", " ", match.group(1)).strip(" \t:|")
+            if recovered:
+                _cache_set(FRESH, key, recovered)
+                await _save_page_session(key, recovered, _get_active_filter_state(key))
+                logger.info(
+                    "Recovered pagination search from result message: key=%s query=%s",
+                    key, recovered,
+                )
+                return recovered
+    return None
 
 
 def _message_cache_key(msg) -> str | None:
@@ -2543,26 +2626,18 @@ async def next_page(bot, query):
         offset = int(offset)
     except Exception:
         offset = 0
-    search = BUTTONS.get(key) if BUTTONS.get(key) is not None else FRESH.get(key)
+    search = await _recover_callback_search(key, query.message)
     if not search:
-        # Get Files deep links are created by pmfilter.py, which owns the
-        # persisted pagination session and its recovery logic. The Premium
-        # module has separate in-memory caches, so delegate cache misses to
-        # that handler instead of incorrectly reporting an expired session.
         logger.warning(
-            "Pagination cache miss in Premium; delegating persisted session: key=%s chat_id=%s message_id=%s",
+            "Pagination session unavailable in Premium: key=%s chat_id=%s message_id=%s",
             key, query.message.chat.id, query.message.id,
         )
-        try:
-            from plugins import pmfilter
-            return await pmfilter.next_page(bot, query)
-        except Exception:
-            logger.exception("Failed to delegate pagination to pmfilter: key=%s", key)
-            await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
-            return
+        await query.answer(script.OLD_ALRT_TXT.format(first_name), show_alert=True)
+        return
 
     settings = await get_settings(query.message.chat.id) or {}
     state = _get_active_filter_state(key)
+    await _save_page_session(key, search, state)
     strict_season = state.get("season")
 
     if state.get("quality") or state.get("language"):
@@ -4435,6 +4510,122 @@ async def cb_handler(client: Client, query: CallbackQuery):
         pass
 
 
+def _parse_deep_link_request(raw_text: str) -> dict | None:
+    """Parse an exact series episode request embedded in a Get Files deep link."""
+    text = re.sub(r"[-_]+", " ", str(raw_text or "")).strip()
+    ep_match = re.search(
+        r"(?<![A-Z0-9])S\s*0*(\d{1,2})\s*[-._ ]?\s*E(?:P|PISODE)?\s*0*(\d{1,3})\b",
+        text, re.IGNORECASE,
+    )
+    if not ep_match:
+        ep_match = re.search(
+            r"\bSeason\s*0*(\d{1,2})\s+Episode\s*0*(\d{1,3})\b",
+            text, re.IGNORECASE,
+        )
+    if not ep_match:
+        ep_match = re.search(
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})\s+Episode\s*0*(\d{1,3})\b",
+            text, re.IGNORECASE,
+        )
+    if not ep_match:
+        return None
+
+    season, episode = int(ep_match.group(1)), int(ep_match.group(2))
+    year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)
+    year = year_match.group(1) if year_match else ""
+    language = extract_requested_language(text)
+
+    title = text[:ep_match.start()] + " " + text[ep_match.end():]
+    title = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", title)
+    if language:
+        for language_token in LANGUAGE_ALIASES.get(language, {language}):
+            title = re.sub(
+                rf"\b{re.escape(language_token)}\b", " ", title,
+                flags=re.IGNORECASE,
+            )
+    title = QUALITY_EXTRACT_RE.sub(" ", title)
+    title = re.sub(
+        r"\b(?:need|please|send|give|want|movie|series|files?|download|link)\b",
+        " ", title, flags=re.IGNORECASE,
+    )
+    title = re.sub(r"\s+", " ", title).strip(" -_")
+    if not title:
+        return None
+    return {
+        "title": title,
+        "year": year,
+        "season": season,
+        "episode": episode,
+        "language": language,
+    }
+
+
+async def _run_exact_deep_link_search(
+    client, message, raw_text: str, deep_link_quality: str | None = None
+) -> bool:
+    request = _parse_deep_link_request(raw_text)
+    if not request:
+        return False
+
+    title = request["title"]
+    candidates = await _fetch_candidate_files(
+        message.chat.id, title, strict_season=request["season"]
+    )
+    exact = []
+    wanted_title = simplify_search_query(title)
+    for file in candidates:
+        if extract_season_episode(file) != (request["season"], request["episode"]):
+            continue
+        info = parse_file_entry(file)
+        file_title = simplify_search_query(info.get("title") or "")
+        if file_title != wanted_title:
+            continue
+        file_year = str(info.get("year") or "").strip()
+        if request["year"] and file_year and file_year != request["year"]:
+            continue
+        if request["language"] and not _file_matches_language(file, request["language"]):
+            continue
+        exact.append(file)
+
+    if deep_link_quality:
+        exact = _filter_files_by_quality_and_language(
+            exact,
+            quality=str(deep_link_quality).lower().strip(),
+            lang_code=request["language"],
+        )
+
+    if not exact:
+        detail = f"{title} ({request['year']})" if request["year"] else title
+        await message.reply_photo(
+            photo=NO_RESULTS_IMAGE,
+            caption=(
+                f"<blockquote><b>❗ No Exact Episode Found</b>\n\n"
+                f"<b>{_esc(detail)}</b>\n"
+                f"Season {request['season']} • Episode {request['episode']}\n"
+                f"Language: {_esc(request['language'].title() if request['language'] else 'Any')}\n\n"
+                f"No matching files are currently available.</blockquote>"
+            ),
+            reply_markup=await build_no_results_keyboard(raw_text),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        return True
+
+    query = f"{title} S{request['season']:02d}E{request['episode']:02d}"
+    if request["language"]:
+        query += f" {request['language'].title()}"
+    await auto_filter(
+        client,
+        message,
+        skip_picker=True,
+        direct_search=query,
+        direct_files=sort_episode_files(exact),
+        base_pool_files=exact,
+        initial_quality=deep_link_quality,
+        initial_language=request["language"],
+    )
+    return True
+
+
 async def auto_filter(
     client,
     msg,
@@ -4444,6 +4635,9 @@ async def auto_filter(
     direct_files=None,
     base_pool_files=None,
     initial_quality=None,
+    deep_link=False,
+    deep_link_quality=None,
+    initial_language=None,
 ):
     poster_task = None
     request_started = time.perf_counter()
@@ -4452,7 +4646,13 @@ async def auto_filter(
     requested_seasons = []
     requested_season = None
     canonical_search_for_no_results = None
+    deep_requested_year = None
+    deep_requested_language = None
     try:
+        if deep_link and await _run_exact_deep_link_search(
+            client, msg, msg.text or "", deep_link_quality=deep_link_quality
+        ):
+            return
         if not spoll:
             message = msg
             key = f"{message.chat.id}-{message.id}"
@@ -4484,6 +4684,12 @@ async def auto_filter(
                     return
                 if len(message.text) < 100:
                     message_text = message.text or ""
+                    deep_requested_year = (
+                        extract_requested_release_year(message_text) if deep_link else None
+                    )
+                    deep_requested_language = (
+                        extract_requested_language(message_text) if deep_link else None
+                    )
                     search = message_text.lower()
 
                     # Interpret common request wording before querying MongoDB.
@@ -4592,7 +4798,7 @@ async def auto_filter(
                     # Reject impossible far-future release years before the title-only DB
                     # query can return older files with the same words. Keep a small
                     # future window for announced/upcoming releases.
-                    requested_year = extract_requested_release_year(search)
+                    requested_year = extract_requested_release_year(search) or deep_requested_year
                     if requested_year and not is_plausible_release_year(requested_year):
                         logger.info(
                             "SMART_SEARCH_YEAR_REJECT query=%r requested_year=%s",
@@ -4694,9 +4900,50 @@ async def auto_filter(
                         base_pool_files = candidate_pool
                         _cache_set(BASE_SEARCH_POOL_CACHE, key, candidate_pool)
 
+                    if deep_link and (deep_requested_language or deep_link_quality):
+                        deep_pool = list(candidate_pool or [])
+                        if deep_requested_language:
+                            deep_pool = [
+                                candidate for candidate in deep_pool
+                                if _file_matches_language(candidate, deep_requested_language)
+                            ]
+                        base_pool_files = deep_pool
+                        _cache_set(BASE_SEARCH_POOL_CACHE, key, deep_pool)
+                        current_state = _get_active_filter_state(key)
+                        current_state["language"] = deep_requested_language
+                        current_state["quality"] = (
+                            str(deep_link_quality).lower().strip()
+                            if deep_link_quality else None
+                        )
+                        current_state["locked_quality"] = current_state["quality"]
+                        current_state["season"] = requested_season
+                        _set_active_filter_state(key, current_state)
+                        visible_pool = _filter_files_by_quality_and_language(
+                            deep_pool,
+                            quality=deep_link_quality,
+                            lang_code=deep_requested_language,
+                        )
+                        files, offset, total_results = _paginate_files(
+                            visible_pool, 0, settings
+                        )
+                        if deep_link_quality:
+                            initial_quality = deep_link_quality
+                        logger.info(
+                            "GETFILE_FILTER query=%r year=%r language=%r quality=%r candidates=%d matched=%d",
+                            search, deep_requested_year, deep_requested_language,
+                            deep_link_quality, len(deep_pool), total_results,
+                        )
+
                     logger.info("SEARCH_TIMING stage=candidate_complete query=%r ms=%.1f files=%d total=%d", search, (time.perf_counter() - candidate_started) * 1000, len(files or []), total_results)
 
                     if not files:
+                        if deep_link:
+                            if poster_task and not poster_task.done():
+                                poster_task.cancel()
+                            await send_no_files_log(client, message, search or message.text)
+                            return await advantage_spell_chok(
+                                client, message, search_override=search, skip_suggestions=True
+                            )
                         # Only after the normal indexed search misses, resolve the
                         # title against verified aliases and the bounded poster catalogue.
                         # This keeps the existing fast path and all file filters intact.
@@ -4834,7 +5081,7 @@ async def auto_filter(
                                     return
                             return await advantage_spell_chok(client, message)
 
-                    if not skip_picker and not requested_seasons:
+                    if not skip_picker and not deep_link_quality and not requested_seasons:
                         picker_started = time.perf_counter()
                         shown_picker = await maybe_show_simplified_picker(client, message, search, files)
                         logger.info("SEARCH_TIMING stage=picker query=%r ms=%.1f shown=%s", search, (time.perf_counter() - picker_started) * 1000, shown_picker)
@@ -5005,21 +5252,17 @@ async def auto_filter(
                     detected_season = s_val
                     break
 
-        if initial_quality:
-            q_init = str(initial_quality).lower().strip()
-            _set_active_filter_state(key, {
-                "quality": q_init,
-                "language": None,
-                "locked_quality": q_init,
-                "season": detected_season,
-            })
-        else:
-            _set_active_filter_state(key, {
-                "quality": None,
-                "language": None,
-                "locked_quality": None,
-                "season": detected_season,
-            })
+        q_init = str(initial_quality or deep_link_quality or "").lower().strip()
+        language_state = deep_requested_language if deep_link else initial_language
+        _set_active_filter_state(key, {
+            "quality": q_init or None,
+            "language": language_state,
+            "locked_quality": q_init or None,
+            "season": detected_season,
+        })
+        await _save_page_session(
+            key, search, _get_active_filter_state(key)
+        )
 
         btn = build_result_buttons(
             page_files=files,

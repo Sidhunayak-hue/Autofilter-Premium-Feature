@@ -4,7 +4,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE_FILTER_MODULES = (
+FILTER_IMPLEMENTATIONS = (
     ROOT / "plugins" / "Premium.py",
     ROOT / "plugins" / "pmfilter.py",
 )
@@ -20,15 +20,15 @@ def _function_source(module_path, function_name):
 
 
 class ActiveSeriesQualityWiringTests(unittest.TestCase):
-    def test_each_registered_quality_picker_uses_shared_quality_filter(self):
-        for module_path in ACTIVE_FILTER_MODULES:
+    def test_each_filter_implementation_uses_shared_quality_filter(self):
+        for module_path in FILTER_IMPLEMENTATIONS:
             with self.subTest(module=module_path.name):
                 callback = _function_source(module_path, "pick_quality_callback")
                 self.assertIn("_filter_files_by_quality_and_language", callback)
                 self.assertNotIn("_extract_quality_from_file(f)", callback)
 
-    def test_each_active_quality_filter_uses_episode_fallback_utility(self):
-        for module_path in ACTIVE_FILTER_MODULES:
+    def test_each_filter_quality_helper_uses_episode_fallback_utility(self):
+        for module_path in FILTER_IMPLEMENTATIONS:
             with self.subTest(module=module_path.name):
                 helper = _function_source(
                     module_path, "_filter_files_by_quality_and_language"
