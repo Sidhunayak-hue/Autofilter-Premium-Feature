@@ -5,6 +5,7 @@ the normal media search misses and only accepts a single high-confidence title.
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import logging
 import re
@@ -177,11 +178,11 @@ async def resolve_title_correction(query: str) -> dict | None:
             re.IGNORECASE,
         ))
 
-    try:
+    async def fetch_catalogue_records():
         from database.poster_db import POSTERS, ensure_poster_indexes
         await ensure_poster_indexes()
         query_filter = {"$or": [{"title_key": pattern} for pattern in patterns]}
-        records = await (
+        return await (
             POSTERS.find(
                 query_filter,
                 {"title": 1, "title_key": 1, "year": 1},
@@ -190,6 +191,11 @@ async def resolve_title_correction(query: str) -> dict | None:
             .limit(300)
             .to_list(length=300)
         )
+
+    try:
+        # Keep the extra catalogue pass bounded so a slow poster DB cannot
+        # stall a no-results request or delay the existing fallback.
+        records = await asyncio.wait_for(fetch_catalogue_records(), timeout=0.35)
     except Exception as exc:
         logger.warning("Title-correction catalogue lookup failed for %r: %s", query, exc)
         return None
