@@ -25,7 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
-from database.search_query_utils import extract_multi_season_request, matches_requested_title_year, is_plausible_release_year
+from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, matches_requested_title_year, is_plausible_release_year
 import html
 import hashlib
 import re
@@ -4539,15 +4539,11 @@ async def auto_filter(
                     # Reject impossible far-future release years before the title-only DB
                     # query can return older files with the same words. Keep a small
                     # future window for announced/upcoming releases.
-                    requested_year_match = re.search(
-                        r"(?<!\d)((?:19|20)\d{2})(?!\d)", search
-                    )
-                    if requested_year_match and not is_plausible_release_year(
-                        requested_year_match.group(1)
-                    ):
+                    requested_year = extract_requested_release_year(search)
+                    if requested_year and not is_plausible_release_year(requested_year):
                         logger.info(
                             "SMART_SEARCH_YEAR_REJECT query=%r requested_year=%s",
-                            search, requested_year_match.group(1),
+                            search, requested_year,
                         )
                         if poster_task and not poster_task.done():
                             poster_task.cancel()
@@ -4587,8 +4583,7 @@ async def auto_filter(
                         message.chat.id, db_search, key=key,
                         strict_season=requested_season,
                     )
-                    if requested_year_match:
-                        requested_year = requested_year_match.group(1)
+                    if requested_year:
                         candidate_pool = [
                             candidate for candidate in candidate_pool
                             if matches_requested_title_year(
