@@ -9,15 +9,15 @@ def extract_multi_season_request(value: str) -> tuple[list[int], str]:
     text = str(value or "")
     patterns = (
         re.compile(
-            r"\bseasons?\s*0*(\d{1,2})\b"
+            r"\bseasons?\s*0*(\d{1,2})(?!\d)"
             r"(?P<tail>(?:\s*(?:,|&|\+|and|or)?\s*"
-            r"(?:seasons?\s*)?0*(?:[1-9]|1[0-9]|20)\b)+)",
+            r"(?:seasons?\s*)?0*(\d{1,2})(?!\d))+)",
             re.IGNORECASE,
         ),
         re.compile(
-            r"(?<![A-Z0-9])S\s*0*(\d{1,2})\b"
+            r"(?<![A-Z0-9])S\s*0*(\d{1,2})(?!\d)"
             r"(?P<tail>(?:\s*(?:,|&|\+|and|or)?\s*"
-            r"(?:S\s*)?0*(?:[1-9]|1[0-9]|20)\b)+)",
+            r"(?:S\s*)?0*(\d{1,2})(?!\d))+)",
             re.IGNORECASE,
         ),
     )
