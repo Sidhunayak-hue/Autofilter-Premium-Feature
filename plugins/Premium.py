@@ -4679,20 +4679,52 @@ async def auto_filter(
             season_number = best_entry.get("season")
             is_series = best_entry.get("type") == "series" or season_number is not None
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
-            # Telegram deep-link payloads allow only A-Z, a-z, 0-9, "_" and "-".
-            # Normalize whitespace and punctuation so the group button never gets an invalid URL.
-            # Preserve the original episode/language/year request AND the quality
-            # selected in the group callback. The callback's updated search string
-            # carries the selected quality; message.text may still be the old query.
-            payload_source = str(message.text or search or "").strip()
+            # The deep link must identify the selected catalogue entry, not
+            # message.text (which is still the user's broad query, e.g. "Deadpool").
+            # Rebuild the payload from the chosen title/year, then carry forward
+            # only meaningful request constraints such as season, episode, language
+            # and the quality selected in the group callback.
+            payload_parts = [str(title).strip()]
+            if year:
+                payload_parts.append(year)
+
+            requested_episode = _requested_episode_from_text(
+                getattr(message, "text", "") or ""
+            )
+            if requested_episode:
+                ep_season, ep_number = requested_episode
+                payload_parts.append(f"S{ep_season:02d}E{ep_number:02d}")
+            elif requested_seasons:
+                season_text = " & ".join(str(s) for s in requested_seasons)
+                payload_parts.append(f"Seasons {season_text}")
+            elif season_number is not None:
+                payload_parts.append(f"S{int(season_number):02d}")
+            elif requested_season is not None:
+                payload_parts.append(f"S{int(requested_season):02d}")
+
+            original_query = str(getattr(message, "text", "") or "")
+            language_tokens = re.findall(
+                r"(?i)\\b(?:telugu|tel|tamil|tam|malayalam|mal|kannada|kan|english|eng|hindi|hin|punjabi|pun|bengali|ben|marathi|mar|gujarati|guj|korean|kor|japanese|jpn)\\b",
+                original_query,
+            )
+            payload_parts.extend(token.lower() for token in language_tokens)
+
             selected_quality_match = QUALITY_EXTRACT_RE.search(str(search or ""))
+            if not selected_quality_match:
+                selected_quality_match = QUALITY_EXTRACT_RE.search(original_query)
             selected_quality = selected_quality_match.group(1).lower() if selected_quality_match else ""
-            if selected_quality and not QUALITY_EXTRACT_RE.search(payload_source):
-                payload_source = f"{payload_source} {selected_quality}".strip()
+            if selected_quality:
+                payload_parts.append(selected_quality)
+
+            payload_source = " ".join(part for part in payload_parts if part)
             payload_query = re.sub(r"[^A-Za-z0-9_-]+", "-", payload_source)
             payload_query = re.sub(r"-{2,}", "-", payload_query).strip("-_")[:50]
             if not payload_query:
                 payload_query = "search"
+            logger.info(
+                "GROUP_GETFILE_DEEP_LINK selected_title=%r year=%r payload=%r original_query=%r",
+                title, year, payload_query, original_query,
+            )
             bot_username = str(temp.U_NAME or "").strip().lstrip("@")
             get_files_url = f"https://t.me/{bot_username}?start=getfile-{payload_query}"
             qualities = [
