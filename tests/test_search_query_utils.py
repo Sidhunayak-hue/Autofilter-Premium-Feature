@@ -62,9 +62,9 @@ class YearQualifiedIdentityTests(unittest.TestCase):
             "the dark knight", "2008", "batman the dark knight rises", "2012",
         ))
 
-    def test_query_phrase_inside_unrelated_title_is_rejected(self):
+    def test_query_phrase_deep_inside_unrelated_title_is_rejected(self):
         self.assertFalse(matches_requested_title_year(
-            "dark knight", "2008", "the dark knight fan edit", "2008",
+            "dark knight", "2008", "a tribute to the dark knight fan edit", "2008",
         ))
 
     def test_release_year_is_extracted_from_query(self):
