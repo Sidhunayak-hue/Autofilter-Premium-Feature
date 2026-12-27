@@ -4738,17 +4738,19 @@ async def auto_filter(
                         )
                     else:
                         # Preserve the existing strict single-season behavior.
-                        requested_season_match = re.search(
-                            r"\b(?:s\s*0*(1[0-9]|20|[1-9])|season\s*0*(1[0-9]|20|[1-9]))\b",
-                            search,
-                            re.IGNORECASE,
-                        )
-                        requested_season = (
-                            int(next(g for g in requested_season_match.groups() if g))
-                            if requested_season_match else None
-                        )
+                        requested_season = extract_requested_season(search)
                         if requested_season is not None:
-                            search = _strip_season_tokens(search) or search
+                            # Explicit S02/Season 2 markers are removed by the
+                            # normal stripper. Also remove a plain trailing season
+                            # number ("Vadhandhi 2") without touching years or
+                            # quality labels.
+                            season_stripped = _strip_season_tokens(search)
+                            if season_stripped == search:
+                                season_stripped = re.sub(
+                                    r"\s+(?:0*[1-9]|1[0-9]|20)$", "", search,
+                                    flags=re.IGNORECASE,
+                                ).strip()
+                            search = season_stripped or search
                             logger.info(
                                 "Explicit season request detected: season=%d title_query=%r",
                                 requested_season, search,
@@ -5110,6 +5112,29 @@ async def auto_filter(
         chat_type = getattr(getattr(message, "chat", None), "type", None)
         if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
             source_files = list(base_pool_files or direct_files or files or [])
+            original_query = str(getattr(message, "text", "") or "")
+            requested_group_language = extract_requested_language(original_query)
+            if requested_group_language:
+                source_files = [
+                    candidate for candidate in source_files
+                    if _file_matches_language(candidate, requested_group_language)
+                ]
+                if not source_files:
+                    if poster_task and not poster_task.done():
+                        poster_task.cancel()
+                    await send_no_files_log(client, message, search or original_query)
+                    no_result_message = await message.reply_photo(
+                        photo=NO_RESULTS_IMAGE,
+                        caption=NO_RESULTS_TEXT,
+                        reply_markup=await build_no_results_keyboard(search or original_query),
+                        parse_mode=enums.ParseMode.HTML,
+                    )
+                    asyncio.create_task(_delete_pair(no_result_message, message, 60))
+                    logger.info(
+                        "GROUP_LANGUAGE_REJECT query=%r language=%r candidates=0",
+                        original_query, requested_group_language,
+                    )
+                    return
             # Enforce an explicitly requested episode before title grouping.
             # The previous code only checked that the episode existed, then kept
             # every other season/episode candidate in the group result pool.
@@ -5186,7 +5211,6 @@ async def auto_filter(
             elif requested_season is not None:
                 payload_parts.append(f"S{int(requested_season):02d}")
 
-            original_query = str(getattr(message, "text", "") or "")
             language_tokens = re.findall(
                 r"(?i)\b(?:telugu|tel|tamil|tam|malayalam|mal|kannada|kan|english|eng|hindi|hin|punjabi|pun|bengali|ben|marathi|mar|gujarati|guj|korean|kor|japanese|jpn)\b",
                 original_query,
