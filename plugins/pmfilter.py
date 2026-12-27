@@ -1268,11 +1268,13 @@ async def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
             )
         )
     try:
-        from plugins.notify_me import is_notify_enabled, notify_button
+        from plugins.notify_me import is_notify_enabled, create_notify_button
         if await is_notify_enabled():
-            buttons.append([notify_button(query_text)])
-    except Exception:
-        logger.exception("Could not build Notify Me button")
+            notify_btn = await create_notify_button(query_text)
+            if notify_btn:
+                buttons.append([notify_btn])
+    except Exception as exc:
+        logger.warning("Could not build Notify Me button: %s", exc)
     return InlineKeyboardMarkup(buttons)
 
 
