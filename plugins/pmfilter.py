@@ -23,7 +23,12 @@ from Script import script
 from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty
 from database.refer import referdb
 from database.users_chats_db import db
-from database.search_query_utils import extract_requested_season
+from database.search_query_utils import (
+    extract_requested_season,
+    extract_requested_release_year,
+    extract_requested_language,
+    matches_requested_title_year,
+)
 import asyncio
 import difflib
 import html
@@ -4035,6 +4040,15 @@ async def auto_filter(
                     return
                 if len(message.text) < 100:
                     message_text = message.text or ""
+                    # Get Files deep links encode selected movie metadata in the
+                    # original payload. Capture it before normalization removes
+                    # release years and language words from the title query.
+                    deep_requested_year = (
+                        extract_requested_release_year(message_text) if deep_link else None
+                    )
+                    deep_requested_language = (
+                        extract_requested_language(message_text) if deep_link else None
+                    )
                     search = message_text.lower()
 
                     find = search.split(" ")
@@ -4142,6 +4156,58 @@ async def auto_filter(
                                 "MULTI_SEASON_FILTER query=%r seasons=%s candidates=%d matched=%d",
                                 search, requested_seasons, len(candidate_pool), total_results,
                             )
+
+                    if deep_link and (deep_requested_year or deep_requested_language):
+                        # The title query is intentionally normalized for MongoDB,
+                        # but the selected year/language must still constrain the
+                        # complete candidate pool before pagination and callbacks.
+                        deep_pool = await _fetch_candidate_files(
+                            message.chat.id, search, key=key
+                        )
+                        if deep_requested_year:
+                            wanted_title = simplify_search_query(
+                                _strip_season_tokens(_strip_quality_tokens(search))
+                            )
+                            deep_pool = [
+                                candidate for candidate in deep_pool
+                                if (
+                                    (lambda info: matches_requested_title_year(
+                                        wanted_title,
+                                        deep_requested_year,
+                                        simplify_search_query(info.get("title") or ""),
+                                        str(info.get("year") or "").strip(),
+                                    ))(parse_file_entry(candidate))
+                                )
+                            ]
+                        if deep_requested_language:
+                            deep_pool = [
+                                candidate for candidate in deep_pool
+                                if _file_matches_language(candidate, deep_requested_language)
+                            ]
+
+                        _cache_set(BASE_SEARCH_POOL_CACHE, key, deep_pool)
+                        base_pool_files = deep_pool
+                        current_state = _get_active_filter_state(key)
+                        current_state["language"] = deep_requested_language
+                        if deep_link_quality:
+                            current_state["quality"] = str(deep_link_quality).lower().strip()
+                            current_state["locked_quality"] = current_state["quality"]
+                        _set_active_filter_state(key, current_state)
+
+                        visible_pool = _filter_files_by_quality_and_language(
+                            deep_pool,
+                            quality=deep_link_quality,
+                            lang_code=deep_requested_language,
+                        )
+                        files, offset, total_results = _paginate_files(
+                            visible_pool, 0, settings
+                        )
+                        logger.info(
+                            "GETFILE_METADATA_FILTER title_query=%r year=%r language=%r candidates=%d matched=%d quality=%r",
+                            search, deep_requested_year, deep_requested_language,
+                            len(await _fetch_candidate_files(message.chat.id, search, key=key)) if False else len(deep_pool),
+                            total_results, deep_link_quality,
+                        )
 
                     if not files:
                         await send_no_files_log(client, message, search or message.text)
