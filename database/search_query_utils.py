@@ -48,10 +48,17 @@ def matches_requested_title_year(
     file_title = re.sub(r"\s+", " ", str(file_title or "").casefold()).strip()
     query_year = str(query_year or "").strip()
     file_year = str(file_year or "").strip()
-    if query_year and file_year and file_year != query_year:
-        return False
-    if query_year and file_title != query_title:
-        return False
+    if query_year:
+        # A requested release year must be verified from the indexed file.
+        # Missing filename years are ambiguous (e.g. multiple Joker releases),
+        # so never treat an unlabelled file as a confirmed year match.
+        if not file_year or file_year != query_year:
+            return False
+        # Allow a franchise subtitle after the complete requested title
+        # (e.g. Pirates of the Caribbean: The Curse of the Black Pearl),
+        # but never a title that merely contains the query in the middle.
+        if file_title != query_title and not file_title.startswith(query_title + " "):
+            return False
     return True
 
 
