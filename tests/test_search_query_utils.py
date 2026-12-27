@@ -5,6 +5,7 @@ from database.search_query_utils import (
     extract_multi_season_request,
     extract_requested_season,
     extract_requested_release_year,
+    extract_requested_language,
     matches_requested_title_year,
     is_plausible_release_year,
 )
@@ -116,6 +117,15 @@ class YearQualifiedIdentityTests(unittest.TestCase):
         self.assertEqual(extract_requested_release_year("The Dark Knight 2008"), "2008")
         self.assertEqual(extract_requested_release_year("Avatar 2099"), "2099")
         self.assertIsNone(extract_requested_release_year("Pirates of the Caribbean"))
+
+    def test_getfile_slug_preserves_language_constraint(self):
+        self.assertEqual(
+            extract_requested_language("Justice-League-2017-telugu"),
+            "telugu",
+        )
+
+    def test_getfile_slug_without_language_has_no_language_constraint(self):
+        self.assertIsNone(extract_requested_language("Justice-League-2017"))
 
     def test_far_future_year_is_rejected(self):
         self.assertFalse(is_plausible_release_year("2099", current_year=2026))
