@@ -478,15 +478,15 @@ def _build_query_regex(query: str):
     # arbitrary title words between them. Longer title terms retain the
     # existing bounded-gap behavior (for example "KGF 2" -> "KGF Chapter 2").
     if is_initial_query:
-        separator = r"[\s._\-:/\\()\[\]{}+]*"
+        separator = r"[\s._\-:/\\()\[\]{}+'’‘ʼ＇]*"
     else:
         separator = (
-            r"(?:[\s._\-:/\\()\[\]{}+]*"
-            r"|[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
-            r"[\s._\-:/\\()\[\]{}+]+"
-            r"|[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
-            r"[\s._\-:/\\()\[\]{}+]+[a-z0-9]+"
-            r"[\s._\-:/\\()\[\]{}+]+)"
+            r"(?:[\s._\-:/\\()\[\]{}+'’‘ʼ＇]*"
+            r"|[\s._\-:/\\()\[\]{}+'’‘ʼ＇]+[a-z0-9]+"
+            r"[\s._\-:/\\()\[\]{}+'’‘ʼ＇]+"
+            r"|[\s._\-:/\\()\[\]{}+'’‘ʼ＇]+[a-z0-9]+"
+            r"[\s._\-:/\\()\[\]{}+'’‘ʼ＇]+[a-z0-9]+"
+            r"[\s._\-:/\\()\[\]{}+'’‘ʼ＇]+)"
         )
 
     pattern = separator.join(pieces)
