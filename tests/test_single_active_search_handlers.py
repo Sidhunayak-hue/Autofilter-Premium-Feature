@@ -92,6 +92,7 @@ class SingleActiveSearchHandlerTests(unittest.TestCase):
         }
         self.assertIn("deep_link", argument_names)
         self.assertIn("deep_link_quality", argument_names)
+        self.assertIn("initial_language", argument_names)
 
         calls = [
             node for node in ast.walk(auto_filter)
@@ -109,6 +110,16 @@ class SingleActiveSearchHandlerTests(unittest.TestCase):
         }
         self.assertIn("extract_season_episode", helper_calls)
         self.assertIn("_filter_files_by_quality_and_language", helper_calls)
+        deep_link_calls = [
+            node for node in ast.walk(exact_handler)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "auto_filter"
+        ]
+        self.assertTrue(any(
+            any(keyword.arg == "initial_language" for keyword in node.keywords)
+            for node in deep_link_calls
+        ))
 
     def test_premium_pagination_recovers_sessions_without_importing_legacy_plugin(self):
         premium_tree = _tree(ROOT / "plugins" / "Premium.py")
