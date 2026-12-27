@@ -5,6 +5,7 @@ on:
     branches:
       - smart-search-spelling-upgrade
       - smart-search-verification-fixes
+      - smart-search-ci-fix
   pull_request:
     branches:
       - main
