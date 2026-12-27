@@ -116,7 +116,9 @@ def rank_catalog_candidates(query: str, records) -> dict | None:
     if len(compact) < 5 and not requested_year:
         return None
     query_words = normalized.split()
-    threshold = 0.82 if len(query_words) == 1 and len(compact) <= 6 else 0.89
+    # Short single-word queries are especially ambiguous; require a stronger
+    # score than multi-word phrases before correcting them automatically.
+    threshold = 0.88 if len(query_words) == 1 and len(compact) <= 6 else 0.89
 
     ranked = []
     seen = set()
