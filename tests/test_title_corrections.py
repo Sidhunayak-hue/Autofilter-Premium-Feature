@@ -25,6 +25,12 @@ class VerifiedAliasTests(unittest.TestCase):
 
     def test_common_english_title_typos(self):
         self.assertEqual(resolve_verified_alias("Harri Poter")["title"], "Harry Potter")
+        self.assertEqual(resolve_verified_alias("Harry Potar")["title"], "Harry Potter")
+        self.assertEqual(
+            resolve_verified_alias("philospher stone")["title"],
+            "Harry Potter and the Philosopher's Stone",
+        )
+        self.assertEqual(resolve_verified_alias("avtar")["title"], "Avatar")
         self.assertEqual(resolve_verified_alias("the dark knigt")["title"], "The Dark Knight")
 
     def test_unverified_variants_are_not_forced(self):

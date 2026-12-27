@@ -22,7 +22,7 @@ from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidD
 from database.refer import referdb
 from database.users_chats_db import db
 from database.poster_db import find_poster_record
-from database.title_corrections import resolve_title_correction, normalize_title_key, rebuild_search_query
+from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
 from database.search_query_utils import extract_multi_season_request, matches_requested_title_year
@@ -4494,6 +4494,42 @@ async def auto_filter(
                         settings = await get_settings(message.chat.id) or {}
                     except Exception:
                         settings = {}
+
+                    # Verified user-confirmed aliases must win before the
+                    # broad filename search. Otherwise a typo such as
+                    # "philospher stone" can accidentally match an unrelated
+                    # file and prevent the canonical title retry from running.
+                    # Fuzzy catalogue corrections remain miss-only below.
+                    correction_query = _strip_season_tokens(_strip_quality_tokens(search))
+                    correction_query = re.sub(
+                        r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
+                    )
+                    correction_query = re.sub(r"\s+", " ", correction_query).strip()
+                    verified_alias = (
+                        resolve_verified_alias(correction_query)
+                        if settings.get("spell_check", True) and correction_query
+                        else None
+                    )
+                    if verified_alias:
+                        canonical_title = str(verified_alias.get("title") or "").strip()
+                        if canonical_title and normalize_title_key(canonical_title) != normalize_title_key(correction_query):
+                            quality_tokens = list(dict.fromkeys(
+                                match.group(1).lower()
+                                for match in QUALITY_EXTRACT_RE.finditer(search)
+                            ))
+                            requested_episode_for_alias = _requested_episode_from_text(
+                                getattr(message, "text", "") or search
+                            )
+                            search = rebuild_search_query(
+                                search,
+                                canonical_title,
+                                quality_tokens=quality_tokens,
+                                episode=requested_episode_for_alias,
+                            )
+                            logger.info(
+                                "SMART_SEARCH_VERIFIED_ALIAS query=%r canonical=%r",
+                                correction_query, canonical_title,
+                            )
 
                     # Release years are metadata, not reliable filename tokens.
                     # Many indexed episode files omit the year even though the

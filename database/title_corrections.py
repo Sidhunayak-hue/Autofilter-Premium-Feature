@@ -49,6 +49,16 @@ _VERIFIED_ALIASES = {
     },
     "Harry Potter": {
         "harri poter", "harri potter", "harry poter", "harry potter",
+        "harry potar", "harry potter",
+    },
+    "Harry Potter and the Philosopher's Stone": {
+        "philospher stone", "philosopher stone", "philosophers stone",
+        "the philospher stone", "the philosopher stone",
+        "harry potter philospher stone",
+        "harry potter and the philospher's stone",
+    },
+    "Avatar": {
+        "avtar", "avat ar", "avater",
     },
     "The Dark Knight": {
         "the dark knigt", "dark knigt", "the dark knight", "dark knight",
