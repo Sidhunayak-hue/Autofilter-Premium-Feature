@@ -6,10 +6,14 @@ import re
 
 def normalize_search_punctuation(value: str) -> str:
     """Normalize apostrophes and punctuation like the file indexer does."""
-    text = str(value or "").casefold()
-    text = re.sub(r"[\\s._\\-:/\\\\()\\[\\]{}+'’‘ʼ＇]+", " ", text)
-    return re.sub(r"\\s+", " ", text).strip()
-
+    separators = str.maketrans({
+        "'": " ", "’": " ", "‘": " ", "ʼ": " ", "＇": " ",
+        ".": " ", "_": " ", "-": " ", ":": " ", "/": " ",
+        "\\": " ", "(": " ", ")": " ", "[": " ", "]": " ",
+        "{": " ", "}": " ", "+": " ",
+    })
+    text = str(value or "").casefold().translate(separators)
+    return re.sub(r"\s+", " ", text).strip()
 
 def extract_requested_release_year(query: str) -> str | None:
     """Extract one explicit four-digit release year from a search query."""
