@@ -25,6 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
+from database.search_query_utils import extract_multi_season_request, matches_requested_title_year
 import html
 import hashlib
 import re
@@ -853,32 +854,7 @@ def parse_file_entry(file) -> dict:
 
 
 def _extract_multi_season_request(value: str) -> tuple[list[int], str]:
-    """Extract an explicit multi-season request and return its title."""
-    text = str(value or "")
-    patterns = (
-        re.compile(
-            r"\bseasons?\s*0*(\d{1,2})"
-            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:seasons?\s*)?0*\d{1,2})+)",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"(?<![A-Z0-9])S\s*0*(\d{1,2})"
-            r"(?P<tail>(?:(?:\s*(?:,|&|\+|and|or)\s*|\s+)(?:S\s*)?0*\d{1,2})+)",
-            re.IGNORECASE,
-        ),
-    )
-    for pattern in patterns:
-        match = pattern.search(text)
-        if not match:
-            continue
-        numbers = [int(n) for n in re.findall(r"\d{1,2}", match.group(0))]
-        seasons = sorted({n for n in numbers if 1 <= n <= 20})
-        if len(seasons) < 2:
-            continue
-        title = re.sub(r"\s+", " ", text[:match.start()] + " " + text[match.end():]).strip(" ,&+.-_")
-        if title:
-            return seasons, title
-    return [], text
+    return extract_multi_season_request(value)
 
 
 def _requested_episode_from_text(value: str):
@@ -981,17 +957,19 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
 
     for f in files:
         info = parse_file_entry(f)
-        # If a year was requested, reject conflicting known years but keep
-        # files whose stored filename does not expose a year.
-        file_year = str(info.get("year") or "").strip()
-        if query_year and file_year and file_year != query_year:
-            continue
         title = info["title"]
         if not title:
             continue
 
         norm_title = simplify_search_query(title)
         if not norm_title:
+            continue
+
+        # A year-qualified search is also an identity constraint. Filenames
+        # without a year may still match, but only when their parsed title is
+        # exactly the requested title (e.g. Dark 2017 must not include Dark Matter).
+        file_year = str(info.get("year") or "").strip()
+        if not matches_requested_title_year(q, query_year, norm_title, file_year):
             continue
 
         title_tokens = set(norm_title.split())

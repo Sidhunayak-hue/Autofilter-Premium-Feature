@@ -47,6 +47,12 @@ _VERIFIED_ALIASES = {
         "i am kathlan", "iam kadhalan", "iamkathalan",
         "iamkathlan", "i am kathalan telugu",
     },
+    "Harry Potter": {
+        "harri poter", "harri potter", "harry poter", "harry potter",
+    },
+    "The Dark Knight": {
+        "the dark knigt", "dark knigt", "the dark knight", "dark knight",
+    },
 }
 
 def normalize_title_key(value: str) -> str:
@@ -195,9 +201,15 @@ async def resolve_title_correction(query: str) -> dict | None:
     try:
         # Keep the extra catalogue pass bounded so a slow poster DB cannot
         # stall a no-results request or delay the existing fallback.
-        records = await asyncio.wait_for(fetch_catalogue_records(), timeout=0.35)
-    except Exception as exc:
-        logger.warning("Title-correction catalogue lookup failed for %r: %s", query, exc)
+        records = await asyncio.wait_for(fetch_catalogue_records(), timeout=1.5)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "Title-correction catalogue lookup timed out for %r after 1.5s",
+            query,
+        )
+        return None
+    except Exception:
+        logger.exception("Title-correction catalogue lookup failed for %r", query)
         return None
 
     return rank_catalog_candidates(query, records)

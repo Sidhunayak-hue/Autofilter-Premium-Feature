@@ -1,0 +1,44 @@
+import unittest
+
+from database.search_query_utils import (
+    extract_multi_season_request,
+    matches_requested_title_year,
+)
+
+
+class MultiSeasonParsingTests(unittest.TestCase):
+    def test_quality_is_not_parsed_as_second_season(self):
+        self.assertEqual(
+            extract_multi_season_request("Part Timers S01 1080p"),
+            ([], "Part Timers S01 1080p"),
+        )
+
+    def test_explicit_syntax_multi_season(self):
+        self.assertEqual(
+            extract_multi_season_request("Part Timers S01 S02"),
+            ([1, 2], "Part Timers"),
+        )
+
+    def test_named_multi_season_syntax(self):
+        self.assertEqual(
+            extract_multi_season_request("Loki Seasons 1 and 2"),
+            ([1, 2], "Loki"),
+        )
+
+
+class YearQualifiedIdentityTests(unittest.TestCase):
+    def test_same_title_without_filename_year_is_allowed(self):
+        self.assertTrue(matches_requested_title_year("dark", "2017", "dark", ""))
+
+    def test_other_title_containing_dark_is_rejected(self):
+        self.assertFalse(matches_requested_title_year("dark", "2017", "dark matter", ""))
+
+    def test_conflicting_known_year_is_rejected(self):
+        self.assertFalse(matches_requested_title_year("dark", "2017", "dark", "2020"))
+
+    def test_exact_title_and_year_is_allowed(self):
+        self.assertTrue(matches_requested_title_year("dark", "2017", "dark", "2017"))
+
+
+if __name__ == "__main__":
+    unittest.main()
