@@ -4469,8 +4469,15 @@ async def auto_filter(
             season_label = f"S{int(season_number):02d}" if season_number is not None else "S01"
             # Telegram deep-link payloads allow only A-Z, a-z, 0-9, "_" and "-".
             # Normalize whitespace and punctuation so the group button never gets an invalid URL.
-            # Keep the original episode/language/year request in the PM deep link.
-            payload_query = re.sub(r"[^A-Za-z0-9_-]+", "-", str(message.text or search or "").strip())
+            # Preserve the original episode/language/year request AND the quality
+            # selected in the group callback. The callback's updated search string
+            # carries the selected quality; message.text may still be the old query.
+            payload_source = str(message.text or search or "").strip()
+            selected_quality_match = QUALITY_EXTRACT_RE.search(str(search or ""))
+            selected_quality = selected_quality_match.group(1).lower() if selected_quality_match else ""
+            if selected_quality and not QUALITY_EXTRACT_RE.search(payload_source):
+                payload_source = f"{payload_source} {selected_quality}".strip()
+            payload_query = re.sub(r"[^A-Za-z0-9_-]+", "-", payload_source)
             payload_query = re.sub(r"-{2,}", "-", payload_query).strip("-_")[:50]
             if not payload_query:
                 payload_query = "search"
