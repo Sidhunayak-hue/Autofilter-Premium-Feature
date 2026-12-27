@@ -4,6 +4,12 @@ from __future__ import annotations
 import re
 
 
+def extract_requested_release_year(query: str) -> str | None:
+    """Extract one explicit four-digit release year from a search query."""
+    match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(query or ""))
+    return match.group(1) if match else None
+
+
 def extract_multi_season_request(value: str) -> tuple[list[int], str]:
     """Extract explicit season lists without interpreting quality digits as seasons."""
     text = str(value or "")
@@ -48,10 +54,17 @@ def matches_requested_title_year(
     file_title = re.sub(r"\s+", " ", str(file_title or "").casefold()).strip()
     query_year = str(query_year or "").strip()
     file_year = str(file_year or "").strip()
-    if query_year and file_year and file_year != query_year:
-        return False
-    if query_year and file_title != query_title:
-        return False
+    if query_year:
+        # A requested release year must be verified from the indexed file.
+        # Missing filename years are ambiguous (e.g. multiple Joker releases),
+        # so never treat an unlabelled file as a confirmed year match.
+        if not file_year or file_year != query_year:
+            return False
+        # Allow a franchise subtitle after the complete requested title
+        # (e.g. Pirates of the Caribbean: The Curse of the Black Pearl),
+        # but never a title that merely contains the query in the middle.
+        if file_title != query_title and not file_title.startswith(query_title + " "):
+            return False
     return True
 
 
