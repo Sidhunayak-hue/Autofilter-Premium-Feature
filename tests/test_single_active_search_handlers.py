@@ -29,6 +29,19 @@ class SingleActiveSearchHandlerTests(unittest.TestCase):
         self.assertIn(("Premium", {"auto_filter"}), imports)
         self.assertFalse(any(module == "pmfilter" for module, _ in imports))
 
+        premium_tree = _tree(ROOT / "plugins" / "Premium.py")
+        premium_imports = [
+            (node.module, {alias.name for alias in node.names})
+            for node in premium_tree.body
+            if isinstance(node, ast.ImportFrom)
+        ]
+        self.assertFalse(any(
+            module == "pmfilter" or (
+                module == "plugins" and "pmfilter" in names
+            )
+            for module, names in premium_imports
+        ))
+
         client_tree = _tree(ROOT / "dreamxbotz" / "Bot" / "__init__.py")
         plugin_configs = [
             ast.literal_eval(keyword.value)
@@ -90,6 +103,36 @@ class SingleActiveSearchHandlerTests(unittest.TestCase):
         }
         self.assertIn("extract_season_episode", helper_calls)
         self.assertIn("_filter_files_by_quality_and_language", helper_calls)
+
+    def test_premium_pagination_recovers_sessions_without_importing_legacy_plugin(self):
+        premium_tree = _tree(ROOT / "plugins" / "Premium.py")
+        next_page = _function(premium_tree, "next_page")
+        calls = {
+            node.func.id
+            for node in ast.walk(next_page)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertIn("_recover_callback_search", calls)
+
+        session_recovery = _function(premium_tree, "_recover_callback_search")
+        recovery_calls = {
+            node.func.id
+            for node in ast.walk(session_recovery)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertIn("_load_page_session", recovery_calls)
+        self.assertIn("_save_page_session", recovery_calls)
+
+    def test_getfile_search_persists_its_pagination_state(self):
+        premium_tree = _tree(ROOT / "plugins" / "Premium.py")
+        auto_filter = _function(premium_tree, "auto_filter")
+        calls = [
+            node for node in ast.walk(auto_filter)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_save_page_session"
+        ]
+        self.assertTrue(calls)
 
 
 if __name__ == "__main__":
