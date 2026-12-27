@@ -1,11 +1,23 @@
 import unittest
 
 from database.search_query_utils import (
+    normalize_search_punctuation,
     extract_multi_season_request,
     extract_requested_release_year,
     matches_requested_title_year,
     is_plausible_release_year,
 )
+
+
+class SearchPunctuationNormalizationTests(unittest.TestCase):
+    def test_straight_apostrophe_matches_indexed_separator(self):
+        self.assertEqual(normalize_search_punctuation("Harry Potter and the Philosopher's Stone 2001"), "harry potter and the philosopher s stone 2001")
+
+    def test_curly_apostrophe_matches_indexed_separator(self):
+        self.assertEqual(normalize_search_punctuation("Harry Potter and the Philosopher’s Stone 2001"), "harry potter and the philosopher s stone 2001")
+
+    def test_year_parentheses_are_normalized_without_losing_year(self):
+        self.assertEqual(normalize_search_punctuation("The Dark Knight (2008)"), "the dark knight 2008")
 
 
 class MultiSeasonParsingTests(unittest.TestCase):
