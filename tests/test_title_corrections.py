@@ -51,6 +51,20 @@ class CatalogueScoringTests(unittest.TestCase):
         )
         self.assertEqual(result["title"], "Harry Potter")
 
+    def test_long_single_word_typo(self):
+        result = rank_catalog_candidates(
+            "reaility",
+            [{"title": "Reality", "title_key": "reality"}],
+        )
+        self.assertEqual(result["title"], "Reality")
+
+    def test_ambiguous_short_single_word_is_not_forced(self):
+        result = rank_catalog_candidates(
+            "batmen",
+            [{"title": "Batman", "title_key": "batman"}],
+        )
+        self.assertIsNone(result)
+
     def test_year_is_a_constraint(self):
         result = rank_catalog_candidates(
             "Dada 2026",
