@@ -16,6 +16,7 @@ from marshmallow import ValidationError
 
 from info import *
 from utils import get_settings, save_group_settings
+from database.search_query_utils import normalize_search_punctuation
 
 
 logger = logging.getLogger(__name__)
@@ -355,19 +356,7 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
 
 def _normalize_query_string(query: str) -> str:
 
-    text = (query or "").strip().lower()
-
-    text = re.sub(
-        r"\(((?:19|20)\d{2})\)",
-        r" \1 ",
-        text
-    )
-
-    text = re.sub(
-        r"[._\-:/\\()\[\]{}+]+",
-        " ",
-        text
-    )
+    text = normalize_search_punctuation(query)
 
     tokens = [
         token
@@ -456,17 +445,7 @@ def _build_query_regex(query: str):
     if not raw:
         return None
 
-    raw_normalized = re.sub(
-        r"[._\-:/\\()\[\]{}+]+",
-        " ",
-        raw
-    )
-
-    raw_normalized = re.sub(
-        r"\s+",
-        " ",
-        raw_normalized
-    ).strip()
+    raw_normalized = normalize_search_punctuation(raw)
 
     # Preserve complete quality names such as Full HD.
     if raw_normalized in QUALITY_ALIASES:
