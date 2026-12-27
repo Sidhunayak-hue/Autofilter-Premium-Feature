@@ -6,6 +6,7 @@ on:
       - smart-search-spelling-upgrade
       - smart-search-verification-fixes
       - smart-search-ci-fix
+      - fix/philosophers-apostrophe-search
   pull_request:
     branches:
       - main
@@ -19,6 +20,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile changed Python files
-        run: python -m py_compile plugins/Premium.py database/title_corrections.py database/search_query_utils.py tests/test_title_corrections.py tests/test_search_query_utils.py
+        run: python -m py_compile plugins/Premium.py database/ia_filterdb.py database/title_corrections.py database/search_query_utils.py tests/test_title_corrections.py tests/test_search_query_utils.py
       - name: Run Smart Search regression tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
