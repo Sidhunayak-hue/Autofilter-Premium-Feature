@@ -73,6 +73,15 @@ class RequestedSeasonParsingTests(unittest.TestCase):
     def test_quality_digits_are_not_seasons(self):
         self.assertIsNone(extract_requested_season("/start getfile-Bridgerton-1080p"))
 
+    def test_plain_trailing_number_is_a_season_shorthand(self):
+        self.assertEqual(extract_requested_season("Vadhandhi 2"), 2)
+
+    def test_plain_trailing_season_number_survives_slug_normalization(self):
+        self.assertEqual(extract_requested_season("/start getfile-Vadhandhi-2"), 2)
+
+    def test_release_year_is_not_a_season(self):
+        self.assertIsNone(extract_requested_season("Call 2020"))
+
 
 class YearQualifiedIdentityTests(unittest.TestCase):
     def test_same_title_without_filename_year_is_rejected_as_ambiguous(self):
