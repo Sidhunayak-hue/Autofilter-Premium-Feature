@@ -110,20 +110,21 @@ def _post_text(doc):
 async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id, filename="", caption=""):
     """Post/update one movie card in each configured detected-language channel."""
     if not isinstance(media_info, dict) or media_info.get("tag") != "#MOVIE":
+        logger.info("AUTOPOST_SKIPPED reason=not_movie source=%s:%s media_info=%r", source_chat_id, source_message_id, media_info)
         return
-
     channels = await _configured_channels()
     if not channels:
+        logger.info("AUTOPOST_SKIPPED reason=no_channels_configured source=%s:%s", source_chat_id, source_message_id)
         return
-
     languages = _get_languages(filename, caption)
     if not languages:
-        logger.info("Skipping language autopost: no language detected for %s", media_info.get("base_name"))
+        logger.info("AUTOPOST_SKIPPED reason=no_language_detected source=%s:%s filename=%r caption=%r", source_chat_id, source_message_id, filename, caption)
         return
-
     base_name = str(media_info.get("base_name") or "").strip()
     if not base_name:
+        logger.info("AUTOPOST_SKIPPED reason=empty_title source=%s:%s", source_chat_id, source_message_id)
         return
+    logger.info("AUTOPOST_STARTED source=%s:%s title=%r languages=%s configured=%s", source_chat_id, source_message_id, base_name, languages, sorted(channels))
 
     qualities = [
         q.strip().lower()
@@ -138,6 +139,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
     for language in languages:
         chat_id = channels.get(language)
         if not chat_id:
+            logger.info("AUTOPOST_SKIPPED reason=language_not_configured language=%s title=%r", language, base_name)
             continue
 
         lock_key = f"{language}:{base_name.casefold()}"
@@ -146,6 +148,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             doc_id = lock_key
             doc = await collection.find_one({"_id": doc_id})
             if doc and source_key in (doc.get("source_keys") or []):
+                logger.info("AUTOPOST_SKIPPED reason=duplicate language=%s title=%r source=%s", language, base_name, source_key)
                 continue
 
             await collection.update_one(
@@ -203,6 +206,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                     {"_id": doc_id},
                     {"$set": {"message_id": sent.id, "chat_id": chat_id}},
                 )
+                logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r", language, chat_id, sent.id, base_name)
             except FloodWait as exc:
                 await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
                 try:
@@ -216,7 +220,8 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                         {"_id": doc_id},
                         {"$set": {"message_id": sent.id, "chat_id": chat_id}},
                     )
+                    logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r retry=true", language, chat_id, sent.id, base_name)
                 except Exception:
-                    logger.exception("Language autopost retry failed for %s", language)
+                    logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r retry=true", language, chat_id, base_name)
             except Exception:
-                logger.exception("Language autopost failed for %s to %s", language, chat_id)
+                logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r", language, chat_id, base_name)
