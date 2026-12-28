@@ -2,7 +2,6 @@
 import logging
 
 from pyrogram import Client, filters, enums
-from pyrogram.enums import ChatMemberStatus
 from info import ADMINS
 from database.users_chats_db import db
 
@@ -54,7 +53,7 @@ async def set_language_channel(client, message):
         chat = await client.get_chat(chat_id)
         me = await client.get_me()
         member = await client.get_chat_member(chat_id, me.id)
-        if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+        if str(member.status).lower().split('.')[-1] not in {'administrator', 'creator', 'owner'}:
             return await message.reply_text("❌ Make this bot an admin in the destination channel first.")
         language = _language(parts[1])
         await CONFIG.update_one(
