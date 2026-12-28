@@ -473,9 +473,14 @@ def _file_matches_entry(file, entry: dict) -> bool:
     file_title = simplify_search_query(info.get("title") or "")
     entry_year = str(entry.get("year") or "").strip()
     file_year = str(info.get("year") or "").strip()
-    # Match the same strict year identity used by the private deep-link search.
-    # A missing year is not proof that a file belongs to a year-qualified title.
-    if not matches_catalogue_entry_identity(
+    # A series year identifies the show, not necessarily each episode file.
+    # Episode filenames often omit the release year; accept those only when
+    # the parsed title matches exactly. If a file explicitly carries a year,
+    # it must still agree with the selected catalogue entry.
+    if entry.get("type") == "series" and entry_year and not file_year:
+        if not entry_title or file_title != entry_title:
+            return False
+    elif not matches_catalogue_entry_identity(
         entry_title, entry_year, file_title, file_year
     ):
         return False
