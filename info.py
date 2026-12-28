@@ -54,8 +54,8 @@ reqst_channel = environ.get('REQST_CHANNEL_ID', '-100')  # Request channel id (m
 SUPPORT_CHAT = environ.get('SUPPORT_CHAT', 'https://t.me/')  # Support group link (make sure bot is admin)
 
 # FORCE_SUB 
-auth_req_channels = environ.get("AUTH_REQ_CHANNELS", "-100")# requst to join Channel for force sub (make sure bot is admin) only for bot ADMINS  
-auth_channels     = environ.get("AUTH_CHANNELS", "-100")# Channels for force sub (make sure bot is admin)
+auth_req_channels = environ.get("AUTH_REQ_CHANNELS", "").strip()  # Request-to-join force-sub channels (admin configured)
+auth_channels = environ.get("AUTH_CHANNELS", "").strip()  # Mandatory force-sub channels
 
 # ============================
 # Payment Configuration
@@ -180,8 +180,18 @@ THUNDER_API_KEY = environ.get("THUNDER_API_KEY", "")
 # Bot Configuration
 # ============================
 
-AUTH_REQ_CHANNELS = [int(ch) for ch in auth_req_channels.split() if ch and id_pattern.match(ch)] 
-AUTH_CHANNELS = [int(ch) for ch in auth_channels.split() if ch and id_pattern.match(ch)]
+# Force-sub entries must be complete Telegram chat IDs. The shared id_pattern
+# is intentionally permissive for legacy settings elsewhere, so validate these
+# two security-sensitive lists explicitly and ignore placeholder values like "-100".
+def _valid_force_sub_chat_id(value):
+    return bool(re.fullmatch(r"(?:-100\\d{6,}|-\\d{5,})", value))
+
+AUTH_REQ_CHANNELS = [
+    int(ch) for ch in auth_req_channels.split() if _valid_force_sub_chat_id(ch)
+]
+AUTH_CHANNELS = [
+    int(ch) for ch in auth_channels.split() if _valid_force_sub_chat_id(ch)
+]
 # Mandatory Demo Filter force-subscription channel; keep it enforced even when
 # AUTH_CHANNELS is configured through Render environment variables.
 DEMO_FORCE_SUB_CHANNEL_ID = -1003257633958
