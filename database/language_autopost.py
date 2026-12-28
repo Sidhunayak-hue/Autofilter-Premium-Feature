@@ -306,7 +306,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             merged_languages = set(destination_languages)
             merged_sources = set()
             merged_qualities = set(qualities)
-            merged_episodes = set(_extract_episodes(filename, caption))
+            merged_episodes = {str(ep) for ep in _extract_episodes(filename, caption)}
             kept_message_id = (canonical or {}).get("message_id")
             for old in legacy_docs:
                 merged_sources.update(old.get("source_keys") or [])
