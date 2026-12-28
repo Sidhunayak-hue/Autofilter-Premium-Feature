@@ -117,8 +117,15 @@ def _post_text(doc):
 async def _send_poster_post(bot, chat_id, doc, text, markup):
     query = f"{doc.get('title', '')} {doc.get('year', '')}".strip()
 
-    # Keep the curated Telegram poster database as the first choice.
-    poster = await find_poster_record(query)
+    # Keep the curated Telegram poster database as the first choice. A DB
+    # lookup outage must not prevent the independent TMDB/IMDb fallbacks.
+    try:
+        poster = await find_poster_record(query)
+    except Exception:
+        poster = None
+        logger.exception("AUTOPOST_POSTER_DB_LOOKUP_FAILED title=%r", query)
+    if not poster:
+        logger.info("AUTOPOST_POSTER_DB_MISS title=%r", query)
     if poster:
         try:
             sent = await bot.copy_message(
@@ -141,6 +148,7 @@ async def _send_poster_post(bot, chat_id, doc, text, markup):
         ("imdb", lambda: get_movie_details(query)),
     ):
         try:
+            logger.info("AUTOPOST_POSTER_FALLBACK_ATTEMPT source=%s title=%r", source, query)
             details = await lookup()
             image_url = (details or {}).get("poster_url")
             if not image_url:
@@ -274,10 +282,17 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 except MessageNotModified:
                     continue
                 except Exception:
+                    logger.info(
+                        "AUTOPOST_EXISTING_MESSAGE_REPLACE_REQUIRED language=%s chat_id=%s message_id=%s title=%r",
+                        language, chat_id, message_id, base_name,
+                    )
                     try:
                         await bot.delete_messages(chat_id, message_id)
                     except Exception:
-                        pass
+                        logger.exception(
+                            "AUTOPOST_EXISTING_MESSAGE_DELETE_FAILED language=%s chat_id=%s message_id=%s",
+                            language, chat_id, message_id,
+                        )
 
             try:
                 sent = await _send_poster_post(bot, chat_id, doc, text, markup)
