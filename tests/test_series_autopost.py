@@ -1,0 +1,43 @@
+import unittest
+
+from database.language_autopost import _extract_episodes, _post_text
+
+
+class SeriesAutopostTests(unittest.TestCase):
+    def test_extracts_single_episode(self):
+        self.assertEqual(_extract_episodes("Vikings S01E01 - 1080p.mkv"), ["1"])
+
+    def test_extracts_episode_range(self):
+        self.assertEqual(_extract_episodes("Vikings S01E01-E03 720p.mkv"), ["1", "2", "3"])
+
+    def test_extracts_episode_from_caption_when_filename_is_short(self):
+        self.assertEqual(_extract_episodes("Vikings.mkv", "Vikings S01EP02 Hindi"), ["2"])
+
+    def test_series_post_shows_season_and_episode_list(self):
+        text = _post_text({
+            "content_type": "series",
+            "title": "Vikings",
+            "season": 1,
+            "episodes": ["1", "2"],
+            "language": "hindi, english",
+            "qualities": ["1080p", "720p"],
+        })
+        self.assertIn("Vikings — Season 01", text)
+        self.assertIn("E01, E02", text)
+        self.assertIn("Hindi, English", text)
+
+    def test_movie_post_keeps_movie_heading(self):
+        text = _post_text({
+            "content_type": "movie",
+            "title": "Godavari",
+            "year": "2006",
+            "language": "telugu",
+            "qualities": ["720p"],
+        })
+        self.assertIn("Godavari", text)
+        self.assertIn("2006", text)
+        self.assertNotIn("Season", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
