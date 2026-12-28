@@ -312,6 +312,25 @@ async def run_index_job(
                             await notify_matching_requests(bot_client, payload.file_name)
                         except Exception:
                             logger.exception("Notify Me processing failed during bulk indexing")
+                        try:
+                            # Reuse the active search parser so title/year/quality
+                            # metadata follows the same rules as file search.
+                            from plugins.Premium import parse_file_entry
+                            parsed = parse_file_entry(payload)
+                            if parsed and parsed.get("title") and parsed.get("season") is None:
+                                from database.language_autopost import post_language_movie_update
+                                media_info = {
+                                    "tag": "#MOVIE",
+                                    "base_name": parsed.get("title"),
+                                    "year": parsed.get("year") or "",
+                                    "quality": str(parsed.get("quality") or ""),
+                                }
+                                await post_language_movie_update(
+                                    bot_client, media_info, chat_id, message_id,
+                                    filename=payload.file_name, caption=payload.caption or "",
+                                )
+                        except Exception:
+                            logger.exception("Language auto-post processing failed during indexing")
                     return outcome
                 except Exception:
                     logger.exception("Failed indexing message %s", message_id)
