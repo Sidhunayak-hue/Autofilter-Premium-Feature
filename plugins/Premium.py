@@ -1727,6 +1727,24 @@ async def _fetch_candidate_files(
         if all_files:
             files_list = list(all_files)
             if strict_season is not None:
+                season_rows = []
+                for candidate in files_list:
+                    candidate_season = _extract_file_season(candidate)
+                    candidate_name = (
+                        getattr(candidate, "file_name", None)
+                        or getattr(candidate, "caption", None)
+                        or ""
+                    )
+                    season_rows.append({
+                        "name": str(candidate_name)[:180],
+                        "parsed_season": candidate_season,
+                        "episode": extract_season_episode(candidate),
+                        "included": candidate_season == int(strict_season),
+                    })
+                logger.info(
+                    "SEASON_CANDIDATE_DIAGNOSTIC query=%r requested_season=%r raw=%d rows=%r",
+                    search_query, strict_season, len(files_list), season_rows,
+                )
                 files_list = [f for f in files_list if _file_matches_season(f, strict_season)]
             if files_list:
                 QUERY_POOL_CACHE[query_cache_key] = (loop.time(), list(files_list))
