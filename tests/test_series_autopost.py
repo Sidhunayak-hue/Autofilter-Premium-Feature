@@ -1,9 +1,16 @@
+import ast
 import unittest
+from pathlib import Path
 
 from database.series_autopost_utils import extract_episodes, format_post_text
 
 
 class SeriesAutopostTests(unittest.TestCase):
+
+    def test_runtime_module_has_valid_python_syntax(self):
+        source = Path("database/language_autopost.py").read_text(encoding="utf-8")
+        ast.parse(source, filename="database/language_autopost.py")
+
     def test_extracts_single_episode_without_reading_quality_as_episode(self):
         self.assertEqual(extract_episodes("Vikings S01E01 - 1080p.mkv"), [1])
 
