@@ -2259,7 +2259,6 @@ async def _render_result_page(
             await query.message.edit_text(
                 text=cap,
                 reply_markup=InlineKeyboardMarkup(btn),
-                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML,
             )
     except MessageNotModified:
@@ -3853,7 +3852,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
             reply_markup = InlineKeyboardMarkup(btn)
             await query.message.edit_text(
                 text=f"<b>ᴄʜᴀɴɢᴇ ʏᴏᴜʀ ꜱᴇᴛᴛɪɴɢꜱ ꜰᴏʀ {title} ᴀꜱ ʏᴏᴜ ᴡɪꜱʜ ⚙</b>",
-                disable_web_page_preview=True,
                 parse_mode=enums.ParseMode.HTML
             )
             await query.message.edit_reply_markup(reply_markup)
@@ -4317,7 +4315,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_text(
                 text=welcome_caption,
                 reply_markup=reply_markup,
-                disable_web_page_preview=True,
+
                 parse_mode=enums.ParseMode.HTML
             )
         return await query.answer(MSG_ALRT)
@@ -4379,7 +4377,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_text(
                 text=about_text,
                 reply_markup=InlineKeyboardMarkup(buttons),
-                disable_web_page_preview=True,
+
                 parse_mode=enums.ParseMode.HTML
             )
         except Exception:
