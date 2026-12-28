@@ -8,8 +8,50 @@ from database.users_chats_db import db
 logger = logging.getLogger(__name__)
 
 
+async def _delete_ids_strict(client, chat_id, message_ids):
+    """Delete in small batches, then retry failed batches one message at a time."""
+    remaining = []
+    ids = list(dict.fromkeys(int(x) for x in message_ids if x))
+    for offset in range(0, len(ids), 100):
+        batch = ids[offset:offset + 100]
+        try:
+            await client.delete_messages(chat_id, batch)
+            logger.info("AUTO_DELETE_BATCH_OK chat=%s ids=%s", chat_id, batch)
+            continue
+        except Exception:
+            logger.exception("AUTO_DELETE_BATCH_FAILED chat=%s ids=%s; retrying individually", chat_id, batch)
+
+        for message_id in batch:
+            try:
+                await client.delete_messages(chat_id, [message_id])
+                logger.info("AUTO_DELETE_SINGLE_OK chat=%s message_id=%s", chat_id, message_id)
+            except Exception:
+                # A message that is already gone is complete; only retain IDs
+                # that can still be fetched and therefore genuinely remain.
+                try:
+                    current = await client.get_messages(chat_id, message_id)
+                    is_gone = (
+                        current is None
+                        or getattr(current, "empty", False)
+                        or getattr(current, "id", None) is None
+                    )
+                except Exception:
+                    logger.exception(
+                        "AUTO_DELETE_VERIFY_FAILED chat=%s message_id=%s",
+                        chat_id, message_id,
+                    )
+                    is_gone = False
+                if not is_gone:
+                    remaining.append(message_id)
+                    logger.exception(
+                        "AUTO_DELETE_SINGLE_FAILED chat=%s message_id=%s; will retry",
+                        chat_id, message_id,
+                    )
+    return remaining
+
+
 async def run_auto_delete_worker(client):
-    """Resume persisted deletion jobs after restarts and retry transient failures."""
+    """Resume persisted deletion jobs and retry every message until removed."""
     collection = db.db["auto_delete_jobs"]
     logger.info("AUTO_DELETE_WORKER_STARTED")
     while True:
@@ -31,58 +73,96 @@ async def run_auto_delete_worker(client):
             if not job:
                 await asyncio.sleep(5)
                 continue
+
             chat_id = int(job["chat_id"])
             message_ids = [int(x) for x in job.get("message_ids", [])]
             try:
                 due_at = job["due_at"]
-                remaining = max(0, int((due_at - datetime.utcnow()).total_seconds() + 0.999))
-                if remaining > 0:
+                remaining_seconds = max(
+                    0, int((due_at - datetime.utcnow()).total_seconds() + 0.999)
+                )
+                if remaining_seconds > 0:
                     notice_id = job.get("notice_message_id")
                     if notice_id:
                         try:
                             notice = await client.get_messages(chat_id, int(notice_id))
                             if notice and not getattr(notice, "empty", False):
                                 await notice.edit_text(
-                                    f"<b>‼️ Deleting in {remaining}s, forward quickly...</b>",
+                                    f"<b>‼️ Deleting in {remaining_seconds}s, forward quickly...</b>",
                                     parse_mode=enums.ParseMode.HTML,
                                 )
                         except Exception:
-                            logger.exception("AUTO_DELETE_COUNTDOWN_UPDATE_FAILED job=%s", job["_id"])
+                            logger.exception(
+                                "AUTO_DELETE_COUNTDOWN_UPDATE_FAILED job=%s", job["_id"]
+                            )
                     await collection.update_one(
                         {"_id": job["_id"]},
                         {"$set": {
                             "status": "pending",
-                            "next_update_at": min(due_at, datetime.utcnow() + timedelta(seconds=10)),
+                            "next_update_at": min(
+                                due_at, datetime.utcnow() + timedelta(seconds=10)
+                            ),
                         }},
                     )
-                    logger.info("AUTO_DELETE_COUNTDOWN_TICK job=%s remaining=%ss", job["_id"], remaining)
+                    logger.info(
+                        "AUTO_DELETE_COUNTDOWN_TICK job=%s remaining=%ss",
+                        job["_id"], remaining_seconds,
+                    )
                     continue
 
-                if message_ids:
-                    await client.delete_messages(chat_id, message_ids)
+                remaining_ids = await _delete_ids_strict(client, chat_id, message_ids)
+                if remaining_ids:
+                    await collection.update_one(
+                        {"_id": job["_id"]},
+                        {"$set": {
+                            "status": "pending",
+                            "message_ids": remaining_ids,
+                            "due_at": datetime.utcnow() + timedelta(seconds=15),
+                            "next_update_at": datetime.utcnow() + timedelta(seconds=15),
+                            "last_error": "Some messages could not be deleted; retrying",
+                        }},
+                    )
+                    logger.error(
+                        "AUTO_DELETE_PARTIAL job=%s chat=%s remaining_ids=%s",
+                        job["_id"], chat_id, remaining_ids,
+                    )
+                    continue
+
                 notice_id = job.get("notice_message_id")
                 if notice_id:
                     try:
                         notice = await client.get_messages(chat_id, int(notice_id))
                         if notice and not getattr(notice, "empty", False):
                             await notice.edit_text(
-                                job.get("done_text") or "<b>Your file was successfully deleted.</b>",
+                                job.get("done_text")
+                                or "<b>Your file was successfully deleted.</b>",
                                 parse_mode=enums.ParseMode.HTML,
                             )
                             await asyncio.sleep(5)
                             await notice.delete()
                     except Exception:
-                        logger.exception("AUTO_DELETE_NOTICE_CLEANUP_FAILED job=%s", job["_id"])
+                        logger.exception(
+                            "AUTO_DELETE_NOTICE_CLEANUP_FAILED job=%s", job["_id"]
+                        )
                 await collection.delete_one({"_id": job["_id"]})
-                logger.info("AUTO_DELETE_COMPLETED job=%s chat=%s messages=%s",
-                            job["_id"], chat_id, message_ids)
+                logger.info(
+                    "AUTO_DELETE_COMPLETED job=%s chat=%s messages=%s",
+                    job["_id"], chat_id, message_ids,
+                )
+            except asyncio.CancelledError:
+                raise
             except Exception:
-                logger.exception("AUTO_DELETE_FAILED job=%s chat=%s messages=%s",
-                                 job["_id"], chat_id, message_ids)
+                logger.exception(
+                    "AUTO_DELETE_FAILED job=%s chat=%s messages=%s",
+                    job["_id"], chat_id, message_ids,
+                )
                 await collection.update_one(
                     {"_id": job["_id"]},
-                    {"$set": {"status": "pending",
-                              "due_at": datetime.utcnow() + timedelta(seconds=30)}},
+                    {"$set": {
+                        "status": "pending",
+                        "due_at": datetime.utcnow() + timedelta(seconds=30),
+                        "next_update_at": datetime.utcnow() + timedelta(seconds=30),
+                    }},
                 )
         except asyncio.CancelledError:
             raise
