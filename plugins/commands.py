@@ -723,7 +723,7 @@ async def start(client, message):
                 sub_results = await asyncio.gather(*sub_tasks, return_exceptions=True)
                 for result in sub_results:
                     if isinstance(result, Exception):
-                        logger.exception("Get Files force-sub check failed", exc_info=result)
+                        logger.error("Get Files force-sub check failed: %r", result)
                         sub_buttons.append([
                             InlineKeyboardButton(
                                 "⚠️ Subscription check unavailable — try again",
