@@ -8,13 +8,13 @@ class SeriesAutopostTests(unittest.TestCase):
         self.assertEqual(extract_episodes("Vikings S01E01 - 1080p.mkv"), [1])
 
     def test_extracts_episode_range(self):
-        self.assertEqual(_extract_episodes("Vikings S01E01-E03 720p.mkv"), [1, 2, 3])
+        self.assertEqual(extract_episodes("Vikings S01E01-E03 720p.mkv"), [1, 2, 3])
 
     def test_extracts_episode_from_caption_when_filename_is_short(self):
         self.assertEqual(_extract_episodes("Vikings.mkv", "Vikings S01EP02 Hindi"), [2])
 
     def test_series_post_shows_season_and_episode_list(self):
-        text = format_post_text({
+        text = formatformat_post_text({
             "content_type": "series",
             "title": "Vikings",
             "season": 1,
@@ -25,6 +25,20 @@ class SeriesAutopostTests(unittest.TestCase):
         self.assertIn("Vikings — Season 01", text)
         self.assertIn("E01, E02", text)
         self.assertIn("English, Hindi", text)
+
+    def test_combined_languages_are_rendered_in_one_caption(self):
+        initial = format_post_text({
+            "content_type": "series", "title": "Vikings", "season": 1,
+            "episodes": [1], "languages": ["english"], "qualities": ["1080p"],
+        })
+        updated = format_post_text({
+            "content_type": "series", "title": "Vikings", "season": 1,
+            "episodes": [1, 2], "languages": ["english", "hindi"], "qualities": ["1080p", "720p"],
+        })
+        self.assertIn("Audio: English", initial)
+        self.assertIn("Audio: English, Hindi", updated)
+        self.assertIn("E01, E02", updated)
+        self.assertIn("720p • 1080p", updated)
 
     def test_movie_post_keeps_movie_heading(self):
         text = _post_text({
