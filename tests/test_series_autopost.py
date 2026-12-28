@@ -1,6 +1,6 @@
 import unittest
 
-from database.language_autopost import _extract_episodes, _post_text
+from database.series_autopost_utils import _extract_episodes, _post_text
 
 
 class SeriesAutopostTests(unittest.TestCase):
