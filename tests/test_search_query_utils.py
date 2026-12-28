@@ -105,6 +105,25 @@ class CatalogueEntryIdentityTests(unittest.TestCase):
             matches_catalogue_entry_identity("dark", "", "dark", "")
         )
 
+    def test_series_picker_allows_missing_episode_year(self):
+        self.assertTrue(
+            matches_catalogue_entry_identity(
+                "dark", "2017", "dark", "", allow_missing_file_year=True
+            )
+        )
+
+    def test_series_picker_still_rejects_conflicting_episode_year(self):
+        self.assertFalse(
+            matches_catalogue_entry_identity(
+                "dark", "2017", "dark", "2020", allow_missing_file_year=True
+            )
+        )
+
+    def test_movie_picker_still_rejects_missing_file_year_by_default(self):
+        self.assertFalse(
+            matches_catalogue_entry_identity("dark", "2017", "dark", "")
+        )
+
 
 class YearQualifiedIdentityTests(unittest.TestCase):
     def test_same_title_without_filename_year_is_rejected_as_ambiguous(self):
