@@ -549,6 +549,17 @@ def _build_indexed_candidate_filter(query):
                     alias_filters.append({
                         "search_tokens": {"$all": alias_tokens}
                     })
+
+            # Existing indexed documents predate season-token expansion.
+            # Match their compact S01E05/S01EP05 token without requiring a
+            # reindex, while retaining the filename regex as final validation.
+            if re.fullmatch(r"s0*\\d{1,2}", word):
+                season = int(word[1:])
+                alias_filters.append({
+                    "search_tokens": {
+                        "$regex": rf"^s0*{season}e(?:p)?0*\\d{{1,3}}$"
+                    }
+                })
             if not alias_filters:
                 return None
             word_filters.append({"$or": alias_filters})
