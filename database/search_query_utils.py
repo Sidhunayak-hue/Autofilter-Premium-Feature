@@ -23,7 +23,11 @@ def build_search_tokens(*values: str | None) -> list[str]:
     """
     tokens: set[str] = set()
     for value in values:
-        tokens.update(normalize_search_punctuation(value or "").split())
+        normalized = normalize_search_punctuation(value or "")
+        tokens.update(normalized.split())
+        # Index the season component of compact episode markers (S01E05).
+        for marker in re.findall(r"(?<![a-z0-9])s\s*0*(\d{1,2})\s*e(?:p)?\s*0*\d{1,3}(?!\d)", str(value or ""), re.IGNORECASE):
+            tokens.add(f"s{int(marker):02d}")
     return sorted(token for token in tokens if token)
 
 def extract_requested_release_year(query: str) -> str | None:
