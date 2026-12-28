@@ -9,7 +9,7 @@ def extract_episodes(*texts):
     """Extract episode numbers from S01E01 / S01EP01 / episode ranges."""
     episodes = set()
     pattern = re.compile(
-        r"(?<![A-Z0-9])S\s*0*\d{1,2}\s*E(?:P|PISODE)?\s*0*(\d{1,3})(?:\s*[-–]\s*(?:S\s*0*\d{1,2}\s*E(?:P|PISODE)?\s*)?0*(\d{1,3}))?",
+        r"(?<![A-Z0-9])S\s*0*\d{1,2}\s*E(?:P|PISODE)?\s*0*(\d{1,3})(?!\d)(?:\s*[-–]\s*(?:S\s*0*\d{1,2}\s*)?(?:E(?:P|PISODE)?)?\s*0*(\d{1,3})(?![A-Z0-9]))?",
         re.IGNORECASE,
     )
     for value in texts:
