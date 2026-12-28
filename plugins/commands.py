@@ -29,6 +29,43 @@ logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
 
 
+async def _send_indexed_media(client, chat_id, file_id, file_record, caption=None, protect_content=False, reply_markup=None):
+    """Send cached media, falling back to its indexed source message for a different bot token."""
+    try:
+        return await client.send_cached_media(
+            chat_id=chat_id,
+            file_id=file_id,
+            caption=caption,
+            protect_content=protect_content,
+            reply_markup=reply_markup,
+        )
+    except Exception as cached_error:
+        source_chat_id = getattr(file_record, "source_chat_id", None)
+        source_message_id = getattr(file_record, "source_message_id", None)
+        if not source_chat_id or not source_message_id:
+            raise
+        try:
+            copied = await client.copy_message(
+                chat_id=chat_id,
+                from_chat_id=int(source_chat_id),
+                message_id=int(source_message_id),
+                caption=caption,
+                protect_content=protect_content,
+                reply_markup=reply_markup,
+            )
+            logger.warning(
+                "FILE_DELIVERY_SOURCE_FALLBACK file=%s source_chat=%s source_message=%s cached_error=%s",
+                file_id, source_chat_id, source_message_id, cached_error,
+            )
+            return copied
+        except Exception:
+            logger.exception(
+                "Source-message fallback failed for file=%s source_chat=%s source_message=%s",
+                file_id, source_chat_id, source_message_id,
+            )
+            raise
+
+
 async def _get_thunder_watch_markup(file_id, file_record=None):
     """Create a Watch Online button without blocking Telegram file delivery."""
     if not THUNDER_API_KEY:
@@ -929,12 +966,11 @@ async def start(client, message):
                 try:
                     current_file_id = item.file_id
                     f_caption = item.caption if item.caption else item.file_name
-                    sent = await client.send_cached_media(
-                        chat_id=message.from_user.id,
-                        file_id=current_file_id,
+                    sent = await _send_indexed_media(
+                        client, message.from_user.id, current_file_id, item,
                         caption=f_caption,
                         protect_content=settings.get('file_secure', PROTECT_CONTENT),
-                        reply_markup=None
+                        reply_markup=None,
                     )
                     filesarr.append(sent)
                     _schedule_thunder_watch_button(sent, current_file_id, item)
@@ -1008,12 +1044,11 @@ async def start(client, message):
     f_caption = files.caption if files.caption else files.file_name
     try:
         send_started = time.perf_counter()
-        msg = await client.send_cached_media(
-            chat_id=message.from_user.id,
-            file_id=file_id,
+        msg = await _send_indexed_media(
+            client, message.from_user.id, file_id, files,
             caption=f_caption,
             protect_content=settings.get('file_secure', PROTECT_CONTENT),
-            reply_markup=None
+            reply_markup=None,
         )
         send_ms = (time.perf_counter() - send_started) * 1000
         total_ms = (time.perf_counter() - request_started) * 1000
