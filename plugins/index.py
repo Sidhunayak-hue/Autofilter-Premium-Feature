@@ -318,19 +318,24 @@ async def run_index_job(
                             # metadata follows the same rules as file search.
                             from plugins.Premium import parse_file_entry
                             parsed = parse_file_entry(payload)
-                            if parsed and parsed.get("title") and parsed.get("season") is None:
+                            if parsed and parsed.get("title"):
                                 from database.language_autopost import post_language_movie_update
+                                is_series = parsed.get("season") is not None
                                 media_info = {
-                                    "tag": "#MOVIE",
+                                    "tag": "#SERIES" if is_series else "#MOVIE",
                                     "base_name": parsed.get("title"),
                                     "year": parsed.get("year") or "",
+                                    "season": parsed.get("season") if is_series else None,
                                     "quality": str(parsed.get("quality") or ""),
                                 }
                                 await post_language_movie_update(
                                     bot_client, media_info, chat_id, message_id,
                                     filename=payload.file_name, caption=payload.caption or "",
                                 )
-                                logger.info("AUTOPOST_PROCESSED chat_id=%s message_id=%s title=%r", chat_id, message_id, parsed.get("title"))
+                                logger.info(
+                                    "AUTOPOST_PROCESSED chat_id=%s message_id=%s type=%s title=%r season=%s",
+                                    chat_id, message_id, media_info["tag"], parsed.get("title"), media_info["season"],
+                                )
                         except Exception:
                             logger.exception("AUTOPOST_PROCESSING_ERROR chat_id=%s message_id=%s filename=%r", chat_id, message_id, payload.file_name)
                     return outcome
