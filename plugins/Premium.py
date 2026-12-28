@@ -1897,11 +1897,31 @@ def _filter_files_by_quality_and_language(
     # quality only when no recognized quality exists for that episode.
     # Movies and other non-episodic files remain exact-quality matches.
     if has_episode_metadata:
-        return select_episode_quality_fallback(
+        selected_files = select_episode_quality_fallback(
             episode_entries,
             selected_quality=q_norm,
             quality_order=QUALITY_ORDER,
         )
+        selected_ids = {id(item) for item in selected_files}
+        diagnostic_rows = []
+        for item in episode_entries:
+            source_name = (
+                getattr(item["file"], "file_name", None)
+                or getattr(item["file"], "caption", None)
+                or ""
+            )
+            diagnostic_rows.append({
+                "name": str(source_name)[:180],
+                "episode": item["episode_key"],
+                "quality": item["quality"] or "<unknown>",
+                "size": item["size"],
+                "selected": id(item["file"]) in selected_ids,
+            })
+        logger.info(
+            "SERIES_QUALITY_DIAGNOSTIC requested=%r language=%r candidates=%d selected=%d rows=%r",
+            q_norm, lang_code, len(episode_entries), len(selected_files), diagnostic_rows,
+        )
+        return selected_files
 
     return [f for f in matched if _extract_quality_from_file(f) == q_norm]
 
