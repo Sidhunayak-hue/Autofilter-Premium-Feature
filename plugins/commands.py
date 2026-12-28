@@ -9,7 +9,7 @@ import string
 import pytz
 from .Premium import auto_filter
 from Script import script
-from datetime import datetime
+from datetime import datetime, timedelta
 from database.refer import referdb
 from database.config_db import mdb
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
@@ -512,55 +512,50 @@ async def _send_delete_notice(client: Client, chat_id: int, reply_to_msg: Messag
         return None
 
 
-async def _countdown_delete_notice(client: Client, chat_id: int, notice_msg, target_msgs, total_seconds: int | None = None, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
-    remaining = int(total_seconds if total_seconds is not None else _get_auto_delete_seconds())
-    if remaining <= 0:
-        remaining = DEFAULT_AUTO_DELETE_SECONDS
-
-    while remaining > 0:
-        if notice_msg is not None:
-            try:
-                await notice_msg.edit_text(
-                    f"<b>‼️ Deleting in {remaining}s, forward quickly...</b>",
-                    parse_mode=enums.ParseMode.HTML,
-                )
-            except MessageNotModified:
-                pass
-            except FloodWait as e:
-                await asyncio.sleep(e.value)
-            except Exception as e:
-                logger.error("Countdown edit failed: %s", e)
-
-        next_val = ((remaining - 1) // step) * step
-        wait_for = max(1, remaining - next_val)
-        await asyncio.sleep(wait_for)
-        remaining = next_val
-
+async def _countdown_delete_notice(client: Client, chat_id: int, notice_msg, target_msgs, total_seconds: int | None = None, step: int = 10, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+    """Legacy fallback used only if MongoDB scheduling fails."""
+    await asyncio.sleep(max(1, int(total_seconds or _get_auto_delete_seconds())))
     await _delete_messages_safely(client, chat_id, list(target_msgs or []))
-
     if notice_msg is not None:
         try:
             await notice_msg.edit_text(done_text, parse_mode=enums.ParseMode.HTML)
             await asyncio.sleep(5)
             await notice_msg.delete()
-        except Exception as e:
-            logger.error("Failed to clean up delete notice: %s", e)
+        except Exception:
+            logger.exception("AUTO_DELETE_NOTICE_CLEANUP_FAILED chat=%s", chat_id)
 
 
-async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: list[Message], reply_to_msg: Message | None = None, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: list[Message], reply_to_msg: Message | None = None, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+    """Persist deletion before returning, so Render restarts cannot lose it."""
     del_seconds = _get_auto_delete_seconds()
     notice = await _send_delete_notice(client, chat_id, reply_to_msg, del_seconds)
-    asyncio.create_task(
-        _countdown_delete_notice(
-            client,
-            chat_id,
-            notice,
-            sent_msgs,
-            total_seconds=del_seconds,
-            step=10,
-            done_text=done_text,
+    message_ids = [int(msg.id) for msg in (sent_msgs or []) if msg and getattr(msg, "id", None)]
+    if not message_ids:
+        logger.warning("AUTO_DELETE_NOT_SCHEDULED chat=%s reason=no_message_ids", chat_id)
+        return
+    now = datetime.utcnow()
+    job = {
+        "chat_id": int(chat_id),
+        "message_ids": message_ids,
+        "notice_message_id": int(notice.id) if notice and getattr(notice, "id", None) else None,
+        "due_at": now + timedelta(seconds=del_seconds),
+        "status": "pending",
+        "attempts": 0,
+        "done_text": done_text,
+        "created_at": now,
+    }
+    try:
+        result = await db.db["auto_delete_jobs"].insert_one(job)
+        logger.info(
+            "AUTO_DELETE_SCHEDULED job=%s chat=%s messages=%s delay=%ss due_at=%s",
+            result.inserted_id, chat_id, message_ids, del_seconds, job["due_at"].isoformat(),
         )
-    )
+    except Exception:
+        logger.exception("AUTO_DELETE_PERSIST_FAILED chat=%s messages=%s", chat_id, message_ids)
+        asyncio.create_task(_countdown_delete_notice(
+            client, chat_id, notice, sent_msgs,
+            total_seconds=del_seconds, done_text=done_text,
+        ))
 
 
 @Client.on_message(filters.command("start") & filters.incoming)

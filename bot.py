@@ -12,6 +12,7 @@ from info import *
 from utils import temp
 from Script import script
 from plugins import web_server, check_expired_premium, keep_alive
+from database.auto_delete import run_auto_delete_worker
 from dreamxbotz.Bot import dreamxbotz
 from dreamxbotz.util.keepalive import ping_server
 from dreamxbotz.Bot.clients import initialize_clients
@@ -85,6 +86,7 @@ async def dreamxbotz_start():
     if not _background_tasks_started:
         asyncio.create_task(check_expired_premium(dreamxbotz))
         asyncio.create_task(keep_alive())
+        asyncio.create_task(run_auto_delete_worker(dreamxbotz))
         _background_tasks_started = True
 
     logging.info(f"{me.first_name} with Pyrogram v{__version__} (Layer {layer}) started on {me.username}.")
