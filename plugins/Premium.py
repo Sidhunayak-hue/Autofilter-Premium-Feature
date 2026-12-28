@@ -559,6 +559,8 @@ async def get_search_poster_url(query_text: str):
                 "source": "telegram",
                 "file_id": poster_record.get("file_id"),
                 "media_type": poster_record.get("media_type", "photo"),
+                "channel_id": poster_record.get("channel_id"),
+                "message_id": poster_record.get("message_id"),
             }
             _cache_set(POSTER_CACHE, cache_key, result)
             return result
@@ -622,6 +624,28 @@ async def send_result_message(message, query_text: str, caption: str, reply_mark
                 logger.info("SEARCH_TIMING stage=telegram_send query=%r poster_ms=%.1f send_total_ms=%.1f mode=photo_url", query_text, poster_ms, (time.perf_counter() - send_started) * 1000)
                 return sent
         except Exception as e:
+            source_chat_id = poster.get("channel_id")
+            source_message_id = poster.get("message_id")
+            if source_chat_id and source_message_id:
+                try:
+                    sent = await message._client.copy_message(
+                        chat_id=message.chat.id,
+                        from_chat_id=int(source_chat_id),
+                        message_id=int(source_message_id),
+                        caption=caption,
+                        reply_markup=reply_markup,
+                        parse_mode=enums.ParseMode.HTML,
+                    )
+                    logger.warning(
+                        "POSTER_SOURCE_FALLBACK query=%r source_chat=%s source_message=%s cached_error=%s",
+                        query_text, source_chat_id, source_message_id, e,
+                    )
+                    return sent
+                except Exception:
+                    logger.exception(
+                        "Poster source-message fallback failed for '%s' (%s/%s)",
+                        query_text, source_chat_id, source_message_id,
+                    )
             logger.warning("Poster send failed for '%s', falling back to text: %s", query_text, e)
 
     sent = await message.reply_text(
