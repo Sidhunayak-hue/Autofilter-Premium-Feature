@@ -368,15 +368,35 @@ async def get_movie_detailsx(query, id=False, file=None):
                 else ["movie", "tv"]
             )
 
-            # Try original title and title without year.
-            search_queries = [
-                search_query,
-                re.sub(
-                    r'\b(19|20)\d{2}\b',
-                    '',
-                    search_query
-                ).strip()
-            ]
+            # Known subtitle-to-parent aliases are explicit and constrained
+            # by media type/year. This handles the original Spartacus series
+            # without accepting its unrelated Motion Comic.
+            def _normalise_match_title(value):
+                return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+            title_aliases = {
+                "spartacusbloodandsand": {
+                    "search": "Spartacus",
+                    "title": "Spartacus",
+                    "media_type": "tv",
+                    "year": "2010",
+                },
+            }
+            known_alias = title_aliases.get(_normalise_match_title(search_query))
+            if known_alias and (
+                not release_hint["year"]
+                or release_hint["year"] == int(known_alias["year"])
+            ):
+                search_queries = [search_query, known_alias["search"]]
+            else:
+                search_queries = [
+                    search_query,
+                    re.sub(
+                        r'\b(19|20)\d{2}\b',
+                        '',
+                        search_query
+                    ).strip()
+                ]
 
             search_queries = list(
                 dict.fromkeys(
@@ -447,16 +467,29 @@ async def get_movie_detailsx(query, id=False, file=None):
                         ):
                             continue
 
-                        # Do not let a merely similar title supply a poster.
-                        # Short titles are especially prone to false positives
-                        # (for example, "Varam" must never resolve to "Varsham").
-                        def _normalise_match_title(value):
-                            return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
-
+                        # Reject weak fuzzy matches, except for the explicit
+                        # parent-title alias above, which is tightly scoped.
                         query_key = _normalise_match_title(search_query)
                         candidate_key = _normalise_match_title(title)
                         if not query_key or not candidate_key:
                             continue
+
+                        candidate_date = (
+                            item.get("first_air_date")
+                            if media_type == "tv"
+                            else item.get("release_date")
+                        ) or ""
+                        candidate_year = candidate_date[:4] if re.match(r"^\d{4}", candidate_date) else None
+                        alias_match = bool(
+                            known_alias
+                            and media_type == known_alias["media_type"]
+                            and candidate_key == _normalise_match_title(known_alias["title"])
+                            and candidate_year == known_alias["year"]
+                            and (
+                                not release_hint["year"]
+                                or release_hint["year"] == int(known_alias["year"])
+                            )
+                        )
 
                         similarity = difflib.SequenceMatcher(
                             None,
@@ -475,25 +508,28 @@ async def get_movie_detailsx(query, id=False, file=None):
                             and similarity >= 0.92
                             and length_ratio >= 0.85
                         )
-                        if not (exact_title_match or strong_fuzzy_match):
+                        if not (exact_title_match or strong_fuzzy_match or alias_match):
                             logger.info(
-                                "TMDB poster candidate rejected: query=%r candidate=%r similarity=%.3f length_ratio=%.3f",
+                                "TMDB poster candidate rejected: query=%r candidate=%r similarity=%.3f length_ratio=%.3f alias_match=%s",
                                 search_query,
                                 title,
                                 similarity,
                                 length_ratio,
+                                alias_match,
                             )
                             continue
 
-                        candidate_date = (
-                            item.get("first_air_date")
-                            if media_type == "tv"
-                            else item.get("release_date")
-                        ) or ""
+                        if alias_match:
+                            similarity = 0.96
+                            logger.info(
+                                "TMDB known title alias accepted: query=%r candidate=%r media_type=%s year=%s",
+                                search_query, title, media_type, candidate_year,
+                            )
+
                         date_score = 0
                         if release_hint["year"]:
-                            candidate_year = int(candidate_date[:4]) if re.match(r"^\d{4}", candidate_date) else None
-                            if candidate_year == release_hint["year"]:
+                            candidate_year_number = int(candidate_date[:4]) if re.match(r"^\d{4}", candidate_date) else None
+                            if candidate_year_number == release_hint["year"]:
                                 date_score += 0.30
                                 if release_hint["month"]:
                                     candidate_month = int(candidate_date[5:7]) if len(candidate_date) >= 7 and candidate_date[5:7].isdigit() else None
