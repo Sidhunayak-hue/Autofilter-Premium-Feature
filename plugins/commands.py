@@ -703,6 +703,60 @@ async def start(client, message):
     
     if len(message.command) == 2 and message.command[1].startswith('getfile'):
         movies = message.command[1].split("-", 1)[1]
+
+        # Get Files deep links enter here before the normal file-delivery
+        # force-sub gate below. Enforce the same global subscription rules
+        # before allowing a search to run from a group link.
+        if not await db.has_premium_access(message.from_user.id):
+            sub_buttons = []
+            fsub_channels = list(dict.fromkeys(AUTH_CHANNELS or []))
+            sub_tasks = []
+            if fsub_channels:
+                sub_tasks.append(asyncio.create_task(
+                    is_subscribed(client, message.from_user.id, fsub_channels)
+                ))
+            if AUTH_REQ_CHANNELS:
+                sub_tasks.append(asyncio.create_task(
+                    is_req_subscribed(client, message.from_user.id, AUTH_REQ_CHANNELS)
+                ))
+            if sub_tasks:
+                sub_results = await asyncio.gather(*sub_tasks, return_exceptions=True)
+                for result in sub_results:
+                    if isinstance(result, Exception):
+                        logger.exception("Get Files force-sub check failed", exc_info=result)
+                        sub_buttons.append([
+                            InlineKeyboardButton(
+                                "⚠️ Subscription check unavailable — try again",
+                                callback_data=f"checksub#getfile#{movies}"
+                            )
+                        ])
+                    else:
+                        sub_buttons.extend(result)
+
+            if sub_buttons:
+                sub_buttons.append([
+                    InlineKeyboardButton(
+                        "♻️ ᴛʀʏ ᴀɢᴀɪɴ ♻️",
+                        callback_data=f"checksub#getfile#{movies}"
+                    )
+                ])
+                photo = random.choice(FSUB_PICS) if FSUB_PICS else "https://graph.org/file/7478ff3eac37f4329c3d8.jpg"
+                await message.reply_photo(
+                    photo=photo,
+                    caption=(
+                        f"👋 ʜᴇʟʟᴏ {message.from_user.mention}\\n\\n"
+                        "🛑 ʏᴏᴜ ᴍᴜsᴛ ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟs ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ.\\n"
+                        "👉 ᴊᴏɪɴ ᴀʟʟ ᴛʜᴇ ʙᴇʟᴏᴡ ᴄʜᴀɴɴᴇʟs ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ."
+                    ),
+                    reply_markup=InlineKeyboardMarkup(sub_buttons),
+                    parse_mode=enums.ParseMode.HTML
+                )
+                logger.info(
+                    "FORCE_SUB_BLOCK source=getfile user_id=%s query=%r",
+                    message.from_user.id, movies
+                )
+                return
+
         quality_match = re.search(r"-q?(360p|480p|540p|720p|1080p|1440p|2160p|4k)$", movies, re.IGNORECASE)
         deep_link_quality = quality_match.group(1).lower() if quality_match else None
         if quality_match:
