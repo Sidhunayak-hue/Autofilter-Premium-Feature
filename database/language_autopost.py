@@ -12,6 +12,8 @@ import os
 from urllib.parse import quote
 
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.enums import ParseMode
+from database.poster_db import find_poster_record
 from pyrogram.errors import FloodWait, MessageNotModified, MessageIdInvalid
 
 from database.users_chats_db import db
@@ -93,18 +95,30 @@ def _get_languages(*texts):
 
 
 def _post_text(doc):
-    qualities = [q for q in _QUALITY_ORDER if q in set(doc.get("qualities") or [])]
-    quality_text = " • ".join(qualities) if qualities else "N/A"
-    title = html.escape(str(doc.get("title") or "Movie"))
-    year = html.escape(str(doc.get("year") or ""))
-    language = html.escape(str(doc.get("language") or "").title())
+    qualities = [q for q in _QUALITY_ORDER if q in set(doc.get('qualities') or [])]
+    quality_text = ' • '.join(qualities) if qualities else 'N/A'
+    title = html.escape(str(doc.get('title') or 'Movie'))
+    year = html.escape(str(doc.get('year') or ''))
+    language = html.escape(str(doc.get('language') or '').title())
     return (
-        f"🎬 <b>{title} {year}</b>\n\n"
-        f"🔊 <b>Audio: {language}</b>\n"
-        f"🎞️ <b>Quality: {html.escape(quality_text)}</b>\n\n"
-        "⚡️ <b>Available Now</b>\n"
-        "👇 <b>Get The Files</b>"
+        f'🎬 <b>{title}</b> <b>{year}</b>\n\n'
+        f'🔊 <b>Audio: {language}</b>\n'
+        f'🎞️ <b>Quality: {html.escape(quality_text)}</b>\n'
+        '📝 <b>Subtitles: English</b>\n'
+        '📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n'
+        '<b>_____________________________</b>\n\n'
+        '⚡️<b>Available Now</b>\n'
+        '▶️<b>Watch It In VLC Player App</b>\n'
+        '👇<b>Get The F!les</b>'
     )
+
+async def _send_poster_post(bot, chat_id, doc, text, markup):
+    poster = await find_poster_record(f"{doc.get('title', '')} {doc.get('year', '')}".strip())
+    if poster:
+        return await bot.copy_message(chat_id=chat_id, from_chat_id=int(poster['channel_id']),
+            message_id=int(poster['message_id']), caption=text, parse_mode=ParseMode.HTML, reply_markup=markup)
+    return await bot.send_message(chat_id=chat_id, text=text, parse_mode=ParseMode.HTML,
+        reply_markup=markup, disable_web_page_preview=True)
 
 
 async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id, filename="", caption=""):
@@ -182,40 +196,26 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             text = _post_text(doc)
             if message_id:
                 try:
-                    await bot.edit_message_text(
-                        chat_id=chat_id,
-                        message_id=message_id,
-                        text=text,
-                        reply_markup=markup,
-                        disable_web_page_preview=True,
-                    )
+                    await bot.edit_message_caption(chat_id=chat_id, message_id=message_id,
+                        caption=text, reply_markup=markup, parse_mode=ParseMode.HTML)
                     continue
                 except MessageNotModified:
                     continue
-                except (MessageIdInvalid, Exception):
-                    pass
+                except Exception:
+                    try:
+                        await bot.delete_messages(chat_id, message_id)
+                    except Exception:
+                        pass
 
             try:
-                sent = await bot.send_message(
-                    chat_id=chat_id,
-                    text=text,
-                    reply_markup=markup,
-                    disable_web_page_preview=True,
-                )
-                await collection.update_one(
-                    {"_id": doc_id},
-                    {"$set": {"message_id": sent.id, "chat_id": chat_id}},
-                )
+                sent = await _send_poster_post(bot, chat_id, doc, text, markup)
+                await collection.update_one({"_id": doc_id},
+                    {"$set": {"message_id": sent.id, "chat_id": chat_id}})
                 logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r", language, chat_id, sent.id, base_name)
             except FloodWait as exc:
                 await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
                 try:
-                    sent = await bot.send_message(
-                        chat_id=chat_id,
-                        text=text,
-                        reply_markup=markup,
-                        disable_web_page_preview=True,
-                    )
+                    sent = await _send_poster_post(bot, chat_id, doc, text, markup)
                     await collection.update_one(
                         {"_id": doc_id},
                         {"$set": {"message_id": sent.id, "chat_id": chat_id}},
