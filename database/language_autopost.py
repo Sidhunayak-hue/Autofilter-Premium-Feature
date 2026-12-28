@@ -110,20 +110,20 @@ def _post_text(doc):
         if len(episodes) > 20:
             episode_text += f" +{len(episodes) - 20} more"
         heading = f"📺 <b>{title} — Season {season:02d}</b>"
-        availability = f"🎞️ <b>Episodes: {html.escape(episode_text)}</b>\\n"
+        availability = f"🎞️ <b>Episodes: {html.escape(episode_text)}</b>\n"
     else:
         heading = f"🎬 <b>{title}</b> <b>{year}</b>"
         availability = ""
     return (
-        f"{heading}\\n\\n"
-        f"🔊 <b>Audio: {language}</b>\\n"
-        f"🎞️ <b>Quality: {html.escape(quality_text)}</b>\\n"
+        f"{heading}\n\n"
+        f"🔊 <b>Audio: {language}</b>\n"
+        f"🎞️ <b>Quality: {html.escape(quality_text)}</b>\n"
         f"{availability}"
-        "📝 <b>Subtitles: English</b>\\n"
-        "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\\n\\n"
-        "<b>_____________________________</b>\\n\\n"
-        "⚡️<b>Available Now</b>\\n"
-        "▶️<b>Watch It In VLC Player App</b>\\n"
+        "📝 <b>Subtitles: English</b>\n"
+        "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
+        "<b>_____________________________</b>\n\n"
+        "⚡️<b>Available Now</b>\n"
+        "▶️<b>Watch It In VLC Player App</b>\n"
         "👇<b>Get The F!les</b>"
     )
 
@@ -203,7 +203,7 @@ def _extract_episodes(*texts):
     """Extract episode numbers from S01E01 / S01EP01 / Episode 1 filenames."""
     episodes = set()
     pattern = re.compile(
-        r"(?<![A-Z0-9])S\\s*0*\\d{1,2}\\s*E(?:P|PISODE)?\\s*0*(\\d{1,3})(?:\\s*[-–]\\s*(?:S\\s*0*\\d{1,2}\\s*E(?:P|PISODE)?\\s*)?0*(\\d{1,3}))?",
+        r"(?<![A-Z0-9])S\s*0*\d{1,2}\s*E(?:P|PISODE)?\s*0*(\d{1,3})(?:\s*[-–]\s*(?:S\s*0*\d{1,2}\s*E(?:P|PISODE)?\s*)?0*(\d{1,3}))?",
         re.IGNORECASE,
     )
     for value in texts:
@@ -214,7 +214,7 @@ def _extract_episodes(*texts):
             if 1 <= first <= last <= 999 and last - first <= 100:
                 episodes.update(str(number) for number in range(first, last + 1))
         if not episodes:
-            for match in re.finditer(r"\\bEP(?:ISODE)?\\s*0*(\\d{1,3})\\b", source, re.IGNORECASE):
+            for match in re.finditer(r"\bEP(?:ISODE)?\s*0*(\d{1,3})\b", source, re.IGNORECASE):
                 episodes.add(str(int(match.group(1))))
     return sorted(episodes, key=int)
 
