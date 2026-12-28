@@ -30,7 +30,7 @@ class SeriesAutopostTests(unittest.TestCase):
             "qualities": ["1080p", "720p"],
         })
         self.assertIn("Vikings — Season 01", text)
-        self.assertIn("E01, E02", text)
+        self.assertIn("E01–E02", text)
         self.assertIn("English, Hindi", text)
 
     def test_new_language_and_episode_are_added_to_existing_caption(self):
@@ -44,8 +44,18 @@ class SeriesAutopostTests(unittest.TestCase):
         })
         self.assertIn("Audio: English", initial)
         self.assertIn("Audio: English, Hindi", updated)
-        self.assertIn("E01, E02", updated)
+        self.assertIn("E01–E02", updated)
         self.assertIn("720p • 1080p", updated)
+
+
+    def test_series_caption_shows_first_and_latest_episode_only(self):
+        text = format_post_text({
+            "content_type": "series", "title": "Vikings", "season": 3,
+            "episodes": [1, 2, 3, 4, 5], "languages": ["english", "hindi"],
+            "qualities": ["720p"],
+        })
+        self.assertIn("Episodes: E01–E05", text)
+        self.assertNotIn("E01, E02", text)
 
     def test_movie_post_keeps_movie_heading(self):
         text = format_post_text({
