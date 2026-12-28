@@ -697,8 +697,8 @@ def build_autopost_caption(
         # "Combined" describes the package, not the series title. Also
         # discard a season token accidentally captured as part of the title.
         clean_title_raw = re.sub(
-            r"\\s+(?:S\\s*0*\\d{1,2}|Season\\s*0*\\d{1,2})"
-            r"(?:\\s+Combined)?\\s*$",
+            r"\s+(?:S\s*0*\d{1,2}|Season\s*0*\d{1,2})"
+            r"(?:\s+Combined)?\s*$",
             "",
             clean_title_raw,
             flags=re.IGNORECASE,
