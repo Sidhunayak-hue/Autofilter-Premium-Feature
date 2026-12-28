@@ -35,18 +35,22 @@ botStartTime = time.time()
 _clients_initialized = False
 _background_tasks_started = False
 _restart_notice_sent = False
+_startup_stage = "initialization"
 async def dreamxbotz_start():
     global _plugins_loaded, _clients_initialized
-    global _background_tasks_started, _restart_notice_sent
+    global _background_tasks_started, _restart_notice_sent, _startup_stage
 
     print('\n\nInitializing DreamxBotz', flush=True)
     # Render's HTTP port is opened by main() before Telegram initialization.
+    _startup_stage = "primary_client_start"
     if not dreamxbotz.is_connected:
         await dreamxbotz.start()
+    _startup_stage = "primary_client_identity"
     bot_info = await dreamxbotz.get_me()
     dreamxbotz.username = bot_info.username
 
     if not _clients_initialized:
+        _startup_stage = "additional_client_initialization"
         await initialize_clients()
         _clients_initialized = True
 
@@ -65,10 +69,12 @@ async def dreamxbotz_start():
     if ON_HEROKU:
         asyncio.create_task(ping_server())
 
+    _startup_stage = "database_initialization"
     b_users, b_chats = await db.get_banned()
     temp.BANNED_USERS = b_users
     temp.BANNED_CHATS = b_chats
 
+    _startup_stage = "media_index_initialization"
     await Media.ensure_indexes()
     if MULTIPLE_DB:
         await Media2.ensure_indexes()
@@ -76,6 +82,7 @@ async def dreamxbotz_start():
     else:
         print("Single DB Mode On ! Files Will Be Save In First Database", flush=True)
 
+    _startup_stage = "primary_client_identity_final"
     me = await dreamxbotz.get_me()
     temp.ME = me.id
     temp.U_NAME = me.username
@@ -98,6 +105,7 @@ async def dreamxbotz_start():
     now = datetime.now(tz)
     now_time = now.strftime("%H:%M:%S %p")
     if not _restart_notice_sent:
+        _startup_stage = "restart_notification"
         await dreamxbotz.send_message(
             chat_id=LOG_CHANNEL,
             text=script.RESTART_TXT.format(temp.B_LINK, today, now_time)
@@ -106,6 +114,7 @@ async def dreamxbotz_start():
 
 
 async def main():
+    global _startup_stage
     # Start the public HTTP listener first so Render's TCP health check
     # succeeds even if Telegram delays startup with FloodWait.
     app = web.AppRunner(await web_server())
@@ -121,7 +130,8 @@ async def main():
         except FloodWait as e:
             wait_seconds = int(getattr(e, "value", 0) or 0)
             logging.warning(
-                "Telegram FloodWait: retrying startup in %s seconds; HTTP server remains healthy.",
+                "Telegram FloodWait during startup stage=%s; retrying in %s seconds; HTTP server remains healthy.",
+                _startup_stage,
                 wait_seconds
             )
             await asyncio.sleep(wait_seconds)
