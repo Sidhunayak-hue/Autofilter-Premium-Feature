@@ -773,16 +773,11 @@ async def start(client, message):
                         callback_data=f"checksub#getfile#{movies}"
                     )
                 ])
-                photo = random.choice(FSUB_PICS) if FSUB_PICS else "https://graph.org/file/7478ff3eac37f4329c3d8.jpg"
-                await message.reply_photo(
-                    photo=photo,
-                    caption=(
-                        f"👋 ʜᴇʟʟᴏ {message.from_user.mention}\\n\\n"
-                        "🛑 ʏᴏᴜ ᴍᴜsᴛ ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟs ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ.\\n"
-                        "👉 ᴊᴏɪɴ ᴀʟʟ ᴛʜᴇ ʙᴇʟᴏᴡ ᴄʜᴀɴɴᴇʟs ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ."
-                    ),
-                    reply_markup=InlineKeyboardMarkup(sub_buttons),
-                    parse_mode=enums.ParseMode.HTML
+                await message.reply_text(
+                    "Join our updates channel, then click Try Again "
+                    "to get your requested file.\\n\\n"
+                    "📢 Join: Updates Channel",
+                    reply_markup=InlineKeyboardMarkup(sub_buttons)
                 )
                 logger.info(
                     "FORCE_SUB_BLOCK source=getfile user_id=%s query=%r",
@@ -847,17 +842,11 @@ async def start(client, message):
                         InlineKeyboardButton("♻️ ᴛʀʏ ᴀɢᴀɪɴ ♻️", callback_data=f"checksub#{kk}#{file_id}")
                     ])
                     reply_markup = InlineKeyboardMarkup(btn)
-                photo = random.choice(FSUB_PICS) if FSUB_PICS else "https://graph.org/file/7478ff3eac37f4329c3d8.jpg"
-                caption = (
-                    f"👋 ʜᴇʟʟᴏ {message.from_user.mention}\n\n"
-                    "🛑 ʏᴏᴜ ᴍᴜsᴛ ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟs ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ.\n"
-                    "👉 ᴊᴏɪɴ ᴀʟʟ ᴛʜᴇ ʙᴇʟᴏᴡ ᴄʜᴀɴɴᴇʟs ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ."
-                )
-                await message.reply_photo(
-                    photo=photo,
-                    caption=caption,
-                    reply_markup=reply_markup,
-                    parse_mode=enums.ParseMode.HTML
+                await message.reply_text(
+                    "Join our updates channel, then click Try Again "
+                    "to get your requested file.\n\n"
+                    "📢 Join: Updates Channel",
+                    reply_markup=reply_markup
                 )
                 return
 
