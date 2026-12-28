@@ -15,6 +15,7 @@ from urllib.parse import quote
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from pyrogram.enums import ParseMode, ButtonStyle
 from database.poster_db import find_poster_record
+from plugins.Dreamxfutures.Imdbposter import fetch_image, get_movie_details, get_movie_detailsx
 from pyrogram.errors import FloodWait, MessageNotModified, MessageIdInvalid
 
 from database.users_chats_db import db
@@ -114,12 +115,67 @@ def _post_text(doc):
     )
 
 async def _send_poster_post(bot, chat_id, doc, text, markup):
-    poster = await find_poster_record(f"{doc.get('title', '')} {doc.get('year', '')}".strip())
+    query = f"{doc.get('title', '')} {doc.get('year', '')}".strip()
+
+    # Keep the curated Telegram poster database as the first choice.
+    poster = await find_poster_record(query)
     if poster:
-        return await bot.copy_message(chat_id=chat_id, from_chat_id=int(poster['channel_id']),
-            message_id=int(poster['message_id']), caption=text, parse_mode=ParseMode.HTML, reply_markup=markup)
-    return await bot.send_message(chat_id=chat_id, text=text, parse_mode=ParseMode.HTML,
-        reply_markup=markup, disable_web_page_preview=True)
+        try:
+            sent = await bot.copy_message(
+                chat_id=chat_id,
+                from_chat_id=int(poster["channel_id"]),
+                message_id=int(poster["message_id"]),
+                caption=text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup,
+            )
+            logger.info("AUTOPOST_POSTER_SELECTED source=telegram_db title=%r", query)
+            return sent
+        except Exception:
+            logger.exception("AUTOPOST_POSTER_FAILED source=telegram_db title=%r", query)
+
+    # If the curated DB has no usable poster, try the same metadata providers
+    # already used by the Movie Update workflow: TMDB first, then IMDb.
+    for source, lookup in (
+        ("tmdb", lambda: get_movie_detailsx(query)),
+        ("imdb", lambda: get_movie_details(query)),
+    ):
+        try:
+            details = await lookup()
+            image_url = (details or {}).get("poster_url")
+            if not image_url:
+                logger.info("AUTOPOST_POSTER_MISS source=%s title=%r", source, query)
+                continue
+
+            photo = await fetch_image(image_url)
+            if not photo:
+                logger.warning("AUTOPOST_POSTER_DOWNLOAD_FAILED source=%s title=%r", source, query)
+                continue
+
+            photo.name = f"{re.sub(r'[^A-Za-z0-9_-]+', '_', str(doc.get('title') or 'movie'))}_poster.jpg"
+            try:
+                sent = await bot.send_photo(
+                    chat_id=chat_id,
+                    photo=photo,
+                    caption=text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=markup,
+                )
+                logger.info("AUTOPOST_POSTER_SELECTED source=%s title=%r", source, query)
+                return sent
+            finally:
+                photo.close()
+        except Exception:
+            logger.exception("AUTOPOST_POSTER_FAILED source=%s title=%r", source, query)
+
+    logger.warning("AUTOPOST_POSTER_UNAVAILABLE title=%r; sending text-only post", query)
+    return await bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=markup,
+        disable_web_page_preview=True,
+    )
 
 
 async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id, filename="", caption=""):
