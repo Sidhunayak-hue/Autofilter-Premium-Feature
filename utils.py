@@ -116,6 +116,11 @@ async def is_subscribed(bot, user_id, fsub_channels):
                 logger.warning("Failed to build force-sub link for %s: %s", channel_id, e)
         except Exception as e:
             logger.exception("is_subscribed error for %s: %s", channel_id, e)
+            # If Telegram membership lookup is temporarily unavailable, keep
+            # the known public force-sub channel gated instead of failing open.
+            link = public_links.get(int(channel_id)) if str(channel_id).lstrip("-").isdigit() else None
+            if link:
+                return InlineKeyboardButton("📢 Join TrollerMawa Official", url=link)
         return None
 
     tasks = [check_channel(channel_id) for channel_id in fsub_channels]
