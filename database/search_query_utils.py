@@ -161,6 +161,12 @@ def matches_requested_title_year(
     """Match a year-qualified title, optionally tolerating unlabelled series episodes."""
     query_title = re.sub(r"\s+", " ", str(query_title or "").casefold()).strip()
     file_title = re.sub(r"\s+", " ", str(file_title or "").casefold()).strip()
+    # Telegram's indexed filename may abbreviate the final word in a known
+    # sequel subtitle ("Generation" -> "Gen"). Expand this exact standalone
+    # abbreviation on both sides before title identity checks; do not accept a
+    # title that drops the word entirely ("The Next" is not "The Next Gen").
+    query_title = re.sub(r"(?<![a-z0-9])gen(?![a-z0-9])", "generation", query_title)
+    file_title = re.sub(r"(?<![a-z0-9])gen(?![a-z0-9])", "generation", file_title)
     query_year = str(query_year or "").strip()
     file_year = str(file_year or "").strip()
     if query_year:

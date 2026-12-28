@@ -222,6 +222,30 @@ class YearQualifiedIdentityTests(unittest.TestCase):
             "leatherface texas chainsaw massacre remake", "1990",
         ))
 
+    def test_generation_matches_exact_gen_abbreviation_and_year(self):
+        self.assertTrue(matches_requested_title_year(
+            "texas chainsaw massacre the next generation", "1994",
+            "texas chainsaw massacre the next gen", "1994",
+        ))
+
+    def test_generation_match_allows_one_leading_article_in_indexed_title(self):
+        self.assertTrue(matches_requested_title_year(
+            "texas chainsaw massacre the next generation", "1994",
+            "the texas chainsaw massacre the next gen", "1994",
+        ))
+
+    def test_generation_abbreviation_still_rejects_conflicting_year(self):
+        self.assertFalse(matches_requested_title_year(
+            "texas chainsaw massacre the next generation", "1994",
+            "texas chainsaw massacre the next gen", "2003",
+        ))
+
+    def test_generation_does_not_match_when_subtitle_word_is_missing(self):
+        self.assertFalse(matches_requested_title_year(
+            "texas chainsaw massacre the next generation", "1994",
+            "the texas chainsaw massacre the next", "1994",
+        ))
+
     def test_prefixed_title_with_exact_year_is_allowed(self):
         self.assertTrue(matches_requested_title_year(
             "the dark knight", "2008", "batman the dark knight", "2008",
