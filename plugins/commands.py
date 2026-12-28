@@ -862,8 +862,23 @@ async def start(client, message):
                 return
 
         except Exception as e:
-            await log_error(client, f"❗️ Force Sub Error:\n\n{repr(e)}")
-            logger.error(f"❗️ Force Sub Error:\n\n{repr(e)}")
+            # Never deliver a file when a required membership check failed.
+            await log_error(client, f"❗️ Force Sub Error (blocked):\n\n{repr(e)}")
+            logger.exception("FORCE_SUB_CHECK_UNAVAILABLE user_id=%s; blocking file delivery", message.from_user.id)
+            retry_data = message.command[1]
+            retry_key, retry_file = retry_data.split("_", 1) if "_" in retry_data else (retry_data, "")
+            retry_markup = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "♻️ TRY AGAIN",
+                    callback_data=f"checksub#{retry_key}#{retry_file}"
+                )
+            ]]) if retry_file else None
+            await message.reply_text(
+                "⚠️ I couldn't verify your channel subscription right now. "
+                "For your safety, file delivery is paused. Please try again shortly.",
+                reply_markup=retry_markup
+            )
+            return
 
 
     user_id = m.from_user.id
