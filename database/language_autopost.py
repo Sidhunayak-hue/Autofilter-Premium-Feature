@@ -39,7 +39,21 @@ _LANGUAGE_ALIASES = {
 _QUALITY_ORDER = ("480p", "540p", "720p", "1080p", "1440p", "2160p", "4k")
 
 
-def _configured_channels():
+async def _configured_channels():
+    """Read persistent Telegram-admin mappings; env var remains a migration fallback."""
+    try:
+        config = await db.db["language_autopost_config"].find_one({"_id": "settings"}) or {}
+        if config.get("enabled") is False:
+            return {}
+        stored = config.get("channels")
+        if isinstance(stored, dict):
+            return {
+                str(language): int(chat_id)
+                for language, chat_id in stored.items()
+                if str(language) in _LANGUAGE_ALIASES and str(chat_id).lstrip("-").isdigit()
+            }
+    except Exception:
+        logger.exception("Could not read language autopost configuration")
     raw = os.getenv("LANGUAGE_UPDATE_CHANNELS", "").strip()
     if not raw:
         return {}
@@ -47,17 +61,12 @@ def _configured_channels():
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("must be a JSON object")
-        channels = {}
-        for language, chat_id in data.items():
-            canonical = _LANGUAGE_ALIASES.get(str(language).strip().lower())
-            if not canonical:
-                logger.warning("Ignoring unsupported language route key: %s", language)
-                continue
-            try:
-                channels[canonical] = int(chat_id)
-            except (TypeError, ValueError):
-                logger.warning("Ignoring invalid channel ID for language: %s", language)
-        return channels
+        return {
+            _LANGUAGE_ALIASES[str(language).strip().lower()]: int(chat_id)
+            for language, chat_id in data.items()
+            if _LANGUAGE_ALIASES.get(str(language).strip().lower())
+            and str(chat_id).lstrip("-").isdigit()
+        }
     except Exception:
         logger.exception("LANGUAGE_UPDATE_CHANNELS must be a valid JSON object")
         return {}
@@ -103,7 +112,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
     if not isinstance(media_info, dict) or media_info.get("tag") != "#MOVIE":
         return
 
-    channels = _configured_channels()
+    channels = await _configured_channels()
     if not channels:
         return
 
