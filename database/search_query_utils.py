@@ -178,6 +178,20 @@ def matches_requested_title_year(
         query_tokens = query_title.split()
         if not query_tokens:
             return False
+
+        # Some Telegram indexes store a shortened filename that omits the
+        # sequel's trailing Roman numeral (e.g. "Leatherface Texas Chainsaw
+        # Massacre" for "Leatherface Texas Chainsaw Massacre III"). Permit
+        # only an exact base-title match for a trailing I–V marker. This is
+        # deliberately narrower than fuzzy matching and keeps the year check
+        # above mandatory.
+        roman_sequel = {"i", "ii", "iii", "iv", "v"}
+        if (
+            query_tokens[-1] in roman_sequel
+            and file_title == " ".join(query_tokens[:-1])
+        ):
+            return True
+
         flexible_title = r" ".join(
             re.escape(token) for token in query_tokens
         )

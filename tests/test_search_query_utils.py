@@ -204,6 +204,24 @@ class YearQualifiedIdentityTests(unittest.TestCase):
             "the dark knight", "2008", "the dark knight rises", "2012",
         ))
 
+    def test_roman_numeral_sequel_matches_shortened_indexed_title(self):
+        self.assertTrue(matches_requested_title_year(
+            "leatherface texas chainsaw massacre iii", "1990",
+            "leatherface texas chainsaw massacre", "1990",
+        ))
+
+    def test_roman_numeral_sequel_still_rejects_conflicting_year(self):
+        self.assertFalse(matches_requested_title_year(
+            "leatherface texas chainsaw massacre iii", "1990",
+            "leatherface texas chainsaw massacre", "2003",
+        ))
+
+    def test_roman_numeral_sequel_does_not_match_unrelated_extended_title(self):
+        self.assertFalse(matches_requested_title_year(
+            "leatherface texas chainsaw massacre iii", "1990",
+            "leatherface texas chainsaw massacre remake", "1990",
+        ))
+
     def test_prefixed_title_with_exact_year_is_allowed(self):
         self.assertTrue(matches_requested_title_year(
             "the dark knight", "2008", "batman the dark knight", "2008",
