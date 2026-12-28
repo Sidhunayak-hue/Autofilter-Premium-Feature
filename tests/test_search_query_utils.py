@@ -8,6 +8,7 @@ from database.search_query_utils import (
     extract_requested_release_year,
     extract_requested_language,
     matches_requested_title_year,
+    matches_catalogue_entry_identity,
     is_plausible_release_year,
 )
 
@@ -81,6 +82,28 @@ class RequestedSeasonParsingTests(unittest.TestCase):
 
     def test_release_year_is_not_a_season(self):
         self.assertIsNone(extract_requested_season("Call 2020"))
+
+
+class CatalogueEntryIdentityTests(unittest.TestCase):
+    def test_year_qualified_picker_rejects_missing_file_year(self):
+        self.assertFalse(
+            matches_catalogue_entry_identity("dark", "2017", "dark", "")
+        )
+
+    def test_year_qualified_picker_rejects_conflicting_year(self):
+        self.assertFalse(
+            matches_catalogue_entry_identity("dark", "2017", "dark", "2020")
+        )
+
+    def test_year_qualified_picker_accepts_exact_title_and_year(self):
+        self.assertTrue(
+            matches_catalogue_entry_identity("dark", "2017", "dark", "2017")
+        )
+
+    def test_unqualified_picker_does_not_require_a_year(self):
+        self.assertTrue(
+            matches_catalogue_entry_identity("dark", "", "dark", "")
+        )
 
 
 class YearQualifiedIdentityTests(unittest.TestCase):
