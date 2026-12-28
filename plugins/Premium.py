@@ -4315,7 +4315,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_text(
                 text=welcome_caption,
                 reply_markup=reply_markup,
-                disable_web_page_preview=True,
+
                 parse_mode=enums.ParseMode.HTML
             )
         return await query.answer(MSG_ALRT)
@@ -4377,7 +4377,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_text(
                 text=about_text,
                 reply_markup=InlineKeyboardMarkup(buttons),
-                disable_web_page_preview=True,
+
                 parse_mode=enums.ParseMode.HTML
             )
         except Exception:
