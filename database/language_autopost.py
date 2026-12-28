@@ -9,6 +9,7 @@ import html
 import json
 import logging
 import os
+import re
 from urllib.parse import quote
 
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -145,8 +146,17 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
         for q in str(media_info.get("quality") or "").split(",")
         if q.strip().lower() in _QUALITY_ORDER
     ]
+    year = str(media_info.get("year") or "").strip()
     title = base_name
-    year = media_info.get("year") or ""
+    # The index parser may already include the release year in base_name.
+    # Store/render it separately so the announcement never shows "Tourist 2025 2025".
+    if year and re.fullmatch(r"(?:19|20)\d{2}", year):
+        title = re.sub(
+            rf"\s*[\(\[]?{re.escape(year)}[\)\]]?\s*$",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        ).strip()
     collection = db.db[_COLLECTION]
     source_key = f"{source_chat_id}:{source_message_id}"
 
@@ -170,11 +180,13 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 {
                     "$setOnInsert": {
                         "language": language,
-                        "title": title,
-                        "year": str(year),
                         "chat_id": chat_id,
                         "message_id": None,
                         "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                    },
+                    "$set": {
+                        "title": title,
+                        "year": year,
                     },
                     "$addToSet": {
                         "source_keys": source_key,
