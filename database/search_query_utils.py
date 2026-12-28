@@ -185,6 +185,18 @@ def matches_requested_title_year(
         if not query_tokens:
             return False
 
+        # One verified catalogue title has a stable shortened index form:
+        # "The Further Mis-Adventures of Cliff Booth" is stored as
+        # "The Further Mis Adventures of Cliff". Keep this exception exact
+        # (both complete normalized strings and the release year are checked)
+        # rather than allowing arbitrary missing trailing title words.
+        known_shortened_titles = {
+            "the further mis adventures of cliff booth":
+                "the further mis adventures of cliff",
+        }
+        if known_shortened_titles.get(query_title) == file_title:
+            return True
+
         # Some Telegram indexes store a shortened filename that omits the
         # sequel's trailing Roman numeral (e.g. "Leatherface Texas Chainsaw
         # Massacre" for "Leatherface Texas Chainsaw Massacre III"). Permit

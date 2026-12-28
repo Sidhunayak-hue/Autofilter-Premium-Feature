@@ -222,6 +222,24 @@ class YearQualifiedIdentityTests(unittest.TestCase):
             "leatherface texas chainsaw massacre remake", "1990",
         ))
 
+    def test_cliff_booth_matches_verified_shortened_index_title(self):
+        self.assertTrue(matches_requested_title_year(
+            "the further mis adventures of cliff booth", "2026",
+            "the further mis adventures of cliff", "2026",
+        ))
+
+    def test_cliff_booth_shortened_title_still_rejects_conflicting_year(self):
+        self.assertFalse(matches_requested_title_year(
+            "the further mis adventures of cliff booth", "2026",
+            "the further mis adventures of cliff", "2019",
+        ))
+
+    def test_cliff_booth_shortened_title_does_not_match_extended_unrelated_title(self):
+        self.assertFalse(matches_requested_title_year(
+            "the further mis adventures of cliff booth", "2026",
+            "the further mis adventures of cliff tribute", "2026",
+        ))
+
     def test_generation_matches_exact_gen_abbreviation_and_year(self):
         self.assertTrue(matches_requested_title_year(
             "texas chainsaw massacre the next generation", "1994",
