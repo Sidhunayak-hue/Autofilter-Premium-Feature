@@ -13,7 +13,7 @@ import re
 from urllib.parse import quote
 
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from pyrogram.enums import ParseMode
+from pyrogram.enums import ParseMode, ButtonStyle
 from database.poster_db import find_poster_record
 from pyrogram.errors import FloodWait, MessageNotModified, MessageIdInvalid
 
@@ -201,7 +201,11 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             if username:
                 deep_link = f"https://t.me/{username}?start=getfile-{quote(base_name.replace(' ', '-'))}"
                 markup = InlineKeyboardMarkup([[
-                    InlineKeyboardButton("ɢᴇᴛ ғɪʟᴇs", url=deep_link)
+                    InlineKeyboardButton(
+                        "Get Files",
+                        url=deep_link,
+                        style=ButtonStyle.PRIMARY,
+                    )
                 ]])
 
             message_id = doc.get("message_id")
