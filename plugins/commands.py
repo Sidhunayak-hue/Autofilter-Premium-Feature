@@ -539,6 +539,7 @@ async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: li
         "message_ids": message_ids,
         "notice_message_id": int(notice.id) if notice and getattr(notice, "id", None) else None,
         "due_at": now + timedelta(seconds=del_seconds),
+        "next_update_at": now + timedelta(seconds=10),
         "status": "pending",
         "attempts": 0,
         "done_text": done_text,

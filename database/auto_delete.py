@@ -19,6 +19,8 @@ async def run_auto_delete_worker(client):
             job = await collection.find_one_and_update(
                 {"$or": [
                     {"status": "pending", "due_at": {"$lte": now}},
+                    {"status": "pending", "next_update_at": {"$lte": now}},
+                    {"status": "pending", "next_update_at": {"$exists": False}},
                     {"status": "processing", "claimed_at": {"$lte": stale_claim}},
                 ]},
                 {"$set": {"status": "processing", "claimed_at": now},
@@ -32,6 +34,30 @@ async def run_auto_delete_worker(client):
             chat_id = int(job["chat_id"])
             message_ids = [int(x) for x in job.get("message_ids", [])]
             try:
+                due_at = job["due_at"]
+                remaining = max(0, int((due_at - datetime.utcnow()).total_seconds() + 0.999))
+                if remaining > 0:
+                    notice_id = job.get("notice_message_id")
+                    if notice_id:
+                        try:
+                            notice = await client.get_messages(chat_id, int(notice_id))
+                            if notice and not getattr(notice, "empty", False):
+                                await notice.edit_text(
+                                    f"<b>‼️ Deleting in {remaining}s, forward quickly...</b>",
+                                    parse_mode=enums.ParseMode.HTML,
+                                )
+                        except Exception:
+                            logger.exception("AUTO_DELETE_COUNTDOWN_UPDATE_FAILED job=%s", job["_id"])
+                    await collection.update_one(
+                        {"_id": job["_id"]},
+                        {"$set": {
+                            "status": "pending",
+                            "next_update_at": min(due_at, datetime.utcnow() + timedelta(seconds=10)),
+                        }},
+                    )
+                    logger.info("AUTO_DELETE_COUNTDOWN_TICK job=%s remaining=%ss", job["_id"], remaining)
+                    continue
+
                 if message_ids:
                     await client.delete_messages(chat_id, message_ids)
                 notice_id = job.get("notice_message_id")
