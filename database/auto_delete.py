@@ -7,6 +7,12 @@ from database.users_chats_db import db
 
 logger = logging.getLogger(__name__)
 
+# Keep restart recovery quick: a worker killed during deployment may leave a
+# job claimed as processing. Reclaim it after this short lease instead of the
+# previous 60-second wait.
+AUTO_DELETE_CLAIM_LEASE_SECONDS = 15
+AUTO_DELETE_IDLE_POLL_SECONDS = 1
+
 
 async def _delete_ids_strict(client, chat_id, message_ids):
     """Delete in small batches, then retry failed batches one message at a time."""
@@ -57,7 +63,7 @@ async def run_auto_delete_worker(client):
     while True:
         try:
             now = datetime.utcnow()
-            stale_claim = now - timedelta(seconds=60)
+            stale_claim = now - timedelta(seconds=AUTO_DELETE_CLAIM_LEASE_SECONDS)
             job = await collection.find_one_and_update(
                 {"$or": [
                     {"status": "pending", "due_at": {"$lte": now}},
@@ -71,7 +77,7 @@ async def run_auto_delete_worker(client):
                 return_document=True,
             )
             if not job:
-                await asyncio.sleep(5)
+                await asyncio.sleep(AUTO_DELETE_IDLE_POLL_SECONDS)
                 continue
 
             chat_id = int(job["chat_id"])
