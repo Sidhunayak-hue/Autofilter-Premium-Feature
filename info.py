@@ -184,7 +184,7 @@ THUNDER_API_KEY = environ.get("THUNDER_API_KEY", "")
 # is intentionally permissive for legacy settings elsewhere, so validate these
 # two security-sensitive lists explicitly and ignore placeholder values like "-100".
 def _valid_force_sub_chat_id(value):
-    return bool(re.fullmatch(r"(?:-100\\d{6,}|-\\d{5,})", value))
+    return bool(re.fullmatch(r"(?:-100\d{6,}|-\d{5,})", value))
 
 AUTH_REQ_CHANNELS = [
     int(ch) for ch in auth_req_channels.split() if _valid_force_sub_chat_id(ch)
