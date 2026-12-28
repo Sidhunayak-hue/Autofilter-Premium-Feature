@@ -4932,7 +4932,10 @@ async def auto_filter(
                             parsed_year = str(parsed_candidate.get("year") or "")
                             year_counts[parsed_year or "<missing>"] = year_counts.get(parsed_year or "<missing>", 0) + 1
                             is_year_match = matches_requested_title_year(
-                                year_query_title, requested_year, parsed_title, parsed_year
+                                year_query_title, requested_year, parsed_title, parsed_year,
+                                allow_missing_file_year=(
+                                    requested_season is not None or bool(requested_seasons)
+                                ),
                             )
                             if is_year_match:
                                 year_matches.append(candidate)
