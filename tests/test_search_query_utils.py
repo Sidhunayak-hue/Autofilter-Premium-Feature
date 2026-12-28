@@ -14,6 +14,14 @@ from database.search_query_utils import (
 
 
 class IndexedSearchTokenTests(unittest.TestCase):
+    def test_compact_episode_marker_indexes_its_season_token(self):
+        self.assertIn("s01", build_search_tokens("Dark S01E05 1080p"))
+        self.assertIn("s01", build_search_tokens("Dark S01EP05 1080p"))
+
+    def test_episode_marker_does_not_add_wrong_season_token(self):
+        self.assertIn("s02", build_search_tokens("Dark S02E05 1080p"))
+        self.assertNotIn("s01", build_search_tokens("Dark S02E05 1080p"))
+
     def test_tokens_share_query_punctuation_normalization(self):
         self.assertEqual(
             build_search_tokens("Harry Potter's Stone (2001)"),
