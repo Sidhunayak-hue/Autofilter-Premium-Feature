@@ -43,7 +43,7 @@ async def _delete_ids_strict(client, chat_id, message_ids):
                     is_gone = False
                 if not is_gone:
                     remaining.append(message_id)
-                    logger.exception(
+                    logger.error(
                         "AUTO_DELETE_SINGLE_FAILED chat=%s message_id=%s; will retry",
                         chat_id, message_id,
                     )
