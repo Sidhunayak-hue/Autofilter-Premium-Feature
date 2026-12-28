@@ -112,11 +112,14 @@ def matches_catalogue_entry_identity(
     entry_year: str | int | None,
     file_title: str,
     file_year: str | int | None,
+    *,
+    allow_missing_file_year: bool = False,
 ) -> bool:
-    """Match picker entries using the same strict title/year identity as deep links.
+    """Match picker entries by exact title and release-year identity.
 
-    When an entry is year-qualified, a file with a missing or different year
-    must not leak into the selected result set.
+    By default, a year-qualified entry requires an exact file year. Series
+    callers may allow a missing episode-file year because the series year
+    identifies the show; a conflicting explicit year is still rejected.
     """
     normalized_entry_title = " ".join(
         str(entry_title or "").casefold().split()
@@ -129,8 +132,11 @@ def matches_catalogue_entry_identity(
 
     if normalized_entry_title and normalized_file_title != normalized_entry_title:
         return False
-    if normalized_entry_year and normalized_file_year != normalized_entry_year:
-        return False
+    if normalized_entry_year:
+        if normalized_file_year and normalized_file_year != normalized_entry_year:
+            return False
+        if not normalized_file_year and not allow_missing_file_year:
+            return False
     return True
 
 
