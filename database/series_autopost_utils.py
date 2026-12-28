@@ -41,9 +41,12 @@ def format_post_text(doc):
     if is_series:
         season = int(doc.get("season") or 1)
         episodes = sorted({int(ep) for ep in (doc.get("episodes") or []) if str(ep).isdigit()})
-        episode_text = ", ".join(f"E{ep:02d}" for ep in episodes[:20]) or "New episodes"
-        if len(episodes) > 20:
-            episode_text += f" +{len(episodes) - 20} more"
+        # Show the season's episode span instead of listing every episode.
+        # This keeps the announcement compact as new episodes are indexed.
+        episode_text = (
+            f"E{episodes[0]:02d}–E{episodes[-1]:02d}"
+            if episodes else "New episodes"
+        )
         heading = f"📺 <b>{title} — Season {season:02d}</b>"
         availability = f"🎞️ <b>Episodes: {html.escape(episode_text)}</b>\n"
     else:
