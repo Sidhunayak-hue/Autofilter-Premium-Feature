@@ -113,7 +113,10 @@ async def is_subscribed(bot, user_id, fsub_channels):
                     title = "TrollerMawa Official"
                 return InlineKeyboardButton(f"📢 Join {title}", url=link)
             except Exception as e:
-                logger.warning("Failed to build force-sub link for %s: %s", channel_id, e)
+                logger.exception("Could not create force-sub join link for %s", channel_id)
+                raise RuntimeError(
+                    f"Could not create a join link for force-sub channel {channel_id}"
+                ) from e
         except Exception as e:
             # Unknown Telegram/API errors are not proof of membership.
             # Propagate them so every delivery path can fail closed.
