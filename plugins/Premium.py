@@ -25,7 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
-from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_language, extract_requested_season, matches_requested_title_year, is_plausible_release_year
+from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_language, extract_requested_season, matches_requested_title_year, matches_catalogue_entry_identity, is_plausible_release_year
 from database.series_quality_utils import select_episode_quality_fallback
 import html
 import hashlib
@@ -471,12 +471,13 @@ def _file_matches_entry(file, entry: dict) -> bool:
     info = parse_file_entry(file)
     entry_title = simplify_search_query(entry.get("title") or "")
     file_title = simplify_search_query(info.get("title") or "")
-    if entry_title and file_title != entry_title:
-        return False
-
     entry_year = str(entry.get("year") or "").strip()
     file_year = str(info.get("year") or "").strip()
-    if entry_year and file_year and entry_year != file_year:
+    # Match the same strict year identity used by the private deep-link search.
+    # A missing year is not proof that a file belongs to a year-qualified title.
+    if not matches_catalogue_entry_identity(
+        entry_title, entry_year, file_title, file_year
+    ):
         return False
 
     entry_season = entry.get("season")
@@ -5144,7 +5145,10 @@ async def auto_filter(
         # deep-link card. bot.py skips pmfilter.py and loads Premium.py instead.
         chat_type = getattr(getattr(message, "chat", None), "type", None)
         if chat_type in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP):
-            source_files = list(base_pool_files or direct_files or files or [])
+            # A quality/season picker callback supplies direct_files already
+            # filtered exactly like the private picker. Prefer it over the
+            # broader base pool; use the base pool only for an initial group search.
+            source_files = list(direct_files or base_pool_files or files or [])
             original_query = str(getattr(message, "text", "") or "")
             requested_group_language = extract_requested_language(original_query)
             if requested_group_language:
@@ -5263,8 +5267,9 @@ async def auto_filter(
             if not payload_query:
                 payload_query = "search"
             logger.info(
-                "GROUP_GETFILE_DEEP_LINK selected_title=%r year=%r payload=%r original_query=%r",
-                title, year, payload_query, original_query,
+                "GROUP_GETFILE_DEEP_LINK selected_title=%r year=%r season=%r quality=%r language=%r source_files=%d payload=%r original_query=%r",
+                title, year, season_number, selected_quality or None,
+                requested_group_language, len(source_files), payload_query, original_query,
             )
             bot_username = str(temp.U_NAME or "").strip().lstrip("@")
             get_files_url = f"https://t.me/{bot_username}?start=getfile-{payload_query}"
