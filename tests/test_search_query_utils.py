@@ -151,6 +151,19 @@ class YearQualifiedIdentityTests(unittest.TestCase):
     def test_conflicting_known_year_is_rejected(self):
         self.assertFalse(matches_requested_title_year("dark", "2017", "dark", "2020"))
 
+    def test_series_episode_without_filename_year_is_allowed_when_selected(self):
+        self.assertTrue(matches_requested_title_year(
+            "dark", "2017", "dark", "", allow_missing_file_year=True,
+        ))
+
+    def test_series_episode_with_conflicting_filename_year_is_rejected(self):
+        self.assertFalse(matches_requested_title_year(
+            "dark", "2017", "dark", "2020", allow_missing_file_year=True,
+        ))
+
+    def test_movie_without_filename_year_remains_ambiguous(self):
+        self.assertFalse(matches_requested_title_year("joker", "2019", "joker", ""))
+
     def test_exact_title_and_year_is_allowed(self):
         self.assertTrue(matches_requested_title_year("dark", "2017", "dark", "2017"))
 
