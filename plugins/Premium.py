@@ -3673,9 +3673,14 @@ async def cb_handler(client: Client, query: CallbackQuery):
         try:
             ident, kk, file_id = query.data.split("#", 2)
             btn = []
-            chat = file_id.split("_")[0]
-            settings = await get_settings(chat) or {}
-            fsub_channels = list(dict.fromkeys((settings.get('fsub', []) if settings else []) + AUTH_CHANNELS))
+            if kk == "getfile":
+                # Get Files links carry a title slug, not a group ID.
+                settings = {}
+                fsub_channels = list(dict.fromkeys(AUTH_CHANNELS or []))
+            else:
+                chat = file_id.split("_")[0]
+                settings = await get_settings(chat) or {}
+                fsub_channels = list(dict.fromkeys((settings.get('fsub', []) if settings else []) + AUTH_CHANNELS))
             btn += await is_subscribed(client, actor_id, fsub_channels)
             btn += await is_req_subscribed(client, actor_id, AUTH_REQ_CHANNELS)
             if btn:
@@ -3690,7 +3695,11 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     "👉 Pʟᴇᴀsᴇ ᴊᴏɪɴ ᴇᴀᴄʜ ᴏɴᴇ ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ.\n",
                     show_alert=True
                 )
-            await query.answer(url=f"https://t.me/{temp.U_NAME}?start={kk}_{file_id}")
+            if kk == "getfile":
+                retry_url = f"https://t.me/{temp.U_NAME}?start=getfile-{file_id}"
+            else:
+                retry_url = f"https://t.me/{temp.U_NAME}?start={kk}_{file_id}"
+            await query.answer(url=retry_url)
             try:
                 await query.message.delete()
             except Exception:
