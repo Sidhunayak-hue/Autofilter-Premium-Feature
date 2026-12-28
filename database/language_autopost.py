@@ -180,11 +180,13 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 {
                     "$setOnInsert": {
                         "language": language,
-                        "title": title,
-                        "year": str(year),
                         "chat_id": chat_id,
                         "message_id": None,
                         "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                    },
+                    "$set": {
+                        "title": title,
+                        "year": year,
                     },
                     "$addToSet": {
                         "source_keys": source_key,
