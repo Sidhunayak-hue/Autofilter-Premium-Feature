@@ -8,7 +8,7 @@ from dreamxbotz.util.config_parser import TokenParser
 from . import multi_clients, work_loads, dreamxbotz
 
 logger = logging.getLogger(__name__)
-_client_start_tasks = {}
+_additional_clients_task = None
 
 
 async def _start_additional_client(client_id, token):
@@ -43,24 +43,30 @@ async def _start_additional_client(client_id, token):
             return
 
 
+async def _start_additional_clients(tokens):
+    # A single background worker starts sessions sequentially to avoid
+    # concurrent Telegram authorization/start requests.
+    for client_id, token in tokens.items():
+        if client_id not in multi_clients:
+            await _start_additional_client(client_id, token)
+
+
 async def initialize_clients():
+    global _additional_clients_task
+
     multi_clients[0] = dreamxbotz
     work_loads[0] = 0
-
     all_tokens = TokenParser().parse_from_env()
     if not all_tokens:
         logger.info("No additional clients configured; using the primary bot")
         return
 
-    # Start secondary sessions sequentially. Concurrent start() calls can
-    # trigger Telegram rate limits and must never abort primary startup.
-    for client_id, token in all_tokens.items():
-        if client_id in multi_clients or client_id in _client_start_tasks:
-            continue
-        task = asyncio.create_task(_start_additional_client(client_id, token))
-        _client_start_tasks[client_id] = task
-
+    if _additional_clients_task is None or _additional_clients_task.done():
+        _additional_clients_task = asyncio.create_task(
+            _start_additional_clients(all_tokens)
+        )
     logger.info(
-        "Primary bot startup will continue; %s additional client(s) scheduled",
-        len(_client_start_tasks),
+        "Primary bot startup will continue; %s additional client(s) "
+        "are being initialized in the background",
+        len(all_tokens),
     )
