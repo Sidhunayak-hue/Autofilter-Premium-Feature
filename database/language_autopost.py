@@ -19,6 +19,7 @@ from plugins.Dreamxfutures.Imdbposter import fetch_image, get_movie_details, get
 from pyrogram.errors import FloodWait, MessageNotModified, MessageIdInvalid
 
 from database.users_chats_db import db
+from database.series_autopost_utils import extract_episodes as _extract_episodes, format_post_text as _post_text
 from utils import temp
 
 logger = logging.getLogger(__name__)
@@ -96,36 +97,6 @@ def _get_languages(*texts):
     return sorted(found)
 
 
-def _post_text(doc):
-    qualities = [q for q in _QUALITY_ORDER if q in set(doc.get("qualities") or [])]
-    quality_text = " • ".join(qualities) if qualities else "N/A"
-    title = html.escape(str(doc.get("title") or "Movie"))
-    year = html.escape(str(doc.get("year") or ""))
-    language = html.escape(str(doc.get("language") or "").title())
-    is_series = doc.get("content_type") == "series"
-    if is_series:
-        season = int(doc.get("season") or 1)
-        episodes = sorted({int(ep) for ep in (doc.get("episodes") or []) if str(ep).isdigit()})
-        episode_text = ", ".join(f"E{ep:02d}" for ep in episodes[:20]) or "New episodes"
-        if len(episodes) > 20:
-            episode_text += f" +{len(episodes) - 20} more"
-        heading = f"📺 <b>{title} — Season {season:02d}</b>"
-        availability = f"🎞️ <b>Episodes: {html.escape(episode_text)}</b>\n"
-    else:
-        heading = f"🎬 <b>{title}</b> <b>{year}</b>"
-        availability = ""
-    return (
-        f"{heading}\n\n"
-        f"🔊 <b>Audio: {language}</b>\n"
-        f"🎞️ <b>Quality: {html.escape(quality_text)}</b>\n"
-        f"{availability}"
-        "📝 <b>Subtitles: English</b>\n"
-        "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n"
-        "<b>_____________________________</b>\n\n"
-        "⚡️<b>Available Now</b>\n"
-        "▶️<b>Watch It In VLC Player App</b>\n"
-        "👇<b>Get The F!les</b>"
-    )
 
 async def _send_poster_post(bot, chat_id, doc, text, markup):
     query = f"{doc.get('title', '')} {doc.get('year', '')}".strip()
@@ -199,28 +170,10 @@ async def _send_poster_post(bot, chat_id, doc, text, markup):
     )
 
 
-def _extract_episodes(*texts):
-    """Extract episode numbers from S01E01 / S01EP01 / Episode 1 filenames."""
-    episodes = set()
-    pattern = re.compile(
-        r"(?<![A-Z0-9])S\s*0*\d{1,2}\s*E(?:P|PISODE)?\s*0*(\d{1,3})(?:\s*[-–]\s*(?:S\s*0*\d{1,2}\s*E(?:P|PISODE)?\s*)?0*(\d{1,3}))?",
-        re.IGNORECASE,
-    )
-    for value in texts:
-        source = str(value or "")
-        for match in pattern.finditer(source):
-            first = int(match.group(1))
-            last = int(match.group(2) or first)
-            if 1 <= first <= last <= 999 and last - first <= 100:
-                episodes.update(str(number) for number in range(first, last + 1))
-        if not episodes:
-            for match in re.finditer(r"\bEP(?:ISODE)?\s*0*(\d{1,3})\b", source, re.IGNORECASE):
-                episodes.add(str(int(match.group(1))))
-    return sorted(episodes, key=int)
 
 
 async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id, filename="", caption=""):
-    """Post/update one movie card in each configured detected-language channel."""
+    """Post/update movie cards per language; post one combined card per series season."""
     if not isinstance(media_info, dict) or media_info.get("tag") not in {"#MOVIE", "#SERIES"}:
         logger.info("AUTOPOST_SKIPPED reason=unsupported_type source=%s:%s media_info=%r", source_chat_id, source_message_id, media_info)
         return
@@ -238,7 +191,6 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
     if not base_name:
         logger.info("AUTOPOST_SKIPPED reason=empty_title source=%s:%s", source_chat_id, source_message_id)
         return
-    logger.info("AUTOPOST_STARTED source=%s:%s title=%r languages=%s configured=%s", source_chat_id, source_message_id, base_name, languages, sorted(channels))
 
     qualities = [
         q.strip().lower()
@@ -247,8 +199,6 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
     ]
     year = str(media_info.get("year") or "").strip()
     title = base_name
-    # The index parser may already include the release year in base_name.
-    # Store/render it separately so the announcement never shows "Tourist 2025 2025".
     if year and re.fullmatch(r"(?:19|20)\d{2}", year):
         title = re.sub(
             rf"\s*[\(\[]?{re.escape(year)}[\)\]]?\s*$",
@@ -256,101 +206,187 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             title,
             flags=re.IGNORECASE,
         ).strip()
+
     collection = db.db[_COLLECTION]
     source_key = f"{source_chat_id}:{source_message_id}"
 
+    # Movies retain their existing one-card-per-language routing.
+    if content_type == "movie":
+        for language in languages:
+            chat_id = channels.get(language)
+            if not chat_id:
+                logger.info("AUTOPOST_SKIPPED reason=language_not_configured language=%s title=%r", language, base_name)
+                continue
+            lock_key = f"{language}:{base_name.casefold()}"
+            lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
+            async with lock:
+                doc_id = lock_key
+                doc = await collection.find_one({"_id": doc_id})
+                if doc and source_key in (doc.get("source_keys") or []):
+                    logger.info("AUTOPOST_SKIPPED reason=duplicate language=%s title=%r source=%s", language, base_name, source_key)
+                    continue
+                await collection.update_one(
+                    {"_id": doc_id},
+                    {
+                        "$setOnInsert": {
+                            "language": language, "chat_id": chat_id, "message_id": None,
+                            "content_type": "movie",
+                            "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                        },
+                        "$set": {"title": title, "year": year},
+                        "$addToSet": {"source_keys": source_key, "qualities": {"$each": qualities}},
+                    },
+                    upsert=True,
+                )
+                doc = await collection.find_one({"_id": doc_id})
+                markup = None
+                username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
+                if username:
+                    deep_link = f"https://t.me/{username}?start=getfile-{quote(base_name.replace(' ', '-'))}"
+                    markup = InlineKeyboardMarkup([[
+                        InlineKeyboardButton("Get Files", url=deep_link, style=ButtonStyle.PRIMARY)
+                    ]])
+                text = _post_text(doc)
+                message_id = doc.get("message_id")
+                if message_id:
+                    try:
+                        await bot.edit_message_caption(chat_id=chat_id, message_id=message_id,
+                            caption=text, reply_markup=markup, parse_mode=ParseMode.HTML)
+                        continue
+                    except MessageNotModified:
+                        continue
+                    except Exception:
+                        logger.info("AUTOPOST_EXISTING_MESSAGE_REPLACE_REQUIRED language=%s chat_id=%s message_id=%s title=%r",
+                            language, chat_id, message_id, base_name)
+                        try:
+                            await bot.delete_messages(chat_id, message_id)
+                        except Exception:
+                            logger.exception("AUTOPOST_EXISTING_MESSAGE_DELETE_FAILED language=%s chat_id=%s message_id=%s",
+                                language, chat_id, message_id)
+                try:
+                    sent = await _send_poster_post(bot, chat_id, doc, text, markup)
+                    await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
+                    logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r", language, chat_id, sent.id, base_name)
+                except FloodWait as exc:
+                    await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
+                    try:
+                        sent = await _send_poster_post(bot, chat_id, doc, text, markup)
+                        await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
+                        logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r retry=true", language, chat_id, sent.id, base_name)
+                    except Exception:
+                        logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r retry=true", language, chat_id, base_name)
+                except Exception:
+                    logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r", language, chat_id, base_name)
+        return
+
+    # Series: combine every detected language that routes to the same channel
+    # into one persistent season record and one Telegram post.
+    destinations = {}
     for language in languages:
         chat_id = channels.get(language)
         if not chat_id:
             logger.info("AUTOPOST_SKIPPED reason=language_not_configured language=%s title=%r", language, base_name)
             continue
+        destinations.setdefault(int(chat_id), set()).add(language)
+    if not destinations:
+        return
 
-        if content_type == "series":
-            lock_key = f"{language}:series:{base_name.casefold()}:s{season:02d}"
-        else:
-            lock_key = f"{language}:{base_name.casefold()}"
+    for chat_id, destination_languages in destinations.items():
+        lock_key = f"series:{chat_id}:{base_name.casefold()}:s{season:02d}"
         lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
         async with lock:
             doc_id = lock_key
-            doc = await collection.find_one({"_id": doc_id})
-            if doc and source_key in (doc.get("source_keys") or []):
-                logger.info("AUTOPOST_SKIPPED reason=duplicate language=%s title=%r source=%s", language, base_name, source_key)
-                continue
+            query = {"content_type": "series", "title": title, "season": season, "chat_id": chat_id}
+            legacy_docs = [item async for item in collection.find(query)]
+            canonical = next((item for item in legacy_docs if item.get("_id") == doc_id), None)
+            existing_docs = [item for item in legacy_docs if item.get("_id") != doc_id]
 
+            # Fold older per-language records into the new combined record.
+            # Keep one existing Telegram message and remove duplicate legacy posts.
+            merged_languages = set(destination_languages)
+            merged_sources = set()
+            merged_qualities = set(qualities)
+            merged_episodes = {str(ep) for ep in _extract_episodes(filename, caption)}
+            kept_message_id = (canonical or {}).get("message_id")
+            for old in legacy_docs:
+                merged_sources.update(old.get("source_keys") or [])
+                merged_qualities.update(old.get("qualities") or [])
+                merged_episodes.update(str(ep) for ep in (old.get("episodes") or []))
+                if old.get("language"):
+                    merged_languages.add(str(old["language"]).lower())
+                if not kept_message_id and old.get("message_id"):
+                    kept_message_id = old["message_id"]
+
+            merged_sources.add(source_key)
             await collection.update_one(
                 {"_id": doc_id},
                 {
                     "$setOnInsert": {
-                        "language": language,
                         "chat_id": chat_id,
-                        "message_id": None,
-                        "content_type": content_type,
-                        "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                        "content_type": "series", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
                     },
-                    "$set": {
-                        "title": title,
-                        "year": year,
-                        **({"season": season} if content_type == "series" else {}),
-                    },
+                    "$set": {"title": title, "year": year, "season": season, "message_id": kept_message_id},
                     "$addToSet": {
-                        "source_keys": source_key,
-                        "qualities": {"$each": qualities},
-                        **({"episodes": {"$each": _extract_episodes(filename, caption)}} if content_type == "series" else {}),
+                        "source_keys": {"$each": sorted(merged_sources)},
+                        "qualities": {"$each": sorted(merged_qualities)},
+                        "episodes": {"$each": sorted(merged_episodes, key=lambda value: int(value))},
+                        "languages": {"$each": sorted(merged_languages)},
                     },
                 },
                 upsert=True,
             )
             doc = await collection.find_one({"_id": doc_id})
+            # Remove old language-specific records and duplicate channel posts.
+            for old in existing_docs:
+                old_message_id = old.get("message_id")
+                if old_message_id and old_message_id != doc.get("message_id"):
+                    try:
+                        await bot.delete_messages(chat_id, int(old_message_id))
+                        logger.info("AUTOPOST_LEGACY_DUPLICATE_REMOVED chat_id=%s message_id=%s title=%r",
+                            chat_id, old_message_id, base_name)
+                    except Exception:
+                        logger.exception("AUTOPOST_LEGACY_DUPLICATE_REMOVE_FAILED chat_id=%s message_id=%s",
+                            chat_id, old_message_id)
+                await collection.delete_one({"_id": old["_id"]})
+
             markup = None
             username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
             if username:
-                link_title = f"{base_name} S{season:02d}" if content_type == "series" else base_name
+                link_title = f"{base_name} S{season:02d}"
                 deep_link = f"https://t.me/{username}?start=getfile-{quote(link_title.replace(' ', '-'))}"
                 markup = InlineKeyboardMarkup([[
-                    InlineKeyboardButton(
-                        "Get Files",
-                        url=deep_link,
-                        style=ButtonStyle.PRIMARY,
-                    )
+                    InlineKeyboardButton("Get Files", url=deep_link, style=ButtonStyle.PRIMARY)
                 ]])
-
-            message_id = doc.get("message_id")
             text = _post_text(doc)
+            message_id = doc.get("message_id")
             if message_id:
                 try:
-                    await bot.edit_message_caption(chat_id=chat_id, message_id=message_id,
+                    await bot.edit_message_caption(chat_id=chat_id, message_id=int(message_id),
                         caption=text, reply_markup=markup, parse_mode=ParseMode.HTML)
-                    continue
+                    logger.info("AUTOPOST_SERIES_CAPTION_UPDATED chat_id=%s message_id=%s title=%r season=%s languages=%s episodes=%s",
+                        chat_id, message_id, base_name, season, doc.get("languages"), doc.get("episodes"))
                 except MessageNotModified:
-                    continue
+                    pass
                 except Exception:
-                    logger.info(
-                        "AUTOPOST_EXISTING_MESSAGE_REPLACE_REQUIRED language=%s chat_id=%s message_id=%s title=%r",
-                        language, chat_id, message_id, base_name,
-                    )
-                    try:
-                        await bot.delete_messages(chat_id, message_id)
-                    except Exception:
-                        logger.exception(
-                            "AUTOPOST_EXISTING_MESSAGE_DELETE_FAILED language=%s chat_id=%s message_id=%s",
-                            language, chat_id, message_id,
-                        )
+                    # Never send a second post just because an edit failed.
+                    logger.exception("AUTOPOST_SERIES_CAPTION_EDIT_FAILED chat_id=%s message_id=%s title=%r season=%s",
+                        chat_id, message_id, base_name, season)
+                continue
 
             try:
                 sent = await _send_poster_post(bot, chat_id, doc, text, markup)
-                await collection.update_one({"_id": doc_id},
-                    {"$set": {"message_id": sent.id, "chat_id": chat_id}})
-                logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r", language, chat_id, sent.id, base_name)
+                await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
+                logger.info("AUTOPOST_SERIES_SENT chat_id=%s message_id=%s title=%r season=%s languages=%s episodes=%s",
+                    chat_id, sent.id, base_name, season, doc.get("languages"), doc.get("episodes"))
             except FloodWait as exc:
                 await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
                 try:
                     sent = await _send_poster_post(bot, chat_id, doc, text, markup)
-                    await collection.update_one(
-                        {"_id": doc_id},
-                        {"$set": {"message_id": sent.id, "chat_id": chat_id}},
-                    )
-                    logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r retry=true", language, chat_id, sent.id, base_name)
+                    await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
+                    logger.info("AUTOPOST_SERIES_SENT chat_id=%s message_id=%s title=%r season=%s retry=true",
+                        chat_id, sent.id, base_name, season)
                 except Exception:
-                    logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r retry=true", language, chat_id, base_name)
+                    logger.exception("AUTOPOST_SERIES_FAILED chat_id=%s title=%r season=%s retry=true", chat_id, base_name, season)
             except Exception:
-                logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r", language, chat_id, base_name)
+                logger.exception("AUTOPOST_SERIES_FAILED chat_id=%s title=%r season=%s", chat_id, base_name, season)
+
