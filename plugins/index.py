@@ -307,6 +307,7 @@ async def run_index_job(
                         source_message_id=message_id
                     )
                     if outcome[0]:
+                        logger.info("AUTOPOST_INDEX_SAVED chat_id=%s message_id=%s filename=%r", chat_id, message_id, payload.file_name)
                         try:
                             from plugins.notify_me import notify_matching_requests
                             await notify_matching_requests(bot_client, payload.file_name)
@@ -329,8 +330,9 @@ async def run_index_job(
                                     bot_client, media_info, chat_id, message_id,
                                     filename=payload.file_name, caption=payload.caption or "",
                                 )
+                                logger.info("AUTOPOST_PROCESSED chat_id=%s message_id=%s title=%r", chat_id, message_id, parsed.get("title"))
                         except Exception:
-                            logger.exception("Language auto-post processing failed during indexing")
+                            logger.exception("AUTOPOST_PROCESSING_ERROR chat_id=%s message_id=%s filename=%r", chat_id, message_id, payload.file_name)
                     return outcome
                 except Exception:
                     logger.exception("Failed indexing message %s", message_id)
