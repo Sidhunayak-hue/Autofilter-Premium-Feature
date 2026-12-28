@@ -97,21 +97,34 @@ def _get_languages(*texts):
 
 
 def _post_text(doc):
-    qualities = [q for q in _QUALITY_ORDER if q in set(doc.get('qualities') or [])]
-    quality_text = ' • '.join(qualities) if qualities else 'N/A'
-    title = html.escape(str(doc.get('title') or 'Movie'))
-    year = html.escape(str(doc.get('year') or ''))
-    language = html.escape(str(doc.get('language') or '').title())
+    qualities = [q for q in _QUALITY_ORDER if q in set(doc.get("qualities") or [])]
+    quality_text = " • ".join(qualities) if qualities else "N/A"
+    title = html.escape(str(doc.get("title") or "Movie"))
+    year = html.escape(str(doc.get("year") or ""))
+    language = html.escape(str(doc.get("language") or "").title())
+    is_series = doc.get("content_type") == "series"
+    if is_series:
+        season = int(doc.get("season") or 1)
+        episodes = sorted({int(ep) for ep in (doc.get("episodes") or []) if str(ep).isdigit()})
+        episode_text = ", ".join(f"E{ep:02d}" for ep in episodes[:20]) or "New episodes"
+        if len(episodes) > 20:
+            episode_text += f" +{len(episodes) - 20} more"
+        heading = f"📺 <b>{title} — Season {season:02d}</b>"
+        availability = f"🎞️ <b>Episodes: {html.escape(episode_text)}</b>\\n"
+    else:
+        heading = f"🎬 <b>{title}</b> <b>{year}</b>"
+        availability = ""
     return (
-        f'🎬 <b>{title}</b> <b>{year}</b>\n\n'
-        f'🔊 <b>Audio: {language}</b>\n'
-        f'🎞️ <b>Quality: {html.escape(quality_text)}</b>\n'
-        '📝 <b>Subtitles: English</b>\n'
-        '📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\n\n'
-        '<b>_____________________________</b>\n\n'
-        '⚡️<b>Available Now</b>\n'
-        '▶️<b>Watch It In VLC Player App</b>\n'
-        '👇<b>Get The F!les</b>'
+        f"{heading}\\n\\n"
+        f"🔊 <b>Audio: {language}</b>\\n"
+        f"🎞️ <b>Quality: {html.escape(quality_text)}</b>\\n"
+        f"{availability}"
+        "📝 <b>Subtitles: English</b>\\n"
+        "📤 <b>Uploaded By : @TrollerMawa_Ofcl</b>\\n\\n"
+        "<b>_____________________________</b>\\n\\n"
+        "⚡️<b>Available Now</b>\\n"
+        "▶️<b>Watch It In VLC Player App</b>\\n"
+        "👇<b>Get The F!les</b>"
     )
 
 async def _send_poster_post(bot, chat_id, doc, text, markup):
@@ -186,11 +199,33 @@ async def _send_poster_post(bot, chat_id, doc, text, markup):
     )
 
 
+def _extract_episodes(*texts):
+    """Extract episode numbers from S01E01 / S01EP01 / Episode 1 filenames."""
+    episodes = set()
+    pattern = re.compile(
+        r"(?<![A-Z0-9])S\\s*0*\\d{1,2}\\s*E(?:P|PISODE)?\\s*0*(\\d{1,3})(?:\\s*[-–]\\s*(?:S\\s*0*\\d{1,2}\\s*E(?:P|PISODE)?\\s*)?0*(\\d{1,3}))?",
+        re.IGNORECASE,
+    )
+    for value in texts:
+        source = str(value or "")
+        for match in pattern.finditer(source):
+            first = int(match.group(1))
+            last = int(match.group(2) or first)
+            if 1 <= first <= last <= 999 and last - first <= 100:
+                episodes.update(str(number) for number in range(first, last + 1))
+        if not episodes:
+            for match in re.finditer(r"\\bEP(?:ISODE)?\\s*0*(\\d{1,3})\\b", source, re.IGNORECASE):
+                episodes.add(str(int(match.group(1))))
+    return sorted(episodes, key=int)
+
+
 async def post_language_movie_update(bot, media_info, source_chat_id, source_message_id, filename="", caption=""):
     """Post/update one movie card in each configured detected-language channel."""
-    if not isinstance(media_info, dict) or media_info.get("tag") != "#MOVIE":
-        logger.info("AUTOPOST_SKIPPED reason=not_movie source=%s:%s media_info=%r", source_chat_id, source_message_id, media_info)
+    if not isinstance(media_info, dict) or media_info.get("tag") not in {"#MOVIE", "#SERIES"}:
+        logger.info("AUTOPOST_SKIPPED reason=unsupported_type source=%s:%s media_info=%r", source_chat_id, source_message_id, media_info)
         return
+    content_type = "series" if media_info.get("tag") == "#SERIES" else "movie"
+    season = int(media_info.get("season") or 1) if content_type == "series" else None
     channels = await _configured_channels()
     if not channels:
         logger.info("AUTOPOST_SKIPPED reason=no_channels_configured source=%s:%s", source_chat_id, source_message_id)
@@ -230,7 +265,10 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             logger.info("AUTOPOST_SKIPPED reason=language_not_configured language=%s title=%r", language, base_name)
             continue
 
-        lock_key = f"{language}:{base_name.casefold()}"
+        if content_type == "series":
+            lock_key = f"{language}:series:{base_name.casefold()}:s{season:02d}"
+        else:
+            lock_key = f"{language}:{base_name.casefold()}"
         lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
         async with lock:
             doc_id = lock_key
@@ -246,15 +284,18 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                         "language": language,
                         "chat_id": chat_id,
                         "message_id": None,
+                        "content_type": content_type,
                         "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
                     },
                     "$set": {
                         "title": title,
                         "year": year,
+                        **({"season": season} if content_type == "series" else {}),
                     },
                     "$addToSet": {
                         "source_keys": source_key,
                         "qualities": {"$each": qualities},
+                        **({"episodes": {"$each": _extract_episodes(filename, caption)}} if content_type == "series" else {}),
                     },
                 },
                 upsert=True,
@@ -263,7 +304,8 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             markup = None
             username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
             if username:
-                deep_link = f"https://t.me/{username}?start=getfile-{quote(base_name.replace(' ', '-'))}"
+                link_title = f"{base_name} S{season:02d}" if content_type == "series" else base_name
+                deep_link = f"https://t.me/{username}?start=getfile-{quote(link_title.replace(' ', '-'))}"
                 markup = InlineKeyboardMarkup([[
                     InlineKeyboardButton(
                         "Get Files",
