@@ -155,17 +155,20 @@ def matches_requested_title_year(
     query_year: str,
     file_title: str,
     file_year: str,
+    *,
+    allow_missing_file_year: bool = False,
 ) -> bool:
-    """A year-qualified title must match the exact parsed title identity."""
+    """Match a year-qualified title, optionally tolerating unlabelled series episodes."""
     query_title = re.sub(r"\s+", " ", str(query_title or "").casefold()).strip()
     file_title = re.sub(r"\s+", " ", str(file_title or "").casefold()).strip()
     query_year = str(query_year or "").strip()
     file_year = str(file_year or "").strip()
     if query_year:
-        # A requested release year must be verified from the indexed file.
-        # Missing filename years are ambiguous (e.g. multiple Joker releases),
-        # so never treat an unlabelled file as a confirmed year match.
-        if not file_year or file_year != query_year:
+        # Explicit conflicting years are always rejected. Missing years remain
+        # ambiguous for movies, but are normal for episodes in a selected series.
+        if file_year and file_year != query_year:
+            return False
+        if not file_year and not allow_missing_file_year:
             return False
         # Indexed filenames may prefix a canonical title with a short label
         # (e.g. "Batman the Dark Knight"), append a subtitle, or include a
