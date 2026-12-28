@@ -427,6 +427,15 @@ def _word_regex_piece(word: str) -> str:
             rf"(?![0-9])[a-z]*"
         )
 
+    if re.fullmatch(r"s0*\d{1,2}", word):
+        # A season token also matches compact episode markers, but not another season.
+        season = int(word[1:])
+        return (
+            rf"(?<![a-z0-9])"
+            rf"s0*{season}(?:e(?:p)?0*\d{{1,3}})?"
+            rf"(?![a-z0-9])"
+        )
+
     if len(word) <= 3:
         # Short words must end at a real token boundary. Prefix matching
         # "Hi" against "Hindi" or other metadata creates unrelated results.
