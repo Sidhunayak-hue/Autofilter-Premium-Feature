@@ -692,9 +692,23 @@ def build_autopost_caption(
     qualities=None,
 ) -> str:
     # Group autoposts show only the title and release year; full details stay in PM.
-    clean_title = _esc((title or "Unknown").strip())
+    clean_title_raw = (title or "Unknown").strip()
+    if is_series:
+        # "Combined" describes the package, not the series title. Also
+        # discard a season token accidentally captured as part of the title.
+        clean_title_raw = re.sub(
+            r"\s+(?:S\s*0*\d{1,2}|Season\s*0*\d{1,2})"
+            r"(?:\s+Combined)?\s*$",
+            "",
+            clean_title_raw,
+            flags=re.IGNORECASE,
+        ).strip()
+    clean_title = _esc(clean_title_raw or "Unknown")
     clean_year = _esc((year or "").strip())
+    clean_season = (season or "").strip().upper()
     title_line = f"{clean_title} {clean_year}".strip()
+    if is_series and clean_season:
+        title_line = f"{title_line} {clean_season}".strip()
     # Add explicit line breaks so long titles do not appear clipped in group cards.
     title_lines = textwrap.wrap(title_line, width=30, break_long_words=False, break_on_hyphens=False)
     wrapped_title = "\n".join(title_lines) if title_lines else "Unknown"
