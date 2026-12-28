@@ -112,6 +112,22 @@ class CatalogueEntryIdentityTests(unittest.TestCase):
             )
         )
 
+    def test_series_picker_matches_title_when_catalogue_title_includes_year(self):
+        self.assertTrue(
+            matches_catalogue_entry_identity(
+                "dark 2017", "2017", "dark", "",
+                allow_missing_file_year=True,
+            )
+        )
+
+    def test_series_picker_matches_title_and_year_when_file_has_year(self):
+        self.assertTrue(
+            matches_catalogue_entry_identity(
+                "dark 2017", "2017", "dark", "2017",
+                allow_missing_file_year=True,
+            )
+        )
+
     def test_series_picker_still_rejects_conflicting_episode_year(self):
         self.assertFalse(
             matches_catalogue_entry_identity(
