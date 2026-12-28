@@ -317,13 +317,6 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 if not kept_message_id and old.get("message_id"):
                     kept_message_id = old["message_id"]
 
-            if source_key in merged_sources:
-                logger.info("AUTOPOST_SKIPPED reason=duplicate_series chat_id=%s title=%r season=%s source=%s",
-                    chat_id, base_name, season, source_key)
-                # Still continue legacy cleanup / language merge below when needed.
-                if canonical and set(canonical.get("languages") or []) >= merged_languages:
-                    continue
-
             merged_sources.add(source_key)
             await collection.update_one(
                 {"_id": doc_id},
