@@ -329,10 +329,10 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 {"_id": doc_id},
                 {
                     "$setOnInsert": {
-                        "chat_id": chat_id, "message_id": kept_message_id,
+                        "chat_id": chat_id,
                         "content_type": "series", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
                     },
-                    "\u0024set": {"title": title, "year": year, "season": season},
+                    "$set": {"title": title, "year": year, "season": season, "message_id": kept_message_id},
                     "$addToSet": {
                         "source_keys": {"$each": sorted(merged_sources)},
                         "qualities": {"$each": sorted(merged_qualities)},
