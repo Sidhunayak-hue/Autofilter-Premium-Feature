@@ -118,12 +118,12 @@ def matches_catalogue_entry_identity(
     When an entry is year-qualified, a file with a missing or different year
     must not leak into the selected result set.
     """
-    normalized_entry_title = re.sub(
-        r"\\s+", " ", str(entry_title or "").casefold()
-    ).strip()
-    normalized_file_title = re.sub(
-        r"\\s+", " ", str(file_title or "").casefold()
-    ).strip()
+    normalized_entry_title = " ".join(
+        str(entry_title or "").casefold().split()
+    )
+    normalized_file_title = " ".join(
+        str(file_title or "").casefold().split()
+    )
     normalized_entry_year = str(entry_year or "").strip()
     normalized_file_year = str(file_year or "").strip()
 
