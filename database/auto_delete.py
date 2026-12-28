@@ -15,8 +15,12 @@ async def run_auto_delete_worker(client):
     while True:
         try:
             now = datetime.utcnow()
+            stale_claim = now - timedelta(seconds=60)
             job = await collection.find_one_and_update(
-                {"status": "pending", "due_at": {"$lte": now}},
+                {"$or": [
+                    {"status": "pending", "due_at": {"$lte": now}},
+                    {"status": "processing", "claimed_at": {"$lte": stale_claim}},
+                ]},
                 {"$set": {"status": "processing", "claimed_at": now},
                  "$inc": {"attempts": 1}},
                 sort=[("due_at", 1)],
