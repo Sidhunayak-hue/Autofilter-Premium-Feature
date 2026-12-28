@@ -136,7 +136,7 @@ def matches_catalogue_entry_identity(
     # identity only on the series/missing-year-tolerant path.
     if allow_missing_file_year and normalized_entry_year:
         normalized_entry_title = re.sub(
-            rf"\\s+{re.escape(normalized_entry_year)}$", "",
+            rf"\s+{re.escape(normalized_entry_year)}$", "",
             normalized_entry_title,
         ).strip()
 
