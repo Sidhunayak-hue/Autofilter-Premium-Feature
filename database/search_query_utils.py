@@ -130,6 +130,16 @@ def matches_catalogue_entry_identity(
     normalized_entry_year = str(entry_year or "").strip()
     normalized_file_year = str(file_year or "").strip()
 
+    # Series catalogue titles may include the release year ("Dark 2017"),
+    # while episode filenames commonly contain only the show title ("Dark").
+    # The year is checked independently below, so remove it from the title
+    # identity only on the series/missing-year-tolerant path.
+    if allow_missing_file_year and normalized_entry_year:
+        normalized_entry_title = re.sub(
+            rf"\\s+{re.escape(normalized_entry_year)}$", "",
+            normalized_entry_title,
+        ).strip()
+
     if normalized_entry_title and normalized_file_title != normalized_entry_title:
         return False
     if normalized_entry_year:
