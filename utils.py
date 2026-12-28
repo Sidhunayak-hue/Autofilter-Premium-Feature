@@ -111,7 +111,7 @@ async def is_subscribed(bot, user_id, fsub_channels):
                     title = chat.title
                 else:
                     title = "TrollerMawa Official"
-                return InlineKeyboardButton(f"📢 Join {title}", url=link)
+                return InlineKeyboardButton("📌 Join Updates Channel 📌", url=link)
             except Exception as e:
                 logger.exception("Could not create force-sub join link for %s", channel_id)
                 raise RuntimeError(
