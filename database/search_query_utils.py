@@ -107,6 +107,33 @@ def extract_requested_season(value: str) -> int | None:
     return None
 
 
+def matches_catalogue_entry_identity(
+    entry_title: str,
+    entry_year: str | int | None,
+    file_title: str,
+    file_year: str | int | None,
+) -> bool:
+    """Match picker entries using the same strict title/year identity as deep links.
+
+    When an entry is year-qualified, a file with a missing or different year
+    must not leak into the selected result set.
+    """
+    normalized_entry_title = re.sub(
+        r"\\s+", " ", str(entry_title or "").casefold()
+    ).strip()
+    normalized_file_title = re.sub(
+        r"\\s+", " ", str(file_title or "").casefold()
+    ).strip()
+    normalized_entry_year = str(entry_year or "").strip()
+    normalized_file_year = str(file_year or "").strip()
+
+    if normalized_entry_title and normalized_file_title != normalized_entry_title:
+        return False
+    if normalized_entry_year and normalized_file_year != normalized_entry_year:
+        return False
+    return True
+
+
 def matches_requested_title_year(
     query_title: str,
     query_year: str,
