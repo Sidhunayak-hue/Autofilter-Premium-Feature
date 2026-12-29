@@ -57,8 +57,14 @@ def _matches_requested_title_year(
         return bool(ignore_conflicting_file_year)
     if query_year and not file_year and not allow_missing_file_year:
         return False
-    return str(query_title).casefold() == str(file_title).casefold() or (
-        str(query_title).casefold() in str(file_title).casefold().split()
+    query_text = str(query_title).casefold()
+    file_text = str(file_title).casefold()
+    compact_query = re.sub(r"[^a-z0-9]", "", query_text)
+    compact_file = re.sub(r"[^a-z0-9]", "", file_text)
+    return (
+        query_text == file_text
+        or compact_query == compact_file
+        or query_text in file_text.split()
     )
 
 
