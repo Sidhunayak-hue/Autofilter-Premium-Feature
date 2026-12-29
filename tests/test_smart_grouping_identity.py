@@ -19,6 +19,11 @@ def _load_active_functions():
     namespace = {
         "re": re,
         "difflib": difflib,
+        "compact_title_key": lambda value: re.sub(
+            r"[^a-z0-9]", "", re.sub(
+                r"[^a-z0-9]+", " ", str(value or "").casefold()
+            )
+        ),
         "parse_file_entry": lambda file: file.info,
         "_extract_file_season": lambda file: file.info.get("season"),
         "simplify_search_query": lambda value: re.sub(
@@ -83,6 +88,16 @@ class SmartGroupingIdentityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.active = _load_active_functions()
+
+    def test_joined_series_title_matches_split_search_and_keeps_season(self):
+        files = [
+            _file("VisionQuest", season=1),
+            _file("VisionQuest", season=2),
+        ]
+        entries = self.active["build_search_entries"]("Vision Quest", files)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual({entry["type"] for entry in entries}, {"series"})
+        self.assertEqual({entry["season"] for entry in entries}, {1, 2})
 
     def test_movie_and_series_same_title_and_year_stay_separate(self):
         files = [
