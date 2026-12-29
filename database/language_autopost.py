@@ -282,6 +282,12 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                                 old_chat, old_message)
                 await collection.delete_one({"_id": old_doc["_id"]})
 
+            # Persist migrated Telegram message IDs before attempting edits so
+            # a restart cannot lose the references to existing announcements.
+            await collection.update_one(
+                {"_id": doc_id},
+                {"$set": {"message_ids": message_ids}},
+            )
             destination_ids = sorted({int(value) for value in channels.values()})
             username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
             markup = None
