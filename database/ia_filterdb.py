@@ -285,10 +285,11 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
                 )
 
                 if exists:
-                    await Media.collection.update_one(
-                        {"_id": file_id},
-                        {"$set": metadata_update}
-                    )
+                    if metadata_update:
+                        await Media.collection.update_one(
+                            {"_id": file_id},
+                            {"$set": metadata_update}
+                        )
                     logger.info(
                         f"[SKIP] '{file_name}' already in Primary DB; caption/search metadata refreshed."
                     )
@@ -299,10 +300,11 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
                     limit=1
                 )
                 if secondary_exists:
-                    await Media2.collection.update_one(
-                        {"_id": file_id},
-                        {"$set": metadata_update}
-                    )
+                    if metadata_update:
+                        await Media2.collection.update_one(
+                            {"_id": file_id},
+                            {"$set": metadata_update}
+                        )
                     logger.info(
                         f"[SKIP] '{file_name}' already in Secondary DB; caption/search metadata refreshed."
                     )
@@ -335,10 +337,11 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
             await record.commit()
         except DuplicateKeyError:
             try:
-                duplicate_update = {"$set": metadata_update}
-                await Media.collection.update_one({"_id": file_id}, duplicate_update)
-                if MULTIPLE_DB:
-                    await Media2.collection.update_one({"_id": file_id}, duplicate_update)
+                if metadata_update:
+                    duplicate_update = {"$set": metadata_update}
+                    await Media.collection.update_one({"_id": file_id}, duplicate_update)
+                    if MULTIPLE_DB:
+                        await Media2.collection.update_one({"_id": file_id}, duplicate_update)
             except Exception:
                 logger.exception("Failed refreshing caption/search metadata for duplicate file.")
             logger.info(
