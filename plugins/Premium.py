@@ -1636,28 +1636,70 @@ async def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(buttons)
 
 
-async def send_no_files_log(client, message, query_text: str):
-    log_chat = globals().get("LOG_CHANNEL") or globals().get("BIN_CHANNEL")
-    if not log_chat:
-        return
-    try:
-        user_id = message.from_user.id if message.from_user else 0
-        user_name = message.from_user.first_name if message.from_user else "Unknown"
-        safe_query = (query_text or message.text or "").strip()
-        text = (
-            f"#No Files Found for this request,\n\n"
-            f"id : {user_id}\n"
-            f"Name : {html.escape(user_name)}\n\n"
-            f"Message : <code>{html.escape(safe_query)}</code>\n\n"
-            f"ignore if spelling is wrong"
+async def send_search_issue_log(
+    client,
+    message,
+    query_text: str,
+    issue_type: str,
+    corrected_query: str | None = None,
+):
+    """Send failed requests and spelling corrections to the configured admin log channel."""
+    log_chat = globals().get("LOG_CHANNEL")
+    if not log_chat or int(log_chat) == -100:
+        logger.error(
+            "SEARCH_ISSUE_LOG_UNAVAILABLE: LOG_CHANNEL is not configured; type=%s query=%r",
+            issue_type, query_text,
         )
+        return False
+
+    try:
+        user = getattr(message, "from_user", None)
+        chat = getattr(message, "chat", None)
+        user_id = getattr(user, "id", 0) if user else 0
+        user_name = getattr(user, "first_name", None) or "Unknown"
+        username = getattr(user, "username", None) if user else None
+        safe_query = (query_text or getattr(message, "text", "") or "").strip()
+        lines = [
+            f"#SEARCH_{html.escape(str(issue_type).upper())}",
+            "",
+            f"ID : <code>{user_id}</code>",
+            f"Name : {html.escape(str(user_name))}",
+        ]
+        if username:
+            lines.append(f"Username : @{html.escape(str(username))}")
+        if chat:
+            lines.extend([
+                f"Chat : {html.escape(str(getattr(chat, 'title', None) or getattr(chat, 'id', 'Unknown')))}",
+                f"Chat ID : <code>{getattr(chat, 'id', 0)}</code>",
+            ])
+        lines.extend(["", f"Original request : <code>{html.escape(safe_query)}</code>"])
+        if corrected_query:
+            lines.append(
+                f"Corrected title : <code>{html.escape(str(corrected_query).strip())}</code>"
+            )
         await client.send_message(
             chat_id=int(log_chat),
-            text=text,
+            text="\\n".join(lines),
             parse_mode=enums.ParseMode.HTML,
         )
-    except Exception as e:
-        logger.exception("Failed to send no-files log: %s", e)
+        logger.info(
+            "SEARCH_ISSUE_LOG_SENT type=%s user_id=%s query=%r corrected=%r",
+            issue_type, user_id, safe_query, corrected_query,
+        )
+        return True
+    except Exception:
+        logger.exception(
+            "SEARCH_ISSUE_LOG_FAILED type=%s query=%r",
+            issue_type, query_text,
+        )
+        return False
+
+
+async def send_no_files_log(client, message, query_text: str):
+    """Compatibility wrapper for existing no-result call sites."""
+    return await send_search_issue_log(
+        client, message, query_text, issue_type="NO_RESULTS"
+    )
 
 
 def extract_season_episode(file) -> tuple[int, int] | None:
@@ -5010,6 +5052,11 @@ async def auto_filter(
                                 "SMART_SEARCH_VERIFIED_ALIAS query=%r canonical=%r",
                                 correction_query, canonical_title,
                             )
+                            await send_search_issue_log(
+                                client, message, correction_query,
+                                issue_type="SPELLING_CORRECTED",
+                                corrected_query=canonical_title,
+                            )
 
                     # Reject impossible far-future release years before the title-only DB
                     # query can return older files with the same words. Keep a small
@@ -5259,6 +5306,11 @@ async def auto_filter(
                                             correction_query, corrected_title,
                                             len(files), total_results,
                                         )
+                                        await send_search_issue_log(
+                                            client, message, correction_query,
+                                            issue_type="SPELLING_CORRECTED",
+                                            corrected_query=corrected_title,
+                                        )
 
                         if not files:
                             if poster_task and not poster_task.done():
@@ -5298,6 +5350,11 @@ async def auto_filter(
                                             callback_data=f"spellorig#{token}",
                                         )],
                                     ])
+                                    await send_search_issue_log(
+                                        client, message, search,
+                                        issue_type="SPELLING_SUGGESTION",
+                                        corrected_query=corrected,
+                                    )
                                     suggestion = await message.reply_text(
                                         f"🔎 <b>Did you mean:</b> <code>{_esc(corrected)}</code>?",
                                         reply_markup=suggestion_markup,
