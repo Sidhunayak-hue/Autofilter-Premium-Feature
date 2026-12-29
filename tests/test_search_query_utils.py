@@ -88,6 +88,25 @@ class RequestedSeasonParsingTests(unittest.TestCase):
     def test_plain_trailing_season_number_survives_slug_normalization(self):
         self.assertEqual(extract_requested_season("/start getfile-Vadhandhi-2"), 2)
 
+    def test_numbered_movie_chapter_is_not_a_season(self):
+        self.assertIsNone(extract_requested_season("Lokah Chapter 1"))
+        self.assertIsNone(extract_requested_season("Lokah-Chapter-1"))
+
+    def test_numbered_parts_volumes_books_and_episodes_are_not_seasons(self):
+        for query in (
+            "Movie Part 2",
+            "Saga Volume 3",
+            "Novel Book 1",
+            "Series Episode 4",
+            "Special EP 2",
+        ):
+            with self.subTest(query=query):
+                self.assertIsNone(extract_requested_season(query))
+
+    def test_explicit_season_marker_still_wins_after_numbered_word(self):
+        self.assertEqual(extract_requested_season("Lokah Chapter 1 Season 2"), 2)
+        self.assertEqual(extract_requested_season("Dark S02"), 2)
+
     def test_release_year_is_not_a_season(self):
         self.assertIsNone(extract_requested_season("Call 2020"))
 
