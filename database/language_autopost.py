@@ -299,9 +299,21 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                     InlineKeyboardButton("Get Files", url=deep_link, style=ButtonStyle.PRIMARY)
                 ]])
 
-            # Multiple language keys may point to the same Telegram channel.
-            # De-duplicate destinations before any send/edit operation.
-            destination_chat_ids = sorted({int(chat_id) for chat_id in channels.values()})
+            # Route only to channels for languages that actually exist for
+            # this movie. A Hindi-only upload must never create a Telugu-channel
+            # post. Keep the full all_languages list in the caption for every
+            # matching destination, and de-duplicate chat IDs when multiple
+            # configured language keys point to the same Telegram channel.
+            normalized_languages = {
+                _LANGUAGE_ALIASES.get(str(language).strip().lower(), str(language).strip().lower())
+                for language in all_languages
+                if str(language).strip()
+            }
+            destination_chat_ids = sorted({
+                int(chat_id)
+                for language, chat_id in channels.items()
+                if _LANGUAGE_ALIASES.get(str(language).strip().lower()) in normalized_languages
+            })
             for chat_id in destination_chat_ids:
                 doc_id = f"movie:{chat_id}:{title.casefold()}:{year}"
                 legacy_docs = [
