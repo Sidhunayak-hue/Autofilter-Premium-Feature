@@ -2830,6 +2830,8 @@ async def run_trending_search(client, query):
             return await query.answer("This search is unavailable.", show_alert=True)
         await query.answer("Searching…")
         search_message = await query.message.reply_text(search_text)
+        # A trending-button click launches a fresh search event.
+        await record_trending_search(search_text)
         await auto_filter(client, search_message)
     except Exception as e:
         logger.exception("Trending search callback failed: %s", e)
