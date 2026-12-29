@@ -16,7 +16,7 @@ class ChecksubCallbackSchemaTests(unittest.TestCase):
             if not isinstance(node, ast.If):
                 continue
             test = ast.unparse(node.test)
-            if 'query.data.startswith("checksub")' in test:
+            if "query.data.startswith" in test and "checksub" in test:
                 matches.append(node)
 
         self.assertEqual(len(matches), 1, "Expected one active checksub callback branch")
