@@ -229,6 +229,40 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 all_sources.update(item.get("source_keys") or [])
                 all_qualities.update(item.get("qualities") or [])
 
+            # The main movie_updates collection is the authoritative inventory
+            # of all files already indexed for this movie. Include its file
+            # language metadata so every language destination gets the same
+            # complete language list, even when some files predate this
+            # language-autopost record or arrived through another route.
+            try:
+                movie_inventory = await db.movie_updates.find_one({"_id": base_name})
+                if movie_inventory:
+                    for file_info in movie_inventory.get("files") or []:
+                        all_languages.update(
+                            _get_languages(
+                                file_info.get("filename", ""),
+                                file_info.get("language", ""),
+                            )
+                        )
+                        raw_language = str(file_info.get("language") or "")
+                        if raw_language and raw_language.strip().lower() not in {"n/a", "na", "unknown"}:
+                            all_languages.update(
+                                value.strip().lower()
+                                for value in re.split(r"[,|/]+", raw_language)
+                                if value.strip()
+                            )
+                        raw_quality = str(file_info.get("quality") or "")
+                        all_qualities.update(
+                            value.strip().lower()
+                            for value in raw_quality.split(",")
+                            if value.strip().lower() in _QUALITY_ORDER
+                        )
+            except Exception:
+                logger.exception(
+                    "AUTOPOST_MOVIE_INVENTORY_LOOKUP_FAILED title=%r; using language-autopost records",
+                    base_name,
+                )
+
             inventory_id = f"movie-languages:{title.casefold()}:{year}"
             await collection.update_one(
                 {"_id": inventory_id},
