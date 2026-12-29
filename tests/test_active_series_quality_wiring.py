@@ -47,7 +47,7 @@ class ActiveSeriesQualityWiringTests(unittest.TestCase):
             ROOT / "plugins" / "Premium.py", "build_search_entries"
         )
         self.assertIn("compact_title_key(q) == compact_title_key(norm_title)", helper)
-        self.assertIn("compact_title_key(single_entry_title) == compact_title_key(query_norm)", helper)
+        self.assertIn("compact_title_key(norm_title) == compact_title_key(q)", helper)
 
     def test_active_premium_fuzzy_fallback_accepts_exact_compact_title_identity(self):
         helper = _function_source(
