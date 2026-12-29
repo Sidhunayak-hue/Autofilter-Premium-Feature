@@ -1016,13 +1016,13 @@ def parse_file_entry(file) -> dict:
     # the title with unrelated caption text.
     if not season and clean_caption and head:
         caption_raw = re.sub(
-            r"\\.(mkv|mp4|avi|mov|webm)$", "", clean_caption,
+            r"\.(mkv|mp4|avi|mov|webm)$", "", clean_caption,
             flags=re.IGNORECASE,
         )
-        caption_raw = re.sub(r"\\(((?:19|20)\\d{2})\\)", r" \\1 ", caption_raw)
-        caption_raw = re.sub(r"[._\\-]+", " ", caption_raw)
+        caption_raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", caption_raw)
+        caption_raw = re.sub(r"[._\-]+", " ", caption_raw)
         caption_normalized = _RIP_COMPOUND_RE.sub(
-            lambda m: re.sub(r"[\\s._-]+", "", m.group(0)).lower(),
+            lambda m: re.sub(r"[\s._-]+", "", m.group(0)).lower(),
             caption_raw,
         )
         caption_cut = cut_pattern.search(caption_normalized)
