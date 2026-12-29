@@ -38,6 +38,32 @@ class IndexedSearchTokenTests(unittest.TestCase):
         self.assertEqual(build_search_tokens(None, ""), [])
 
 
+class CompactTitleIdentityTests(unittest.TestCase):
+    def test_split_query_matches_joined_indexed_title(self):
+        from database.search_query_utils import compact_title_key
+
+        self.assertEqual(
+            compact_title_key("Vision Quest"),
+            compact_title_key("VisionQuest"),
+        )
+
+    def test_joined_query_matches_split_indexed_title(self):
+        from database.search_query_utils import compact_title_key
+
+        self.assertEqual(
+            compact_title_key("HarryPotter"),
+            compact_title_key("Harry Potter"),
+        )
+
+    def test_compact_title_identity_does_not_ignore_real_title_suffix(self):
+        from database.search_query_utils import compact_title_key
+
+        self.assertNotEqual(
+            compact_title_key("Vision Quest"),
+            compact_title_key("Vision Quest 2"),
+        )
+
+
 class SearchPunctuationNormalizationTests(unittest.TestCase):
     def test_straight_apostrophe_matches_indexed_separator(self):
         self.assertEqual(normalize_search_punctuation("Harry Potter and the Philosopher's Stone 2001"), "harry potter and the philosopher s stone 2001")
