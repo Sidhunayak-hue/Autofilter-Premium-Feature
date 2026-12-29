@@ -31,6 +31,12 @@ def build_search_tokens(*values: str | None) -> list[str]:
             tokens.add(f"s{int(marker):02d}")
     return sorted(token for token in tokens if token)
 
+def compact_title_key(value: str) -> str:
+    """Return a punctuation/whitespace-insensitive key for title identity."""
+    normalized = normalize_search_punctuation(str(value or ""))
+    return re.sub(r"[^a-z0-9]", "", normalized)
+
+
 def extract_requested_release_year(query: str) -> str | None:
     """Extract one explicit four-digit release year from a search query."""
     match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(query or ""))
