@@ -1,0 +1,55 @@
+"""Regression tests for caption-aware movie and series search metadata."""
+
+from database.search_query_utils import (
+    build_search_tokens,
+    matches_requested_title_year,
+)
+
+
+def test_caption_tokens_include_title_and_release_year():
+    tokens = build_search_tokens(
+        "The Hunger Games Sunrise on the Reaping 720p",
+        "The Hunger Games: Sunrise on the Reaping (2026)",
+    )
+
+    assert {"hunger", "games", "sunrise", "reaping", "2026"} <= set(tokens)
+
+
+def test_movie_can_match_exact_title_when_file_year_is_missing():
+    assert matches_requested_title_year(
+        "the hunger games sunrise on the reaping",
+        "2026",
+        "the hunger games sunrise on the reaping",
+        "",
+        allow_missing_file_year=True,
+    )
+
+
+def test_explicit_conflicting_year_is_rejected_for_movie():
+    assert not matches_requested_title_year(
+        "the hunger games sunrise on the reaping",
+        "2026",
+        "the hunger games sunrise on the reaping",
+        "2025",
+        allow_missing_file_year=True,
+    )
+
+
+def test_series_can_match_episode_title_when_file_year_is_missing():
+    assert matches_requested_title_year(
+        "dark",
+        "2017",
+        "dark",
+        "",
+        allow_missing_file_year=True,
+    )
+
+
+def test_explicit_conflicting_series_year_is_rejected():
+    assert not matches_requested_title_year(
+        "dark",
+        "2017",
+        "dark",
+        "2020",
+        allow_missing_file_year=True,
+    )

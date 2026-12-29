@@ -141,13 +141,14 @@ class Media2(Document):
     file_type = fields.StrField(allow_none=True)
     mime_type = fields.StrField(allow_none=True)
     caption = fields.StrField(allow_none=True)
+    search_tokens = fields.ListField(fields.StrField(), allow_none=True)
 
     # ThunderF2L source information
     source_chat_id = fields.IntField(allow_none=True)
     source_message_id = fields.IntField(allow_none=True)
 
     class Meta:
-        indexes = ("$file_name",)
+        indexes = ("$file_name", "search_tokens")
         collection_name = COLLECTION_NAME
 
 
@@ -251,6 +252,28 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
         )
 
         file_name = re.sub(r"\s+", " ", file_name).strip()
+        caption = None
+        if media.caption and INDEX_CAPTION:
+            try:
+                caption = media.caption.html
+            except Exception:
+                caption = str(media.caption)
+
+        indexed_tokens = build_search_tokens(file_name, caption)
+        # Do not erase previously stored caption tokens when Telegram sends
+        # a duplicate media item without a caption (or caption indexing is off).
+        metadata_update = {}
+        if caption is not None:
+            metadata_update.update({
+                "caption": caption,
+                "search_tokens": indexed_tokens,
+            })
+        if source_chat_id is not None and source_message_id is not None:
+            metadata_update.update({
+                "source_chat_id": int(source_chat_id),
+                "source_message_id": int(source_message_id),
+            })
+
         save_media = Media
         target_db = "Primary"
 
@@ -262,16 +285,28 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
                 )
 
                 if exists:
-                    if source_chat_id is not None and source_message_id is not None:
+                    if metadata_update:
                         await Media.collection.update_one(
                             {"_id": file_id},
-                            {"$set": {
-                                "source_chat_id": int(source_chat_id),
-                                "source_message_id": int(source_message_id)
-                            }}
+                            {"$set": metadata_update}
                         )
                     logger.info(
-                        f"[SKIP] '{file_name}' already in Primary DB; source reference refreshed."
+                        f"[SKIP] '{file_name}' already in Primary DB; caption/search metadata refreshed."
+                    )
+                    return False, 0
+
+                secondary_exists = await Media2.count_documents(
+                    {"file_id": file_id},
+                    limit=1
+                )
+                if secondary_exists:
+                    if metadata_update:
+                        await Media2.collection.update_one(
+                            {"_id": file_id},
+                            {"$set": metadata_update}
+                        )
+                    logger.info(
+                        f"[SKIP] '{file_name}' already in Secondary DB; caption/search metadata refreshed."
                     )
                     return False, 0
 
@@ -285,13 +320,6 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
             except Exception:
                 logger.exception("Multiple DB check failed.")
 
-        caption = None
-        if media.caption and INDEX_CAPTION:
-            try:
-                caption = media.caption.html
-            except Exception:
-                caption = str(media.caption)
-
         record = save_media(
             file_id=file_id,
             file_ref=file_ref,
@@ -300,7 +328,7 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
             file_type=media.file_type,
             mime_type=media.mime_type,
             caption=caption,
-            search_tokens=build_search_tokens(file_name, caption),
+            search_tokens=indexed_tokens,
             source_chat_id=source_chat_id,
             source_message_id=source_message_id
         )
@@ -308,20 +336,17 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
         try:
             await record.commit()
         except DuplicateKeyError:
-            if source_chat_id is not None and source_message_id is not None:
-                source_update = {
-                    "$set": {
-                        "source_chat_id": int(source_chat_id),
-                        "source_message_id": int(source_message_id)
-                    }
-                }
-                try:
-                    await Media.collection.update_one({"_id": file_id}, source_update)
+            try:
+                if metadata_update:
+                    duplicate_update = {"$set": metadata_update}
+                    await Media.collection.update_one({"_id": file_id}, duplicate_update)
                     if MULTIPLE_DB:
-                        await Media2.collection.update_one({"_id": file_id}, source_update)
-                except Exception:
-                    logger.exception("Failed refreshing source reference for duplicate file.")
-            logger.info(f"[SKIP] Duplicate file: '{file_name}'; source reference refreshed when matched.")
+                        await Media2.collection.update_one({"_id": file_id}, duplicate_update)
+            except Exception:
+                logger.exception("Failed refreshing caption/search metadata for duplicate file.")
+            logger.info(
+                f"[SKIP] Duplicate file: '{file_name}'; caption/search metadata refreshed when matched."
+            )
             return False, 0
         except Exception:
             logger.exception(f"[ERROR] Failed saving '{file_name}'.")
