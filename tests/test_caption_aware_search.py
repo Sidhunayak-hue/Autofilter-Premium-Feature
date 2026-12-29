@@ -156,3 +156,38 @@ def test_catalogue_movie_identity_still_rejects_conflicting_year():
         "dark", "2017", "dark", "2020",
         allow_missing_file_year=True,
     )
+
+
+def test_series_year_search_accepts_close_title_with_missing_word():
+    assert matches_requested_title_year(
+        "orange is the black", "2019", "orange is the new black", "",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
+
+
+def test_series_year_search_accepts_typo_and_ignores_conflicting_year():
+    assert matches_requested_title_year(
+        "moon night", "2022", "moon knight", "2023",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
+
+
+def test_series_year_search_rejects_unrelated_title():
+    assert not matches_requested_title_year(
+        "dark", "2017", "dark matter", "",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
+
+
+def test_movie_year_search_still_requires_exact_title_and_year():
+    assert not matches_requested_title_year(
+        "orange is the black", "2019", "orange is the new black", "",
+        allow_missing_file_year=True,
+    )
+    assert not matches_requested_title_year(
+        "dark", "2017", "dark", "2020",
+        allow_missing_file_year=True,
+    )
