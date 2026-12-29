@@ -1819,6 +1819,7 @@ async def _fetch_candidate_files(
     key: str | None = None,
     *,
     strict_season: int | None = None,
+    issue_context: dict | None = None,
 ) -> list:
     fetch_started = time.perf_counter()
     cached_pool = BASE_SEARCH_POOL_CACHE.get(key) if key else None
@@ -2014,6 +2015,11 @@ async def _fetch_candidate_files(
                     if strict_season is not None:
                         accepted = [f for f in accepted if _file_matches_season(f, strict_season)]
                     if accepted:
+                        if issue_context is not None:
+                            best_info = parse_file_entry(accepted[0])
+                            issue_context["fuzzy_title"] = (
+                                str(best_info.get("title") or "").strip()
+                            )
                         logger.info(
                             "Bounded fuzzy DB fallback matched query=%r files=%d best_score=%.3f",
                             search_query, len(accepted), best_score,
@@ -2043,9 +2049,13 @@ async def get_ordered_page_files(
     cache_key: str | None = None,
     *,
     strict_season: int | None = None,
+    issue_context: dict | None = None,
 ):
     key = cache_key.rsplit(":", 1)[0] if (cache_key and ":" in cache_key) else cache_key
-    all_files = await _fetch_candidate_files(chat_id, search, key=key, strict_season=strict_season)
+    all_files = await _fetch_candidate_files(
+        chat_id, search, key=key, strict_season=strict_season,
+        issue_context=issue_context,
+    )
     if not all_files:
         return [], "", 0
     return _paginate_files(all_files, offset, settings)
@@ -5092,6 +5102,7 @@ async def auto_filter(
                     # Overlap poster lookup with the MongoDB search.
                     poster_task = asyncio.create_task(get_search_poster_url(search))
                     candidate_started = time.perf_counter()
+                    search_issue_context = {}
                     files, offset, total_results = await get_ordered_page_files(
                         message.chat.id,
                         db_search,
@@ -5099,6 +5110,7 @@ async def auto_filter(
                         settings=settings,
                         cache_key=cache_key,
                         strict_season=requested_season,
+                        issue_context=search_issue_context,
                     )
                     # Keep the complete DB candidate pool for title grouping. The
                     # paginated first page can contain only one franchise entry (e.g.
@@ -5106,7 +5118,15 @@ async def auto_filter(
                     candidate_pool = await _fetch_candidate_files(
                         message.chat.id, db_search, key=key,
                         strict_season=requested_season,
+                        issue_context=search_issue_context,
                     )
+                    fuzzy_title = str(search_issue_context.get("fuzzy_title") or "").strip()
+                    if fuzzy_title and normalize_title_key(fuzzy_title) != normalize_title_key(correction_query):
+                        await send_search_issue_log(
+                            client, message, correction_query,
+                            issue_type="FUZZY_MATCH",
+                            corrected_query=fuzzy_title,
+                        )
                     if requested_year:
                         year_query_title = simplify_search_query(_strip_season_tokens(db_search))
                         year_candidate_rows = []
