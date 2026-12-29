@@ -846,9 +846,11 @@ def parse_file_entry(file) -> dict:
     clean_name = _clean_picker_source_text(file_name)
     clean_caption = _clean_picker_source_text(caption)
 
-    # Prefer the caption as the title source when the stored filename is
-    # only a generic/one-character label (for example "X.mkv"). This avoids
-    # collapsing many differently titled movies into one false "X" result.
+    # A Telegram filename can be truncated while its caption retains the
+    # complete release title (notably for episodic uploads). For series files,
+    # prefer the caption only when it contains a longer title prefix before
+    # the season/episode marker. Keep the filename preference for movies so
+    # unrelated caption text cannot broaden movie identity matching.
     name_stem = re.sub(
         r"\.(mkv|mp4|avi|mov|webm)$",
         "",
@@ -862,7 +864,26 @@ def parse_file_entry(file) -> dict:
         or (len(name_tokens) == 1 and len(name_tokens[0]) <= 2)
         or name_tokens[0] in {"movie", "video", "file"}
     )
-    raw = clean_caption if generic_name and len(caption_tokens) > len(name_tokens) else (clean_name or clean_caption)
+
+    episode_re = re.compile(
+        r"(?<![A-Z0-9])S\s*0*\d{1,2}\s*[-._ ]?\s*E(?:P|PISODE)?\s*0*\d{1,3}",
+        re.IGNORECASE,
+    )
+    name_is_episode = bool(episode_re.search(clean_name))
+    caption_is_episode = bool(episode_re.search(clean_caption))
+    if generic_name and len(caption_tokens) > len(name_tokens):
+        raw = clean_caption
+    elif name_is_episode and caption_is_episode:
+        name_prefix = episode_re.split(clean_name, maxsplit=1)[0]
+        caption_prefix = episode_re.split(clean_caption, maxsplit=1)[0]
+        raw = (
+            clean_caption
+            if len(simplify_search_query(caption_prefix).split())
+            > len(simplify_search_query(name_prefix).split())
+            else clean_name
+        )
+    else:
+        raw = clean_name or clean_caption
 
     # Use both filename and caption for season detection.
     season_source = f"{clean_name} {clean_caption}".strip()
