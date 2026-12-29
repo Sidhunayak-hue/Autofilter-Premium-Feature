@@ -486,7 +486,7 @@ def _file_matches_entry(file, entry: dict) -> bool:
     # A series release year identifies the show, not every episode file.
     # Episode filenames commonly omit the original series year, so allow a
     # missing year only for series entries while still rejecting conflicts.
-    if not matches_catalogue_entry_identity(
+    identity_matches = matches_catalogue_entry_identity(
         entry_title,
         entry_year,
         file_title,
@@ -494,7 +494,16 @@ def _file_matches_entry(file, entry: dict) -> bool:
         allow_missing_file_year=(
             entry.get("type") == "series" or entry.get("allow_missing_year", False)
         ),
+        # Keep the existing tolerant title comparison for series episode
+        # filenames, then enforce the known show year independently below.
         ignore_conflicting_file_year=(entry.get("type") == "series"),
+    )
+    if not identity_matches:
+        return False
+    if (
+        entry.get("type") == "series"
+        and entry_year and file_year
+        and entry_year != file_year
     ):
         return False
 
@@ -1205,7 +1214,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         if not matches_requested_title_year(
             q, query_year, norm_title, file_year,
             allow_missing_file_year=True,
-            ignore_conflicting_file_year=(_extract_file_season(f) is not None),
+            # A detected series year is part of show identity. Do not let a
+            # same-title reboot with a different year enter this result pool.
+            ignore_conflicting_file_year=False,
         ):
             continue
 
