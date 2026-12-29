@@ -1679,7 +1679,7 @@ async def send_search_issue_log(
             )
         await client.send_message(
             chat_id=int(log_chat),
-            text="\\n".join(lines),
+            text="\n".join(lines),
             parse_mode=enums.ParseMode.HTML,
         )
         logger.info(
