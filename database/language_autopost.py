@@ -210,73 +210,126 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
     collection = db.db[_COLLECTION]
     source_key = f"{source_chat_id}:{source_message_id}"
 
-    # Movies retain their existing one-card-per-language routing.
+    # Movies: one consolidated record per title. Every configured destination
+    # receives one post whose caption lists all languages detected for the movie.
     if content_type == "movie":
-        for language in languages:
-            chat_id = channels.get(language)
-            if not chat_id:
-                logger.info("AUTOPOST_SKIPPED reason=language_not_configured language=%s title=%r", language, base_name)
-                continue
-            lock_key = f"{language}:{base_name.casefold()}"
-            lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
-            async with lock:
-                doc_id = lock_key
-                doc = await collection.find_one({"_id": doc_id})
-                if doc and source_key in (doc.get("source_keys") or []):
-                    logger.info("AUTOPOST_SKIPPED reason=duplicate language=%s title=%r source=%s", language, base_name, source_key)
-                    continue
-                await collection.update_one(
-                    {"_id": doc_id},
-                    {
-                        "$setOnInsert": {
-                            "language": language, "chat_id": chat_id, "message_id": None,
-                            "content_type": "movie",
-                            "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
-                        },
-                        "$set": {"title": title, "year": year},
-                        "$addToSet": {"source_keys": source_key, "qualities": {"$each": qualities}},
+        lock_key = f"movie:{base_name.casefold()}"
+        lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
+        async with lock:
+            doc_id = lock_key
+            # Import prior per-language records so existing announcements can be
+            # consolidated rather than leaving duplicate posts behind.
+            legacy_docs = [
+                item async for item in collection.find({
+                    "content_type": "movie",
+                    "title": title,
+                    "year": year,
+                })
+            ]
+            canonical = next((item for item in legacy_docs if item.get("_id") == doc_id), None)
+            old_docs = [item for item in legacy_docs if item.get("_id") != doc_id]
+            merged_languages = set(languages)
+            merged_sources = set()
+            merged_qualities = set(qualities)
+            message_ids = dict((canonical or {}).get("message_ids") or {})
+            if canonical and canonical.get("message_id") and canonical.get("chat_id"):
+                message_ids.setdefault(str(canonical["chat_id"]), int(canonical["message_id"]))
+            for item in legacy_docs:
+                if item.get("language"):
+                    merged_languages.add(str(item["language"]).lower())
+                merged_languages.update(str(value).lower() for value in (item.get("languages") or []))
+                merged_sources.update(item.get("source_keys") or [])
+                merged_qualities.update(item.get("qualities") or [])
+                if item.get("message_id") and item.get("chat_id"):
+                    message_ids.setdefault(str(item["chat_id"]), int(item["message_id"]))
+
+            is_duplicate = source_key in merged_sources
+            merged_sources.add(source_key)
+            await collection.update_one(
+                {"_id": doc_id},
+                {
+                    "$setOnInsert": {
+                        "content_type": "movie",
+                        "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
                     },
-                    upsert=True,
-                )
-                doc = await collection.find_one({"_id": doc_id})
-                markup = None
-                username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
-                if username:
-                    deep_link = f"https://t.me/{username}?start=getfile-{quote(base_name.replace(' ', '-'))}"
-                    markup = InlineKeyboardMarkup([[
-                        InlineKeyboardButton("Get Files", url=deep_link, style=ButtonStyle.PRIMARY)
-                    ]])
-                text = _post_text(doc)
-                message_id = doc.get("message_id")
+                    "$set": {
+                        "title": title,
+                        "year": year,
+                        "languages": sorted(merged_languages),
+                        "qualities": sorted(merged_qualities),
+                        "source_keys": sorted(merged_sources),
+                        "message_ids": message_ids,
+                    },
+                },
+                upsert=True,
+            )
+            doc = await collection.find_one({"_id": doc_id})
+
+            # Keep one legacy message per destination; remove any extras after
+            # choosing a message to edit for that destination.
+            for old_doc in old_docs:
+                old_chat = old_doc.get("chat_id")
+                old_message = old_doc.get("message_id")
+                if old_chat and old_message:
+                    key = str(old_chat)
+                    if key not in message_ids:
+                        message_ids[key] = int(old_message)
+                    elif int(message_ids[key]) != int(old_message):
+                        try:
+                            await bot.delete_messages(int(old_chat), int(old_message))
+                        except Exception:
+                            logger.exception("AUTOPOST_MOVIE_LEGACY_DUPLICATE_DELETE_FAILED chat_id=%s message_id=%s",
+                                old_chat, old_message)
+                await collection.delete_one({"_id": old_doc["_id"]})
+
+            destination_ids = sorted({int(value) for value in channels.values()})
+            username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
+            markup = None
+            if username:
+                deep_link = f"https://t.me/{username}?start=getfile-{quote(base_name.replace(' ', '-'))}"
+                markup = InlineKeyboardMarkup([[
+                    InlineKeyboardButton("Get Files", url=deep_link, style=ButtonStyle.PRIMARY)
+                ]])
+            text = _post_text(doc)
+            for chat_id in destination_ids:
+                message_id = message_ids.get(str(chat_id))
                 if message_id:
                     try:
-                        await bot.edit_message_caption(chat_id=chat_id, message_id=message_id,
-                            caption=text, reply_markup=markup, parse_mode=ParseMode.HTML)
+                        await bot.edit_message_caption(
+                            chat_id=chat_id, message_id=int(message_id),
+                            caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
+                        )
+                        logger.info("AUTOPOST_MOVIE_CAPTION_UPDATED chat_id=%s message_id=%s title=%r languages=%s",
+                            chat_id, message_id, base_name, doc.get("languages"))
                         continue
                     except MessageNotModified:
                         continue
                     except Exception:
-                        logger.info("AUTOPOST_EXISTING_MESSAGE_REPLACE_REQUIRED language=%s chat_id=%s message_id=%s title=%r",
-                            language, chat_id, message_id, base_name)
-                        try:
-                            await bot.delete_messages(chat_id, message_id)
-                        except Exception:
-                            logger.exception("AUTOPOST_EXISTING_MESSAGE_DELETE_FAILED language=%s chat_id=%s message_id=%s",
-                                language, chat_id, message_id)
+                        logger.exception("AUTOPOST_MOVIE_CAPTION_EDIT_FAILED chat_id=%s message_id=%s title=%r",
+                            chat_id, message_id, base_name)
+                        # Avoid creating duplicates when Telegram rejects an edit.
+                        continue
                 try:
                     sent = await _send_poster_post(bot, chat_id, doc, text, markup)
-                    await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
-                    logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r", language, chat_id, sent.id, base_name)
+                    message_ids[str(chat_id)] = sent.id
+                    await collection.update_one(
+                        {"_id": doc_id},
+                        {"$set": {"message_ids": message_ids}},
+                    )
+                    logger.info("AUTOPOST_MOVIE_SENT chat_id=%s message_id=%s title=%r languages=%s",
+                        chat_id, sent.id, base_name, doc.get("languages"))
                 except FloodWait as exc:
                     await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
                     try:
                         sent = await _send_poster_post(bot, chat_id, doc, text, markup)
-                        await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
-                        logger.info("AUTOPOST_SENT language=%s chat_id=%s message_id=%s title=%r retry=true", language, chat_id, sent.id, base_name)
+                        message_ids[str(chat_id)] = sent.id
+                        await collection.update_one({"_id": doc_id}, {"$set": {"message_ids": message_ids}})
+                        logger.info("AUTOPOST_MOVIE_SENT chat_id=%s message_id=%s title=%r retry=true",
+                            chat_id, sent.id, base_name)
                     except Exception:
-                        logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r retry=true", language, chat_id, base_name)
+                        logger.exception("AUTOPOST_MOVIE_FAILED chat_id=%s title=%r retry=true", chat_id, base_name)
                 except Exception:
-                    logger.exception("AUTOPOST_FAILED language=%s chat_id=%s title=%r", language, chat_id, base_name)
+                    logger.exception("AUTOPOST_MOVIE_FAILED chat_id=%s title=%r", chat_id, base_name)
         return
 
     # Series: combine every detected language that routes to the same channel
