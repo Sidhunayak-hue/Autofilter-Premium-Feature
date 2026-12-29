@@ -137,3 +137,22 @@ def test_series_title_rejects_multiple_character_typos():
         allow_missing_file_year=True,
         ignore_conflicting_file_year=True,
     )
+
+
+def test_catalogue_series_identity_can_ignore_conflicting_episode_year():
+    from database.search_query_utils import matches_catalogue_entry_identity
+
+    assert matches_catalogue_entry_identity(
+        "dark", "2017", "dark", "2020",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
+
+
+def test_catalogue_movie_identity_still_rejects_conflicting_year():
+    from database.search_query_utils import matches_catalogue_entry_identity
+
+    assert not matches_catalogue_entry_identity(
+        "dark", "2017", "dark", "2020",
+        allow_missing_file_year=True,
+    )
