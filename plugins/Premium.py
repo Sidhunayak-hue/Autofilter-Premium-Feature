@@ -471,8 +471,16 @@ def _file_matches_season(file, season_number: int) -> bool:
 
 def _file_matches_entry(file, entry: dict) -> bool:
     info = parse_file_entry(file)
-    entry_title = simplify_search_query(entry.get("title") or "")
-    file_title = simplify_search_query(info.get("title") or "")
+    entry_title_raw = str(entry.get("title") or "")
+    file_title_raw = str(info.get("title") or "")
+    entry_alias = resolve_verified_alias(entry_title_raw)
+    file_alias = resolve_verified_alias(file_title_raw)
+    entry_title = simplify_search_query(
+        entry_alias.get("title") if entry_alias else entry_title_raw
+    )
+    file_title = simplify_search_query(
+        file_alias.get("title") if file_alias else file_title_raw
+    )
     entry_year = str(entry.get("year") or "").strip()
     file_year = str(info.get("year") or "").strip()
     # A series release year identifies the show, not every episode file.
@@ -483,7 +491,9 @@ def _file_matches_entry(file, entry: dict) -> bool:
         entry_year,
         file_title,
         file_year,
-        allow_missing_file_year=(entry.get("type") == "series"),
+        allow_missing_file_year=(
+            entry.get("type") == "series" or entry.get("allow_missing_year", False)
+        ),
         ignore_conflicting_file_year=(entry.get("type") == "series"),
     ):
         return False
@@ -1156,8 +1166,32 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     q_tokens = set(q.split())
     buckets = {}
 
-    for f in files:
-        info = parse_file_entry(f)
+    # Resolve only explicitly verified aliases before grouping. Infer a missing
+    # release year only when this candidate pool contains exactly one known
+    # year for the same media type/title/season; ambiguous years stay separate.
+    parsed_files = []
+    known_years = {}
+    for candidate in files:
+        parsed = parse_file_entry(candidate)
+        parsed_title = str(parsed.get("title") or "").strip()
+        if not parsed_title:
+            continue
+        alias = resolve_verified_alias(parsed_title)
+        canonical = simplify_search_query(
+            alias.get("title") if alias else parsed_title
+        )
+        media_type = "series" if parsed.get("season") is not None else "movie"
+        scope = (
+            media_type,
+            canonical,
+            parsed.get("season") if media_type == "series" else None,
+        )
+        parsed_year = str(parsed.get("year") or "").strip()
+        if parsed_year:
+            known_years.setdefault(scope, set()).add(parsed_year)
+        parsed_files.append((candidate, parsed, canonical, scope))
+
+    for f, info, canon_title, identity_scope in parsed_files:
         title = info["title"]
         if not title:
             continue
@@ -1243,25 +1277,34 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
 
 
-        canon_title = re.sub(r"\s+", " ", norm_title).strip()
+        canon_title = re.sub(r"\s+", " ", canon_title).strip()
+        known = known_years.get(identity_scope, set())
+        inferred_year = next(iter(known)) if len(known) == 1 else ""
+        group_year = str(info.get("year") or inferred_year).strip()
+        allow_missing_year = bool(
+            group_year and not str(info.get("year") or "").strip()
+            and len(known) == 1
+        )
+        alias = resolve_verified_alias(title)
+        display_title = alias.get("title") if alias else title
         if info["season"] is not None:
-            key = ("series", canon_title, info["season"])
-            year_part = f" {info['year']}" if info["year"] else ""
-            label = f"{title}{year_part} Season {info['season']}"
-            search_query = f"{title} S{info['season']:02d}"
+            key = ("series", canon_title, group_year, info["season"])
+            year_part = f" {group_year}" if group_year else ""
+            label = f"{display_title}{year_part} Season {info['season']}"
+            search_query = f"{display_title} S{info['season']:02d}"
         else:
-            year_part = f" {info['year']}" if info["year"] else ""
-            key = ("movie", canon_title, info["year"])
-            label = f"{title}{year_part}".strip()
+            key = ("movie", canon_title, group_year)
+            year_part = f" {group_year}" if group_year else ""
+            label = f"{display_title}{year_part}".strip()
             search_query = label
-
 
         if key not in buckets:
             buckets[key] = {
                 "type": "series" if info["season"] is not None else "movie",
                 "title": title,
                 "season": info["season"],
-                "year": info["year"],
+                "year": group_year,
+                "allow_missing_year": allow_missing_year,
                 "label": label,
                 "search_query": search_query,
                 "qualities": set(),
@@ -1271,6 +1314,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         elif score > buckets[key]["score"]:
             buckets[key]["score"] = score
 
+        buckets[key]["allow_missing_year"] = (
+            buckets[key].get("allow_missing_year", False) or allow_missing_year
+        )
         buckets[key]["files"].append(f)
         if info["quality"]:
             buckets[key]["qualities"].add(info["quality"])
