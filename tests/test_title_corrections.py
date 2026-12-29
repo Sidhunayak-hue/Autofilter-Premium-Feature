@@ -33,6 +33,16 @@ class VerifiedAliasTests(unittest.TestCase):
         self.assertEqual(resolve_verified_alias("avtar")["title"], "Avatar")
         self.assertEqual(resolve_verified_alias("the dark knigt")["title"], "The Dark Knight")
 
+    def test_salaar_verified_movie_subtitle_aliases(self):
+        self.assertEqual(resolve_verified_alias("Salaar")["title"], "Salaar")
+        self.assertEqual(
+            resolve_verified_alias("Salaar Part 1 Ceasefire")["title"], "Salaar"
+        )
+        self.assertEqual(
+            resolve_verified_alias("Salaar Part One Ceasefire")["title"], "Salaar"
+        )
+        self.assertIsNone(resolve_verified_alias("Salaar Part 2"))
+
     def test_unverified_variants_are_not_forced(self):
         self.assertIsNone(resolve_verified_alias("avesvakarama"))
         self.assertIsNone(resolve_verified_alias("aakadam lo oka tara"))

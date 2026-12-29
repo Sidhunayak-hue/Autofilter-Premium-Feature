@@ -471,20 +471,39 @@ def _file_matches_season(file, season_number: int) -> bool:
 
 def _file_matches_entry(file, entry: dict) -> bool:
     info = parse_file_entry(file)
-    entry_title = simplify_search_query(entry.get("title") or "")
-    file_title = simplify_search_query(info.get("title") or "")
+    entry_title_raw = str(entry.get("title") or "")
+    file_title_raw = str(info.get("title") or "")
+    entry_alias = resolve_verified_alias(entry_title_raw)
+    file_alias = resolve_verified_alias(file_title_raw)
+    entry_title = simplify_search_query(
+        entry_alias.get("title") if entry_alias else entry_title_raw
+    )
+    file_title = simplify_search_query(
+        file_alias.get("title") if file_alias else file_title_raw
+    )
     entry_year = str(entry.get("year") or "").strip()
     file_year = str(info.get("year") or "").strip()
     # A series release year identifies the show, not every episode file.
     # Episode filenames commonly omit the original series year, so allow a
     # missing year only for series entries while still rejecting conflicts.
-    if not matches_catalogue_entry_identity(
+    identity_matches = matches_catalogue_entry_identity(
         entry_title,
         entry_year,
         file_title,
         file_year,
-        allow_missing_file_year=(entry.get("type") == "series"),
+        allow_missing_file_year=(
+            entry.get("type") == "series" or entry.get("allow_missing_year", False)
+        ),
+        # Keep the existing tolerant title comparison for series episode
+        # filenames, then enforce the known show year independently below.
         ignore_conflicting_file_year=(entry.get("type") == "series"),
+    )
+    if not identity_matches:
+        return False
+    if (
+        entry.get("type") == "series"
+        and entry_year and file_year
+        and entry_year != file_year
     ):
         return False
 
@@ -1156,8 +1175,30 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
     q_tokens = set(q.split())
     buckets = {}
 
-    for f in files:
-        info = parse_file_entry(f)
+    # Resolve only explicitly verified aliases before grouping. Infer a missing
+    # release year only when this candidate pool contains exactly one known
+    # year for the same media type/title/season; ambiguous years stay separate.
+    parsed_files = []
+    known_years = {}
+    for candidate in files:
+        parsed = parse_file_entry(candidate)
+        parsed_title = str(parsed.get("title") or "").strip()
+        if not parsed_title:
+            continue
+        alias = resolve_verified_alias(parsed_title)
+        canonical = simplify_search_query(
+            alias.get("title") if alias else parsed_title
+        )
+        media_type = "series" if parsed.get("season") is not None else "movie"
+        # Infer series years across all seasons of the same show identity.
+        # The season remains part of the final bucket key, not the year scope.
+        scope = (media_type, canonical)
+        parsed_year = str(parsed.get("year") or "").strip()
+        if parsed_year:
+            known_years.setdefault(scope, set()).add(parsed_year)
+        parsed_files.append((candidate, parsed, canonical, scope))
+
+    for f, info, canon_title, identity_scope in parsed_files:
         title = info["title"]
         if not title:
             continue
@@ -1173,7 +1214,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         if not matches_requested_title_year(
             q, query_year, norm_title, file_year,
             allow_missing_file_year=True,
-            ignore_conflicting_file_year=(_extract_file_season(f) is not None),
+            # A detected series year is part of show identity. Do not let a
+            # same-title reboot with a different year enter this result pool.
+            ignore_conflicting_file_year=False,
         ):
             continue
 
@@ -1243,25 +1286,34 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
 
 
-        canon_title = re.sub(r"\s+", " ", norm_title).strip()
+        canon_title = re.sub(r"\s+", " ", canon_title).strip()
+        known = known_years.get(identity_scope, set())
+        inferred_year = next(iter(known)) if len(known) == 1 else ""
+        group_year = str(info.get("year") or inferred_year).strip()
+        allow_missing_year = bool(
+            group_year and not str(info.get("year") or "").strip()
+            and len(known) == 1
+        )
+        alias = resolve_verified_alias(title)
+        display_title = alias.get("title") if alias else title
         if info["season"] is not None:
-            key = ("series", canon_title, info["season"])
-            year_part = f" {info['year']}" if info["year"] else ""
-            label = f"{title}{year_part} Season {info['season']}"
-            search_query = f"{title} S{info['season']:02d}"
+            key = ("series", canon_title, group_year, info["season"])
+            year_part = f" {group_year}" if group_year else ""
+            label = f"{display_title}{year_part} Season {info['season']}"
+            search_query = f"{display_title} S{info['season']:02d}"
         else:
-            year_part = f" {info['year']}" if info["year"] else ""
-            key = ("movie", canon_title, info["year"])
-            label = f"{title}{year_part}".strip()
+            key = ("movie", canon_title, group_year)
+            year_part = f" {group_year}" if group_year else ""
+            label = f"{display_title}{year_part}".strip()
             search_query = label
-
 
         if key not in buckets:
             buckets[key] = {
                 "type": "series" if info["season"] is not None else "movie",
                 "title": title,
                 "season": info["season"],
-                "year": info["year"],
+                "year": group_year,
+                "allow_missing_year": allow_missing_year,
                 "label": label,
                 "search_query": search_query,
                 "qualities": set(),
@@ -1271,6 +1323,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         elif score > buckets[key]["score"]:
             buckets[key]["score"] = score
 
+        buckets[key]["allow_missing_year"] = (
+            buckets[key].get("allow_missing_year", False) or allow_missing_year
+        )
         buckets[key]["files"].append(f)
         if info["quality"]:
             buckets[key]["qualities"].add(info["quality"])

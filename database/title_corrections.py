@@ -63,6 +63,12 @@ _VERIFIED_ALIASES = {
     "The Dark Knight": {
         "the dark knigt", "dark knigt", "the dark knight", "dark knight",
     },
+    # Verified subtitle variant: these names identify the same 2023 film.
+    # Do not add Part 2 or other franchise installments to this alias set.
+    "Salaar": {
+        "salaar", "salaar part 1 ceasefire", "salaar part one ceasefire",
+        "salaar part 1", "salaar part one",
+    },
 }
 
 def normalize_title_key(value: str) -> str:
