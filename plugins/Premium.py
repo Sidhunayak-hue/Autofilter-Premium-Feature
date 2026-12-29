@@ -1121,7 +1121,10 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         # without a year may still match, but only when their parsed title is
         # exactly the requested title (e.g. Dark 2017 must not include Dark Matter).
         file_year = str(info.get("year") or "").strip()
-        if not matches_requested_title_year(q, query_year, norm_title, file_year):
+        if not matches_requested_title_year(
+            q, query_year, norm_title, file_year,
+            allow_missing_file_year=True,
+        ):
             continue
 
         title_tokens = set(norm_title.split())
@@ -4944,10 +4947,15 @@ async def auto_filter(
                             parsed_year = str(parsed_candidate.get("year") or "")
                             year_counts[parsed_year or "<missing>"] = year_counts.get(parsed_year or "<missing>", 0) + 1
                             is_year_match = matches_requested_title_year(
-                                year_query_title, requested_year, parsed_title, parsed_year,
-                                allow_missing_file_year=(
-                                    requested_season is not None or bool(requested_seasons)
-                                ),
+                                year_query_title,
+                                requested_year,
+                                parsed_title,
+                                parsed_year,
+                                # A release year is a disambiguation signal, not
+                                # a mandatory filename token. Exact title matches
+                                # may omit the year; explicit conflicting years
+                                # are still rejected by the shared matcher.
+                                allow_missing_file_year=True,
                             )
                             if is_year_match:
                                 year_matches.append(candidate)
