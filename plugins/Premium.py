@@ -1010,6 +1010,37 @@ def parse_file_entry(file) -> dict:
     match = cut_pattern.search(normalized_raw)
     head = normalized_raw[:match.start()] if match else normalized_raw
 
+    # Telegram's file_name field can be shorter than the indexed caption.
+    # For movie titles, recover only a clear continuation of the filename's
+    # final (possibly truncated) title token from the caption; don't replace
+    # the title with unrelated caption text.
+    if not season and clean_caption and head:
+        caption_raw = re.sub(
+            r"\.(mkv|mp4|avi|mov|webm)$", "", clean_caption,
+            flags=re.IGNORECASE,
+        )
+        caption_raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", caption_raw)
+        caption_raw = re.sub(r"[._\-]+", " ", caption_raw)
+        caption_normalized = _RIP_COMPOUND_RE.sub(
+            lambda m: re.sub(r"[\s._-]+", "", m.group(0)).lower(),
+            caption_raw,
+        )
+        caption_cut = cut_pattern.search(caption_normalized)
+        caption_head = caption_normalized[:caption_cut.start()] if caption_cut else caption_normalized
+        name_words = re.sub(r"\b((?:19|20)\d{2})\b", "", head).split()
+        caption_words = re.sub(
+            r"\b((?:19|20)\d{2})\b", "", caption_head
+        ).split()
+        if (
+            len(name_words) >= 2
+            and len(caption_words) >= len(name_words)
+            and caption_words[:len(name_words) - 1] == name_words[:-1]
+            and caption_words[len(name_words) - 1].startswith(name_words[-1])
+            and len(caption_words[len(name_words) - 1]) > len(name_words[-1])
+        ):
+            head = caption_head
+            normalized_raw = caption_normalized
+
     year = ""
 
     year_match = re.search(r"\b((?:19|20)\d{2})\b", head)

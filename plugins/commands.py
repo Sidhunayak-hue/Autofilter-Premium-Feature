@@ -737,6 +737,30 @@ async def start(client, message):
     if len(message.command) == 2 and message.command[1].startswith('getfile'):
         movies = message.command[1].split("-", 1)[1]
 
+        # New links carry a short opaque token; resolve it to the complete
+        # original query stored by the group search handler. Keep legacy
+        # human-readable slugs working for links already posted in groups.
+        if re.fullmatch(r"[0-9a-f]{12}", movies, re.IGNORECASE):
+            try:
+                link_doc = (
+                    await db.db["group_getfile_links"].find_one({"_id": movies})
+                    if getattr(db, "db", None) is not None else None
+                )
+                if link_doc and link_doc.get("query"):
+                    movies = str(link_doc["query"])
+                else:
+                    logger.warning("Get Files deep-link token not found: %s", movies)
+                    await message.reply_text(
+                        "⚠️ This Get Files link has expired or is invalid. Please search the title again in the group."
+                    )
+                    return
+            except Exception:
+                logger.exception("Failed to resolve Get Files deep-link token")
+                await message.reply_text(
+                    "⚠️ Could not open this Get Files link. Please try the group search again."
+                )
+                return
+
         # Get Files deep links enter here before the normal file-delivery
         # force-sub gate below. Enforce the same global subscription rules
         # before allowing a search to run from a group link.

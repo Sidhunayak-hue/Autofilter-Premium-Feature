@@ -1246,8 +1246,24 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         # so it can present the available seasons instead of jumping straight into one season.
         year_suffix = f" {best_entry.get('year')}" if best_entry.get("year") else ""
         file_query = f"{title}{year_suffix}"
-        payload_query = re.sub(r"[^A-Za-z0-9]+", "-", str(message.text or file_query).strip())[:60].strip("-")
-        get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_query}"
+        # Store the complete matched title server-side. Telegram start payloads
+        # are limited to 64 bytes, so never truncate or slugify movie titles.
+        payload_token = uuid.uuid4().hex[:12]
+        try:
+            if getattr(db, "db", None) is not None:
+                await db.db["group_getfile_links"].replace_one(
+                    {"_id": payload_token},
+                    {
+                        "_id": payload_token,
+                        "query": file_query,
+                        "created_at": datetime.now(timezone.utc),
+                    },
+                    upsert=True,
+                )
+        except Exception:
+            logger.exception("Failed to persist Get Files deep-link query")
+            return False
+        get_files_url = f"https://t.me/{temp.U_NAME}?start=getfile-{payload_token}"
         poster_caption = build_autopost_caption(
             is_series=is_series,
             title=title,
