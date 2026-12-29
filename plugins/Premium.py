@@ -3860,7 +3860,24 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
     elif query.data.startswith("checksub"):
         try:
-            ident, kk, file_id = query.data.split("#", 2)
+            callback_parts = query.data.split("#", 2)
+            if (
+                len(callback_parts) != 3
+                or callback_parts[0] != "checksub"
+                or not callback_parts[1]
+                or not callback_parts[2]
+            ):
+                # Old/stale buttons can outlive the callback-data schema.
+                # Reject them safely instead of raising during tuple unpacking.
+                logger.warning(
+                    "CHECKSUB_INVALID_CALLBACK_DATA user_id=%s data=%r",
+                    actor_id, query.data[:128]
+                )
+                return await query.answer(
+                    "This button has expired. Please request the file again.",
+                    show_alert=True
+                )
+            ident, kk, file_id = callback_parts
             btn = []
             if kk == "getfile":
                 # Get Files links carry a title slug, not a group ID.
