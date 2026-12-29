@@ -154,6 +154,29 @@ def matches_catalogue_entry_identity(
     return True
 
 
+def _single_edit_distance(left: str, right: str) -> int:
+    """Return Levenshtein distance, stopping once it exceeds one edit."""
+    if abs(len(left) - len(right)) > 1:
+        return 2
+    previous = list(range(len(right) + 1))
+    for i, left_char in enumerate(left, 1):
+        current = [i]
+        row_min = i
+        for j, right_char in enumerate(right, 1):
+            cost = 0 if left_char == right_char else 1
+            value = min(
+                current[j - 1] + 1,
+                previous[j] + 1,
+                previous[j - 1] + cost,
+            )
+            current.append(value)
+            row_min = min(row_min, value)
+        if row_min > 1:
+            return 2
+        previous = current
+    return previous[-1]
+
+
 def matches_requested_title_year(
     query_title: str,
     query_year: str,
@@ -190,6 +213,28 @@ def matches_requested_title_year(
         query_tokens = query_title.split()
         if not query_tokens:
             return False
+
+        # Series episode files can be searched with a single-character typo
+        # in the requested show title (for example, "Moon Night" for
+        # "Moon Knight"). Keep this limited to series candidates, equal token
+        # counts, and exactly one edit in exactly one token. Movie matching
+        # remains strict, and multi-word/partial-title guesses are rejected.
+        file_tokens = file_title.split()
+        if ignore_conflicting_file_year and len(file_tokens) == len(query_tokens):
+            edited_tokens = 0
+            for requested_token, indexed_token in zip(query_tokens, file_tokens):
+                if requested_token == indexed_token:
+                    continue
+                if (
+                    len(requested_token) < 4
+                    or len(indexed_token) < 4
+                    or _single_edit_distance(requested_token, indexed_token) != 1
+                ):
+                    edited_tokens = 2
+                    break
+                edited_tokens += 1
+            if edited_tokens == 1:
+                return True
 
         # One verified catalogue title has a stable shortened index form:
         # "The Further Mis-Adventures of Cliff Booth" is stored as
