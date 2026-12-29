@@ -235,7 +235,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             # complete language list, even when some files predate this
             # language-autopost record or arrived through another route.
             try:
-                movie_inventory = await db.movie_updates.find_one({"_id": base_name})
+                movie_inventory = await db.db["movie_updates"].find_one({"_id": base_name})
                 if movie_inventory:
                     for file_info in movie_inventory.get("files") or []:
                         all_languages.update(
