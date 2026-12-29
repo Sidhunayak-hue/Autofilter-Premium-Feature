@@ -7,7 +7,7 @@ import random
 import asyncio
 import string
 import pytz
-from .Premium import auto_filter
+from .Premium import auto_filter, record_trending_search
 from Script import script
 from datetime import datetime, timedelta
 from database.refer import referdb
@@ -642,6 +642,8 @@ async def start(client, message):
             if not search_text:
                 return await message.reply_text("⚠️ This trending search link has expired. Please run /trending again.")
             message.text = search_text
+            # Opening a trending deep link is a new search event.
+            await record_trending_search(search_text)
             await auto_filter(client, message)
         except Exception:
             logger.exception("Failed to open trending search link")
@@ -817,6 +819,9 @@ async def start(client, message):
         message.text = movie
         # Exact SxxEyy deep links must filter episode and requested language
         # before any broad season/quality results can be displayed.
+        # Count only after token resolution and force-sub checks succeed, when
+        # the Get Files deep link is actually about to execute its search.
+        await record_trending_search(movie)
         await auto_filter(
             client, message, deep_link=True, deep_link_quality=deep_link_quality
         )
