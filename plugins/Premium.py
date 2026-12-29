@@ -1636,28 +1636,70 @@ async def build_no_results_keyboard(query_text: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(buttons)
 
 
-async def send_no_files_log(client, message, query_text: str):
-    log_chat = globals().get("LOG_CHANNEL") or globals().get("BIN_CHANNEL")
-    if not log_chat:
-        return
-    try:
-        user_id = message.from_user.id if message.from_user else 0
-        user_name = message.from_user.first_name if message.from_user else "Unknown"
-        safe_query = (query_text or message.text or "").strip()
-        text = (
-            f"#No Files Found for this request,\n\n"
-            f"id : {user_id}\n"
-            f"Name : {html.escape(user_name)}\n\n"
-            f"Message : <code>{html.escape(safe_query)}</code>\n\n"
-            f"ignore if spelling is wrong"
+async def send_search_issue_log(
+    client,
+    message,
+    query_text: str,
+    issue_type: str,
+    corrected_query: str | None = None,
+):
+    """Send failed requests and spelling corrections to the configured admin log channel."""
+    log_chat = globals().get("LOG_CHANNEL")
+    if not log_chat or int(log_chat) == -100:
+        logger.error(
+            "SEARCH_ISSUE_LOG_UNAVAILABLE: LOG_CHANNEL is not configured; type=%s query=%r",
+            issue_type, query_text,
         )
+        return False
+
+    try:
+        user = getattr(message, "from_user", None)
+        chat = getattr(message, "chat", None)
+        user_id = getattr(user, "id", 0) if user else 0
+        user_name = getattr(user, "first_name", None) or "Unknown"
+        username = getattr(user, "username", None) if user else None
+        safe_query = (query_text or getattr(message, "text", "") or "").strip()
+        lines = [
+            f"#SEARCH_{html.escape(str(issue_type).upper())}",
+            "",
+            f"ID : <code>{user_id}</code>",
+            f"Name : {html.escape(str(user_name))}",
+        ]
+        if username:
+            lines.append(f"Username : @{html.escape(str(username))}")
+        if chat:
+            lines.extend([
+                f"Chat : {html.escape(str(getattr(chat, 'title', None) or getattr(chat, 'id', 'Unknown')))}",
+                f"Chat ID : <code>{getattr(chat, 'id', 0)}</code>",
+            ])
+        lines.extend(["", f"Original request : <code>{html.escape(safe_query)}</code>"])
+        if corrected_query:
+            lines.append(
+                f"Corrected title : <code>{html.escape(str(corrected_query).strip())}</code>"
+            )
         await client.send_message(
             chat_id=int(log_chat),
-            text=text,
+            text="\n".join(lines),
             parse_mode=enums.ParseMode.HTML,
         )
-    except Exception as e:
-        logger.exception("Failed to send no-files log: %s", e)
+        logger.info(
+            "SEARCH_ISSUE_LOG_SENT type=%s user_id=%s query=%r corrected=%r",
+            issue_type, user_id, safe_query, corrected_query,
+        )
+        return True
+    except Exception:
+        logger.exception(
+            "SEARCH_ISSUE_LOG_FAILED type=%s query=%r",
+            issue_type, query_text,
+        )
+        return False
+
+
+async def send_no_files_log(client, message, query_text: str):
+    """Compatibility wrapper for existing no-result call sites."""
+    return await send_search_issue_log(
+        client, message, query_text, issue_type="NO_RESULTS"
+    )
 
 
 def extract_season_episode(file) -> tuple[int, int] | None:
@@ -1777,6 +1819,7 @@ async def _fetch_candidate_files(
     key: str | None = None,
     *,
     strict_season: int | None = None,
+    issue_context: dict | None = None,
 ) -> list:
     fetch_started = time.perf_counter()
     cached_pool = BASE_SEARCH_POOL_CACHE.get(key) if key else None
@@ -1798,6 +1841,8 @@ async def _fetch_candidate_files(
     loop = asyncio.get_running_loop()
     cached_query = QUERY_POOL_CACHE.get(query_cache_key)
     if cached_query and loop.time() - cached_query[0] < 20:
+        if issue_context is not None and len(cached_query) > 2:
+            issue_context["fuzzy_title"] = cached_query[2]
         logger.info("SEARCH_TIMING stage=query_cache query=%r ms=%.1f files=%d", search_query, (time.perf_counter() - fetch_started) * 1000, len(cached_query[1]))
         return list(cached_query[1])
 
@@ -1972,11 +2017,19 @@ async def _fetch_candidate_files(
                     if strict_season is not None:
                         accepted = [f for f in accepted if _file_matches_season(f, strict_season)]
                     if accepted:
+                        if issue_context is not None:
+                            best_info = parse_file_entry(accepted[0])
+                            issue_context["fuzzy_title"] = (
+                                str(best_info.get("title") or "").strip()
+                            )
                         logger.info(
                             "Bounded fuzzy DB fallback matched query=%r files=%d best_score=%.3f",
                             search_query, len(accepted), best_score,
                         )
-                        QUERY_POOL_CACHE[query_cache_key] = (loop.time(), list(accepted))
+                        fuzzy_title = str(parse_file_entry(accepted[0]).get("title") or "").strip()
+                        QUERY_POOL_CACHE[query_cache_key] = (
+                            loop.time(), list(accepted), fuzzy_title
+                        )
                         if len(QUERY_POOL_CACHE) > 300:
                             QUERY_POOL_CACHE.pop(next(iter(QUERY_POOL_CACHE)))
                         if key:
@@ -2001,9 +2054,13 @@ async def get_ordered_page_files(
     cache_key: str | None = None,
     *,
     strict_season: int | None = None,
+    issue_context: dict | None = None,
 ):
     key = cache_key.rsplit(":", 1)[0] if (cache_key and ":" in cache_key) else cache_key
-    all_files = await _fetch_candidate_files(chat_id, search, key=key, strict_season=strict_season)
+    all_files = await _fetch_candidate_files(
+        chat_id, search, key=key, strict_season=strict_season,
+        issue_context=issue_context,
+    )
     if not all_files:
         return [], "", 0
     return _paginate_files(all_files, offset, settings)
@@ -4810,6 +4867,7 @@ async def _run_exact_deep_link_search(
 
     if not exact:
         detail = f"{title} ({request['year']})" if request["year"] else title
+        await send_no_files_log(client, message, raw_text)
         await message.reply_photo(
             photo=NO_RESULTS_IMAGE,
             caption=(
@@ -4888,6 +4946,7 @@ async def auto_filter(
                 ordered = sort_episode_files(direct_files)
                 total_results = len(ordered)
                 if total_results == 0:
+                    await send_no_files_log(client, message, direct_search or message.text)
                     return await advantage_spell_chok(client, message)
                 files = ordered[:page_size]
                 offset = page_size if total_results > page_size else ""
@@ -5010,6 +5069,11 @@ async def auto_filter(
                                 "SMART_SEARCH_VERIFIED_ALIAS query=%r canonical=%r",
                                 correction_query, canonical_title,
                             )
+                            await send_search_issue_log(
+                                client, message, correction_query,
+                                issue_type="SPELLING_CORRECTED",
+                                corrected_query=canonical_title,
+                            )
 
                     # Reject impossible far-future release years before the title-only DB
                     # query can return older files with the same words. Keep a small
@@ -5043,6 +5107,7 @@ async def auto_filter(
                     # Overlap poster lookup with the MongoDB search.
                     poster_task = asyncio.create_task(get_search_poster_url(search))
                     candidate_started = time.perf_counter()
+                    search_issue_context = {}
                     files, offset, total_results = await get_ordered_page_files(
                         message.chat.id,
                         db_search,
@@ -5050,6 +5115,7 @@ async def auto_filter(
                         settings=settings,
                         cache_key=cache_key,
                         strict_season=requested_season,
+                        issue_context=search_issue_context,
                     )
                     # Keep the complete DB candidate pool for title grouping. The
                     # paginated first page can contain only one franchise entry (e.g.
@@ -5057,7 +5123,15 @@ async def auto_filter(
                     candidate_pool = await _fetch_candidate_files(
                         message.chat.id, db_search, key=key,
                         strict_season=requested_season,
+                        issue_context=search_issue_context,
                     )
+                    fuzzy_title = str(search_issue_context.get("fuzzy_title") or "").strip()
+                    if fuzzy_title and normalize_title_key(fuzzy_title) != normalize_title_key(correction_query):
+                        await send_search_issue_log(
+                            client, message, correction_query,
+                            issue_type="FUZZY_MATCH",
+                            corrected_query=fuzzy_title,
+                        )
                     if requested_year:
                         year_query_title = simplify_search_query(_strip_season_tokens(db_search))
                         year_candidate_rows = []
@@ -5259,6 +5333,11 @@ async def auto_filter(
                                             correction_query, corrected_title,
                                             len(files), total_results,
                                         )
+                                        await send_search_issue_log(
+                                            client, message, correction_query,
+                                            issue_type="SPELLING_CORRECTED",
+                                            corrected_query=corrected_title,
+                                        )
 
                         if not files:
                             if poster_task and not poster_task.done():
@@ -5298,6 +5377,11 @@ async def auto_filter(
                                             callback_data=f"spellorig#{token}",
                                         )],
                                     ])
+                                    await send_search_issue_log(
+                                        client, message, search,
+                                        issue_type="SPELLING_SUGGESTION",
+                                        corrected_query=corrected,
+                                    )
                                     suggestion = await message.reply_text(
                                         f"🔎 <b>Did you mean:</b> <code>{_esc(corrected)}</code>?",
                                         reply_markup=suggestion_markup,
