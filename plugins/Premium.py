@@ -1027,12 +1027,14 @@ def parse_file_entry(file) -> dict:
         )
         caption_cut = cut_pattern.search(caption_normalized)
         caption_head = caption_normalized[:caption_cut.start()] if caption_cut else caption_normalized
-        name_words = head.split()
-        caption_words = caption_head.split()
+        name_words = re.sub(r"\\b((?:19|20)\\d{2})\\b", "", head).split()
+        caption_words = re.sub(
+            r"\\b((?:19|20)\\d{2})\\b", "", caption_head
+        ).split()
         if (
             len(name_words) >= 2
             and len(caption_words) >= len(name_words)
-            and caption_words[:-1][:len(name_words) - 1] == name_words[:-1]
+            and caption_words[:len(name_words) - 1] == name_words[:-1]
             and caption_words[len(name_words) - 1].startswith(name_words[-1])
             and len(caption_words[len(name_words) - 1]) > len(name_words[-1])
         ):
