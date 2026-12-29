@@ -260,9 +260,14 @@ async def save_file(media, source_chat_id=None, source_message_id=None):
                 caption = str(media.caption)
 
         indexed_tokens = build_search_tokens(file_name, caption)
-        metadata_update = {"search_tokens": indexed_tokens}
+        # Do not erase previously stored caption tokens when Telegram sends
+        # a duplicate media item without a caption (or caption indexing is off).
+        metadata_update = {}
         if caption is not None:
-            metadata_update["caption"] = caption
+            metadata_update.update({
+                "caption": caption,
+                "search_tokens": indexed_tokens,
+            })
         if source_chat_id is not None and source_message_id is not None:
             metadata_update.update({
                 "source_chat_id": int(source_chat_id),
