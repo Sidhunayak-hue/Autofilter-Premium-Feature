@@ -210,11 +210,11 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
     collection = db.db[_COLLECTION]
     source_key = f"{source_chat_id}:{source_message_id}"
 
-    # Movies: preserve strict language -> configured channel routing.
-    # Each language has its own record/post, but every post's caption shows
-    # all languages known for this title across the language records.
+    # Movies: create exactly one post per unique configured destination channel.
+    # Every channel receives the combined language list; later language uploads
+    # edit that channel's existing post instead of creating another one.
     if content_type == "movie":
-        lock_key = f"movie:{base_name.casefold()}"
+        lock_key = f"movie:{title.casefold()}:{year}"
         lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
         async with lock:
             query = {"content_type": "movie", "title": title, "year": year}
@@ -229,25 +229,25 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 all_sources.update(item.get("source_keys") or [])
                 all_qualities.update(item.get("qualities") or [])
 
-            # Update the shared language inventory first. It is used only for
-            # captions; it never changes which channel receives a language post.
-            inventory_id = f"movie-languages:{base_name.casefold()}"
-            inventory = {
-                "_id": inventory_id,
-                "content_type": "movie",
-                "title": title,
-                "year": year,
-                "languages": sorted(all_languages),
-                "qualities": sorted(all_qualities),
-                "source_keys": sorted(all_sources | {source_key}),
-            }
+            inventory_id = f"movie-languages:{title.casefold()}:{year}"
             await collection.update_one(
                 {"_id": inventory_id},
-                {"$set": {key: value for key, value in inventory.items() if key != "_id"},
-                 "$setOnInsert": {"created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)}},
+                {
+                    "$set": {
+                        "content_type": "movie",
+                        "title": title,
+                        "year": year,
+                        "languages": sorted(all_languages),
+                        "qualities": sorted(all_qualities),
+                        "source_keys": sorted(all_sources | {source_key}),
+                    },
+                    "$setOnInsert": {
+                        "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+                    },
+                },
                 upsert=True,
             )
-            inventory = await collection.find_one({"_id": inventory_id})
+
             caption_doc = {
                 "content_type": "movie",
                 "title": title,
@@ -265,81 +265,135 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                     InlineKeyboardButton("Get Files", url=deep_link, style=ButtonStyle.PRIMARY)
                 ]])
 
-            # Only the language(s) detected in this uploaded file can create
-            # posts, and each goes only to its own configured destination.
-            # Previously created language posts are edited to refresh the full
-            # language list when another language version becomes available.
-            target_languages = set(languages)
-            for language, chat_id in channels.items():
-                doc_id = f"{language}:{base_name.casefold()}"
-                doc = await collection.find_one({"_id": doc_id})
-                if language not in target_languages and not doc:
-                    continue
-                if language not in all_languages:
-                    continue
+            # Multiple language keys may point to the same Telegram channel.
+            # De-duplicate destinations before any send/edit operation.
+            destination_chat_ids = sorted({int(chat_id) for chat_id in channels.values()})
+            for chat_id in destination_chat_ids:
+                doc_id = f"movie:{chat_id}:{title.casefold()}:{year}"
+                legacy_docs = [
+                    item for item in existing_docs
+                    if int(item.get("chat_id") or 0) == chat_id
+                    and item.get("_id") != inventory_id
+                ]
+                canonical = await collection.find_one({"_id": doc_id})
+                candidates = ([canonical] if canonical else []) + [
+                    item for item in legacy_docs if item.get("_id") != doc_id
+                ]
+                kept_message_id = next(
+                    (item.get("message_id") for item in candidates if item and item.get("message_id")),
+                    None,
+                )
 
-                if doc:
-                    message_id = doc.get("message_id")
-                    if message_id:
-                        try:
-                            await bot.edit_message_caption(
-                                chat_id=int(chat_id), message_id=int(message_id),
-                                caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
-                            )
-                            logger.info("AUTOPOST_MOVIE_CAPTION_UPDATED language=%s chat_id=%s message_id=%s title=%r all_languages=%s",
-                                language, chat_id, message_id, base_name, sorted(all_languages))
-                        except MessageNotModified:
-                            pass
-                        except Exception:
-                            logger.exception("AUTOPOST_MOVIE_CAPTION_EDIT_FAILED language=%s chat_id=%s message_id=%s title=%r",
-                                language, chat_id, message_id, base_name)
-                    continue
+                merged_sources = set(all_sources) | {source_key}
+                merged_qualities = set(all_qualities)
+                for item in candidates:
+                    if not item:
+                        continue
+                    merged_sources.update(item.get("source_keys") or [])
+                    merged_qualities.update(item.get("qualities") or [])
+                    if item.get("language"):
+                        all_languages.add(str(item["language"]).lower())
+                    all_languages.update(str(value).lower() for value in (item.get("languages") or []))
 
-                # A record is created only for a language present in this file.
-                if language not in target_languages:
-                    continue
+                # Persist one canonical record per channel/title/year. This also
+                # migrates the old language-specific records without reposting.
                 await collection.update_one(
                     {"_id": doc_id},
                     {
                         "$setOnInsert": {
-                            "language": language,
-                            "chat_id": int(chat_id),
-                            "message_id": None,
+                            "chat_id": chat_id,
                             "content_type": "movie",
                             "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
                         },
-                        "$set": {"title": title, "year": year},
-                        "$addToSet": {"source_keys": source_key, "qualities": {"$each": qualities}},
+                        "$set": {
+                            "title": title,
+                            "year": year,
+                            "message_id": kept_message_id,
+                            "languages": sorted(all_languages),
+                            "qualities": sorted(merged_qualities),
+                            "source_keys": sorted(merged_sources),
+                        },
                     },
                     upsert=True,
                 )
-                doc = await collection.find_one({"_id": doc_id})
-                if doc.get("message_id"):
+
+                # Retire duplicate legacy records/posts only inside this same
+                # destination channel; never touch posts in another channel.
+                for old_doc in legacy_docs:
+                    old_message_id = old_doc.get("message_id")
+                    if old_message_id and old_message_id != kept_message_id:
+                        try:
+                            await bot.delete_messages(chat_id, int(old_message_id))
+                            logger.info(
+                                "AUTOPOST_MOVIE_LEGACY_DUPLICATE_REMOVED chat_id=%s message_id=%s title=%r",
+                                chat_id, old_message_id, base_name,
+                            )
+                        except Exception:
+                            logger.exception(
+                                "AUTOPOST_MOVIE_LEGACY_DUPLICATE_REMOVE_FAILED chat_id=%s message_id=%s title=%r",
+                                chat_id, old_message_id, base_name,
+                            )
+                    await collection.delete_one({"_id": old_doc["_id"]})
+
+                # Rebuild caption after merging any legacy language records.
+                caption_doc["languages"] = sorted(all_languages)
+                caption_doc["qualities"] = sorted(merged_qualities)
+                text = _post_text(caption_doc)
+
+                if kept_message_id:
+                    try:
+                        await bot.edit_message_caption(
+                            chat_id=chat_id,
+                            message_id=int(kept_message_id),
+                            caption=text,
+                            reply_markup=markup,
+                            parse_mode=ParseMode.HTML,
+                        )
+                        logger.info(
+                            "AUTOPOST_MOVIE_CAPTION_UPDATED chat_id=%s message_id=%s title=%r languages=%s",
+                            chat_id, kept_message_id, base_name, sorted(all_languages),
+                        )
+                    except MessageNotModified:
+                        pass
+                    except Exception:
+                        logger.exception(
+                            "AUTOPOST_MOVIE_CAPTION_EDIT_FAILED chat_id=%s message_id=%s title=%r",
+                            chat_id, kept_message_id, base_name,
+                        )
                     continue
+
                 try:
-                    sent = await _send_poster_post(bot, int(chat_id), caption_doc, text, markup)
+                    sent = await _send_poster_post(bot, chat_id, caption_doc, text, markup)
                     await collection.update_one(
                         {"_id": doc_id},
-                        {"$set": {"message_id": sent.id, "chat_id": int(chat_id)}},
+                        {"$set": {"message_id": sent.id, "chat_id": chat_id}},
                     )
-                    logger.info("AUTOPOST_MOVIE_SENT language=%s chat_id=%s message_id=%s title=%r all_languages=%s",
-                        language, chat_id, sent.id, base_name, sorted(all_languages))
+                    logger.info(
+                        "AUTOPOST_MOVIE_SENT chat_id=%s message_id=%s title=%r languages=%s",
+                        chat_id, sent.id, base_name, sorted(all_languages),
+                    )
                 except FloodWait as exc:
                     await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
                     try:
-                        sent = await _send_poster_post(bot, int(chat_id), caption_doc, text, markup)
+                        sent = await _send_poster_post(bot, chat_id, caption_doc, text, markup)
                         await collection.update_one(
                             {"_id": doc_id},
-                            {"$set": {"message_id": sent.id, "chat_id": int(chat_id)}},
+                            {"$set": {"message_id": sent.id, "chat_id": chat_id}},
                         )
-                        logger.info("AUTOPOST_MOVIE_SENT language=%s chat_id=%s message_id=%s title=%r retry=true",
-                            language, chat_id, sent.id, base_name)
+                        logger.info(
+                            "AUTOPOST_MOVIE_SENT chat_id=%s message_id=%s title=%r retry=true",
+                            chat_id, sent.id, base_name,
+                        )
                     except Exception:
-                        logger.exception("AUTOPOST_MOVIE_FAILED language=%s chat_id=%s title=%r retry=true",
-                            language, chat_id, base_name)
+                        logger.exception(
+                            "AUTOPOST_MOVIE_FAILED chat_id=%s title=%r retry=true",
+                            chat_id, base_name,
+                        )
                 except Exception:
-                    logger.exception("AUTOPOST_MOVIE_FAILED language=%s chat_id=%s title=%r",
-                        language, chat_id, base_name)
+                    logger.exception(
+                        "AUTOPOST_MOVIE_FAILED chat_id=%s title=%r",
+                        chat_id, base_name,
+                    )
         return
 
     # Series: combine every detected language that routes to the same channel
