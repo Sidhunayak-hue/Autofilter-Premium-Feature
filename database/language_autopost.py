@@ -273,7 +273,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                 legacy_docs = [
                     item for item in existing_docs
                     if int(item.get("chat_id") or 0) == chat_id
-                    and item.get("_id") != inventory_id
+                    and item.get("_id") not in {inventory_id, doc_id}
                 ]
                 canonical = await collection.find_one({"_id": doc_id})
                 candidates = ([canonical] if canonical else []) + [
