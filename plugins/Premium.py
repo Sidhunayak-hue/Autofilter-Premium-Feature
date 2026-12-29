@@ -173,7 +173,7 @@ SEARCH_NOISE_TOKENS = {
     "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali",
     "mar", "marathi", "guj", "gujarati", "kor", "korean", "jpn", "japanese",
     "nf", "netflix", "sonyliv", "amzn", "prime", "hotstar", "zee5", "jio", "aha",
-    "ofcl", "official", "full", "movie", "movies", "series", "season", "ep", "episode", "and"
+    "ofcl", "official", "full", "movie", "movies", "series", "season", "ep", "episode"
 }
 
 ALLOWED_AUTOPOST_QUALITIES = ("480p", "720p", "1080p")
