@@ -161,8 +161,9 @@ def matches_requested_title_year(
     file_year: str,
     *,
     allow_missing_file_year: bool = False,
+    ignore_conflicting_file_year: bool = False,
 ) -> bool:
-    """Match a year-qualified title, optionally tolerating unlabelled series episodes."""
+    """Match title identity while treating a series year as optional metadata."""
     query_title = re.sub(r"\s+", " ", str(query_title or "").casefold()).strip()
     file_title = re.sub(r"\s+", " ", str(file_title or "").casefold()).strip()
     # Telegram's indexed filename may abbreviate the final word in a known
@@ -174,9 +175,10 @@ def matches_requested_title_year(
     query_year = str(query_year or "").strip()
     file_year = str(file_year or "").strip()
     if query_year:
-        # Explicit conflicting years are always rejected. Missing years remain
-        # ambiguous for movies, but are normal for episodes in a selected series.
-        if file_year and file_year != query_year:
+        # Series years identify the show, but episode files may carry a
+        # different/incorrect year or omit it entirely. Callers may therefore
+        # treat the year as a hint while still requiring the title identity.
+        if file_year and file_year != query_year and not ignore_conflicting_file_year:
             return False
         if not file_year and not allow_missing_file_year:
             return False
