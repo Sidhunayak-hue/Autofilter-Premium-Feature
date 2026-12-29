@@ -118,12 +118,13 @@ def matches_catalogue_entry_identity(
     file_year: str | int | None,
     *,
     allow_missing_file_year: bool = False,
+    ignore_conflicting_file_year: bool = False,
 ) -> bool:
-    """Match picker entries by exact title and release-year identity.
+    """Match picker entries by title and release-year identity.
 
     By default, a year-qualified entry requires an exact file year. Series
-    callers may allow a missing episode-file year because the series year
-    identifies the show; a conflicting explicit year is still rejected.
+    callers may allow a missing episode-file year and ignore conflicting
+    episode metadata because the catalogue entry's year identifies the show.
     """
     normalized_entry_title = " ".join(
         str(entry_title or "").casefold().split()
@@ -147,7 +148,11 @@ def matches_catalogue_entry_identity(
     if normalized_entry_title and normalized_file_title != normalized_entry_title:
         return False
     if normalized_entry_year:
-        if normalized_file_year and normalized_file_year != normalized_entry_year:
+        if (
+            normalized_file_year
+            and normalized_file_year != normalized_entry_year
+            and not ignore_conflicting_file_year
+        ):
             return False
         if not normalized_file_year and not allow_missing_file_year:
             return False
