@@ -141,6 +141,16 @@ class SmartGroupingIdentityTests(unittest.TestCase):
         self.assertTrue(match(_file("Salaar Part 1 Ceasefire", "2023"), entry))
         self.assertTrue(match(_file("Salaar", "2023"), entry))
 
+    def test_series_selection_rejects_same_title_from_different_reboot_year(self):
+        match = self.active["_file_matches_entry"]
+        entry = {
+            "type": "series", "title": "Example", "year": "2024",
+            "season": 1,
+        }
+        self.assertFalse(match(_file("Example", "2019", season=1), entry))
+        self.assertTrue(match(_file("Example", "", season=1), entry))
+        self.assertTrue(match(_file("Example", "2024", season=1), entry))
+
     def test_series_season_identity_does_not_merge_with_movie_identity(self):
         files = [
             _file("Example", "2024", season=1),
