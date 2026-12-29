@@ -53,3 +53,33 @@ def test_explicit_conflicting_series_year_is_rejected():
         "2020",
         allow_missing_file_year=True,
     )
+
+
+def test_movie_matches_when_telegram_filename_truncates_final_title_word():
+    assert matches_requested_title_year(
+        "the hunger games sunrise on the reaping",
+        "2026",
+        "the hunger games sunrise on the reap",
+        "2026",
+        allow_missing_file_year=True,
+    )
+
+
+def test_truncated_final_word_does_not_allow_missing_title_word():
+    assert not matches_requested_title_year(
+        "the hunger games sunrise on the reaping",
+        "2026",
+        "the hunger games sunrise on",
+        "2026",
+        allow_missing_file_year=True,
+    )
+
+
+def test_truncated_final_word_does_not_allow_unrelated_prefix():
+    assert not matches_requested_title_year(
+        "the hunger games sunrise on the reaping",
+        "2026",
+        "the hunger games sunrise on the reapocalypse",
+        "2026",
+        allow_missing_file_year=True,
+    )
