@@ -240,26 +240,26 @@ def matches_requested_title_year(
         if not query_tokens:
             return False
 
-        # Series episode files can be searched with a single-character typo
-        # in the requested show title (for example, "Moon Night" for
-        # "Moon Knight"). Keep this limited to series candidates, equal token
-        # counts, and exactly one edit in exactly one token. Movie matching
-        # remains strict, and multi-word/partial-title guesses are rejected.
+        # Series episode filenames are often incomplete or slightly
+        # different from the canonical show title. For series candidates,
+        # require the requested words to be represented by close indexed
+        # tokens, but allow extra canonical words (e.g. "Orange is the Black"
+        # -> "Orange is the New Black") and small spelling differences
+        # (e.g. "Moon Night" -> "Moon Knight"). Keep this series-only so
+        # movie title/year matching remains strict.
         file_tokens = file_title.split()
-        if ignore_conflicting_file_year and len(file_tokens) == len(query_tokens):
-            edited_tokens = 0
-            for requested_token, indexed_token in zip(query_tokens, file_tokens):
-                if requested_token == indexed_token:
-                    continue
-                if (
-                    len(requested_token) < 4
-                    or len(indexed_token) < 4
-                    or _single_edit_distance(requested_token, indexed_token) != 1
-                ):
-                    edited_tokens = 2
-                    break
-                edited_tokens += 1
-            if edited_tokens == 1:
+        if ignore_conflicting_file_year:
+            token_scores = [
+                max(
+                    (difflib.SequenceMatcher(None, token, found).ratio() for found in file_tokens),
+                    default=0.0,
+                )
+                for token in query_tokens
+            ]
+            title_ratio = difflib.SequenceMatcher(
+                None, query_title, file_title
+            ).ratio()
+            if token_scores and min(token_scores) >= 0.72 and title_ratio >= 0.72:
                 return True
 
         # One verified catalogue title has a stable shortened index form:
