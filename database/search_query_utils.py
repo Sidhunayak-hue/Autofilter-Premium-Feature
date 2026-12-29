@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import difflib
 
 
 def normalize_search_punctuation(value: str) -> str:
@@ -146,13 +147,33 @@ def matches_catalogue_entry_identity(
         ).strip()
 
     if normalized_entry_title and normalized_file_title != normalized_entry_title:
-        return False
-    if normalized_entry_year:
-        if (
-            normalized_file_year
-            and normalized_file_year != normalized_entry_year
-            and not ignore_conflicting_file_year
-        ):
+        if not ignore_conflicting_file_year:
+            return False
+        # For series, the episode filename is not required to reproduce the
+        # catalogue title verbatim. Accept a close title when the requested
+        # words are still represented (e.g. "Moon Night" -> "Moon Knight",
+        # or "Orange is the Black" -> "Orange is the New Black").
+        requested_tokens = normalized_entry_title.split()
+        indexed_tokens = normalized_file_title.split()
+        if not requested_tokens or not indexed_tokens:
+            return False
+        token_scores = [
+            max(
+                (difflib.SequenceMatcher(None, token, found).ratio() for found in indexed_tokens),
+                default=0.0,
+            )
+            for token in requested_tokens
+        ]
+        title_ratio = difflib.SequenceMatcher(
+            None, normalized_entry_title, normalized_file_title
+        ).ratio()
+        if min(token_scores) < 0.72 or title_ratio < 0.72:
+            return False
+    # A series year identifies the show, not each episode file. When the
+    # caller marks a candidate as a series episode, neither missing nor
+    # conflicting filename year metadata can reject the title match.
+    if normalized_entry_year and not ignore_conflicting_file_year:
+        if normalized_file_year and normalized_file_year != normalized_entry_year:
             return False
         if not normalized_file_year and not allow_missing_file_year:
             return False
