@@ -214,6 +214,22 @@ def matches_requested_title_year(
         ):
             return True
 
+        # Telegram filenames can be cut off at the end of a title while
+        # retaining the release year (e.g. "Sunrise on the Reap" for
+        # "Sunrise on the Reaping"). Accept only a final-token prefix of at
+        # least four characters, with every preceding title token identical.
+        # This is deliberately one-way and limited to the final word so it
+        # cannot turn broad partial-title searches into unrelated matches.
+        file_tokens = file_title.split()
+        if (
+            len(file_tokens) == len(query_tokens)
+            and len(file_tokens) >= 2
+            and file_tokens[:-1] == query_tokens[:-1]
+            and len(file_tokens[-1]) >= 4
+            and query_tokens[-1].startswith(file_tokens[-1])
+        ):
+            return True
+
         flexible_title = r" ".join(
             re.escape(token) for token in query_tokens
         )
