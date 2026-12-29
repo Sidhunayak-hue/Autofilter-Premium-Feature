@@ -1223,7 +1223,14 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         title_tokens = set(norm_title.split())
 
         if len(q_tokens) > 1:
-            phrase_match = bool(
+            # The candidate fetch stage accepts exact compact title identity
+            # (e.g. "Vision Quest" -> "VisionQuest"). Apply the same rule
+            # while building picker entries, otherwise episodic candidates
+            # are found but discarded here and the normal file list is shown.
+            compact_exact_match = (
+                compact_title_key(q) == compact_title_key(norm_title)
+            )
+            phrase_match = compact_exact_match or bool(
                 re.search(
                     rf"(?<![a-z0-9]){re.escape(q)}(?![a-z0-9])",
                     norm_title,
@@ -1280,7 +1287,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
 
 
         exact_match = int(
-            norm_title == q or norm_title.startswith(q + " ")
+            norm_title == q
+            or compact_title_key(norm_title) == compact_title_key(q)
+            or norm_title.startswith(q + " ")
         )
         token_overlap = len(q_tokens & title_tokens)
         score = exact_match * 100 + token_overlap * 20 + ratio * 10
@@ -1569,8 +1578,18 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     single_entry_identity = simplify_search_query(
         f"{entries[0].get('title') or entries[0].get('label') or ''} {single_entry_year}"
     ) if len(entries) == 1 else ""
-    single_entry_exact = bool(query_norm and single_entry_title == query_norm)
-    single_entry_exact_with_year = bool(query_norm and single_entry_identity == query_norm)
+    single_entry_exact = bool(
+        query_norm and (
+            single_entry_title == query_norm
+            or compact_title_key(single_entry_title) == compact_title_key(query_norm)
+        )
+    )
+    single_entry_exact_with_year = bool(
+        query_norm and (
+            single_entry_identity == query_norm
+            or compact_title_key(single_entry_identity) == compact_title_key(query_norm)
+        )
+    )
 
     # A single unambiguous title/year match should open directly, even for
     # three-word queries such as "Wonder Woman 2017". File count is not title
