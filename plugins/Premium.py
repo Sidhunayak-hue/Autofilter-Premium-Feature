@@ -1181,11 +1181,9 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
             alias.get("title") if alias else parsed_title
         )
         media_type = "series" if parsed.get("season") is not None else "movie"
-        scope = (
-            media_type,
-            canonical,
-            parsed.get("season") if media_type == "series" else None,
-        )
+        # Infer series years across all seasons of the same show identity.
+        # The season remains part of the final bucket key, not the year scope.
+        scope = (media_type, canonical)
         parsed_year = str(parsed.get("year") or "").strip()
         if parsed_year:
             known_years.setdefault(scope, set()).add(parsed_year)
