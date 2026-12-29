@@ -4852,6 +4852,7 @@ async def _run_exact_deep_link_search(
 
     if not exact:
         detail = f"{title} ({request['year']})" if request["year"] else title
+        await send_no_files_log(client, message, raw_text)
         await message.reply_photo(
             photo=NO_RESULTS_IMAGE,
             caption=(
@@ -4930,6 +4931,7 @@ async def auto_filter(
                 ordered = sort_episode_files(direct_files)
                 total_results = len(ordered)
                 if total_results == 0:
+                    await send_no_files_log(client, message, direct_search or message.text)
                     return await advantage_spell_chok(client, message)
                 files = ordered[:page_size]
                 offset = page_size if total_results > page_size else ""
