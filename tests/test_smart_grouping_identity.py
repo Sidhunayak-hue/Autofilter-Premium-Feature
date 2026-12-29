@@ -20,6 +20,7 @@ def _load_active_functions():
         "re": re,
         "difflib": difflib,
         "parse_file_entry": lambda file: file.info,
+        "_extract_file_season": lambda file: file.info.get("season"),
         "simplify_search_query": lambda value: re.sub(
             r"[^a-z0-9]+", " ", str(value or "").casefold()
         ).strip(),
