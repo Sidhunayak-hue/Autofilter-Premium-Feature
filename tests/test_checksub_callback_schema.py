@@ -21,30 +21,22 @@ class ChecksubCallbackSchemaTests(unittest.TestCase):
 
         self.assertEqual(len(matches), 1, "Expected one active checksub callback branch")
         branch = matches[0]
-        statements = branch.body
-        guard_index = next(
-            i for i, stmt in enumerate(statements)
-            if isinstance(stmt, ast.Try)
+        handler_try = next(stmt for stmt in branch.body if isinstance(stmt, ast.Try))
+        guard_line = next(
+            child.lineno for child in ast.walk(handler_try)
+            if isinstance(child, ast.If)
+            and "len(callback_parts) != 3" in ast.unparse(child.test)
+        )
+        unpack_line = next(
+            child.lineno for child in ast.walk(handler_try)
+            if isinstance(child, ast.Assign)
             and any(
-                isinstance(child, ast.If)
-                and "len(callback_parts) != 3" in ast.unparse(child.test)
-                for child in ast.walk(stmt)
+                isinstance(target, (ast.Tuple, ast.List))
+                and len(target.elts) == 3
+                for target in child.targets
             )
         )
-        unpack_index = next(
-            i for i, stmt in enumerate(statements)
-            if isinstance(stmt, ast.Try)
-            and any(
-                isinstance(child, ast.Assign)
-                and any(
-                    isinstance(target, (ast.Tuple, ast.List))
-                    and len(target.elts) == 3
-                    for target in child.targets
-                )
-                for child in ast.walk(stmt)
-            )
-        )
-        self.assertLess(guard_index, unpack_index)
+        self.assertLess(guard_line, unpack_line)
 
     def test_stale_callback_gets_user_facing_expired_button_message(self):
         source = (ROOT / "plugins" / "Premium.py").read_text(encoding="utf-8")
