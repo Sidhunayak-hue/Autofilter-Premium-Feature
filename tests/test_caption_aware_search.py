@@ -83,3 +83,25 @@ def test_truncated_final_word_does_not_allow_unrelated_prefix():
         "2026",
         allow_missing_file_year=True,
     )
+
+
+def test_series_title_match_ignores_conflicting_year_metadata():
+    assert matches_requested_title_year(
+        "dark",
+        "2017",
+        "dark",
+        "2020",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
+
+
+def test_series_title_match_works_without_year_metadata():
+    assert matches_requested_title_year(
+        "dark",
+        "2017",
+        "dark",
+        "",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
