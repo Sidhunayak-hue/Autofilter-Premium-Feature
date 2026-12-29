@@ -482,6 +482,7 @@ def _file_matches_entry(file, entry: dict) -> bool:
         file_title,
         file_year,
         allow_missing_file_year=(entry.get("type") == "series"),
+        ignore_conflicting_file_year=(entry.get("type") == "series"),
     ):
         return False
 
@@ -1124,6 +1125,7 @@ def build_search_entries(query: str, files: list, limit: int = 15) -> list[dict]
         if not matches_requested_title_year(
             q, query_year, norm_title, file_year,
             allow_missing_file_year=True,
+            ignore_conflicting_file_year=(_extract_file_season(f) is not None),
         ):
             continue
 
@@ -4951,11 +4953,13 @@ async def auto_filter(
                                 requested_year,
                                 parsed_title,
                                 parsed_year,
-                                # A release year is a disambiguation signal, not
-                                # a mandatory filename token. Exact title matches
-                                # may omit the year; explicit conflicting years
-                                # are still rejected by the shared matcher.
+                                # For series episodes, the show title is the
+                                # identity; release-year metadata is optional and
+                                # must not block a title match.
                                 allow_missing_file_year=True,
+                                ignore_conflicting_file_year=(
+                                    _extract_file_season(candidate) is not None
+                                ),
                             )
                             if is_year_match:
                                 year_matches.append(candidate)
