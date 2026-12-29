@@ -93,6 +93,8 @@ async def record_trending_search(query_text: str):
         logger.warning("Could not record trending search '%s': %s", query, e)
 
 
+# Poster metadata is optional; it must never hold search results indefinitely.
+POSTER_LOOKUP_TIMEOUT_SECONDS = 2.5
 MAX_TELEGRAM_TEXT_LEN = 4096
 DEFAULT_DELETE_SECONDS = int(globals().get("DELETE_TIME", 90) or 90)
 PICKER_COLLECTION_NAME = "simplified_pickers"
@@ -591,10 +593,35 @@ async def get_search_poster_url(query_text: str):
     return None
 
 
+async def _resolve_poster_for_result(query_text: str, poster_task=None):
+    """Resolve optional poster metadata with a hard deadline for result delivery."""
+    task = poster_task
+    if task is None:
+        task = asyncio.create_task(get_search_poster_url(query_text))
+
+    try:
+        return await asyncio.wait_for(
+            task,
+            timeout=POSTER_LOOKUP_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        # wait_for cancels the stalled lookup. The caller can still send the
+        # normal text result with its original buttons and pagination state.
+        logger.warning(
+            "POSTER_LOOKUP_TIMEOUT query=%r timeout_seconds=%.1f",
+            query_text,
+            POSTER_LOOKUP_TIMEOUT_SECONDS,
+        )
+        return None
+    except Exception:
+        logger.exception("POSTER_LOOKUP_FAILED query=%r", query_text)
+        return None
+
+
 async def send_result_message(message, query_text: str, caption: str, reply_markup, poster_task=None):
     send_started = time.perf_counter()
     poster_started = time.perf_counter()
-    poster = await poster_task if poster_task is not None else await get_search_poster_url(query_text)
+    poster = await _resolve_poster_for_result(query_text, poster_task=poster_task)
     poster_ms = (time.perf_counter() - poster_started) * 1000
 
     if poster and len(caption) <= 1024:
