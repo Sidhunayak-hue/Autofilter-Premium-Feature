@@ -1643,7 +1643,7 @@ async def send_search_issue_log(
     issue_type: str,
     corrected_query: str | None = None,
 ):
-    """Send failed requests and spelling corrections to the configured admin log channel."""
+    """Send search failures and spelling issues in the familiar Database log style."""
     log_chat = globals().get("LOG_CHANNEL")
     if not log_chat or int(log_chat) == -100:
         logger.error(
@@ -1657,34 +1657,45 @@ async def send_search_issue_log(
         chat = getattr(message, "chat", None)
         user_id = getattr(user, "id", 0) if user else 0
         user_name = getattr(user, "first_name", None) or "Unknown"
-        username = getattr(user, "username", None) if user else None
         safe_query = (query_text or getattr(message, "text", "") or "").strip()
+        normalized_type = str(issue_type).upper()
+
+        if normalized_type == "NO_RESULTS":
+            heading = "#No Files Found for this request,"
+        elif normalized_type == "SPELLING_CORRECTED":
+            heading = "#Spelling Corrected"
+        elif normalized_type == "SPELLING_SUGGESTION":
+            heading = "#Spelling Mistake / Did You Mean"
+        elif normalized_type == "FUZZY_MATCH":
+            heading = "#Possible Spelling Mistake"
+        else:
+            heading = "#Search Issue"
+
+        # Keep the same compact layout used by the existing Database log posts.
         lines = [
-            f"#SEARCH_{html.escape(str(issue_type).upper())}",
+            heading,
             "",
-            f"ID : <code>{user_id}</code>",
+            f'id : <a href="tg://user?id={user_id}">{user_id}</a>',
             f"Name : {html.escape(str(user_name))}",
+            "",
+            f"Message : <code>{html.escape(safe_query)}</code>",
         ]
-        if username:
-            lines.append(f"Username : @{html.escape(str(username))}")
-        if chat:
-            lines.extend([
-                f"Chat : {html.escape(str(getattr(chat, 'title', None) or getattr(chat, 'id', 'Unknown')))}",
-                f"Chat ID : <code>{getattr(chat, 'id', 0)}</code>",
-            ])
-        lines.extend(["", f"Original request : <code>{html.escape(safe_query)}</code>"])
         if corrected_query:
-            lines.append(
-                f"Corrected title : <code>{html.escape(str(corrected_query).strip())}</code>"
-            )
+            label = "Corrected title" if normalized_type == "SPELLING_CORRECTED" else "Did you mean"
+            lines.append(f"{label} : <code>{html.escape(str(corrected_query).strip())}</code>")
+        if normalized_type == "NO_RESULTS":
+            lines.extend(["", "ignore if spelling is wrong"])
+
         await client.send_message(
             chat_id=int(log_chat),
-            text="\n".join(lines),
+            text="\\n".join(lines),
             parse_mode=enums.ParseMode.HTML,
+            disable_web_page_preview=True,
         )
         logger.info(
-            "SEARCH_ISSUE_LOG_SENT type=%s user_id=%s query=%r corrected=%r",
-            issue_type, user_id, safe_query, corrected_query,
+            "SEARCH_ISSUE_LOG_SENT type=%s user_id=%s query=%r corrected=%r chat_id=%s",
+            normalized_type, user_id, safe_query, corrected_query,
+            getattr(chat, "id", None),
         )
         return True
     except Exception:
@@ -1700,6 +1711,7 @@ async def send_no_files_log(client, message, query_text: str):
     return await send_search_issue_log(
         client, message, query_text, issue_type="NO_RESULTS"
     )
+
 
 
 def extract_season_episode(file) -> tuple[int, int] | None:
