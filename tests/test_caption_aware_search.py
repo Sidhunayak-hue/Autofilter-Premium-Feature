@@ -105,3 +105,35 @@ def test_series_title_match_works_without_year_metadata():
         allow_missing_file_year=True,
         ignore_conflicting_file_year=True,
     )
+
+
+def test_series_title_allows_one_character_typo_with_missing_episode_year():
+    assert matches_requested_title_year(
+        "moon night",
+        "2022",
+        "moon knight",
+        "",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
+
+
+def test_movie_title_does_not_allow_one_character_typo():
+    assert not matches_requested_title_year(
+        "moon night",
+        "2022",
+        "moon knight",
+        "2022",
+        allow_missing_file_year=True,
+    )
+
+
+def test_series_title_rejects_multiple_character_typos():
+    assert not matches_requested_title_year(
+        "moon nite",
+        "2022",
+        "moon knight",
+        "",
+        allow_missing_file_year=True,
+        ignore_conflicting_file_year=True,
+    )
