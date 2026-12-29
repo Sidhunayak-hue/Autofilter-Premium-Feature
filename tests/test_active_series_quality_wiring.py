@@ -42,6 +42,13 @@ class ActiveSeriesQualityWiringTests(unittest.TestCase):
         )
         self.assertIn("_filter_files_by_quality_and_language", helper)
 
+    def test_active_picker_builder_accepts_exact_compact_title_identity(self):
+        helper = _function_source(
+            ROOT / "plugins" / "Premium.py", "build_search_entries"
+        )
+        self.assertIn("compact_title_key(q) == compact_title_key(norm_title)", helper)
+        self.assertIn("compact_title_key(single_entry_title) == compact_title_key(query_norm)", helper)
+
     def test_active_premium_fuzzy_fallback_accepts_exact_compact_title_identity(self):
         helper = _function_source(
             ROOT / "plugins" / "Premium.py", "_fetch_candidate_files"
