@@ -2026,7 +2026,8 @@ async def _fetch_candidate_files(
                         if ident in seen_fuzzy:
                             continue
                         seen_fuzzy.add(ident)
-                        fuzzy_files.append((min(token_scores), candidate))
+                        match_score = 1.0 if compact_exact_match else min(token_scores)
+                        fuzzy_files.append((match_score, candidate))
                 if fuzzy_files:
                     fuzzy_files.sort(key=lambda item: item[0], reverse=True)
                     # Keep only candidates close to the best score so a typo
