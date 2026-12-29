@@ -1841,6 +1841,8 @@ async def _fetch_candidate_files(
     loop = asyncio.get_running_loop()
     cached_query = QUERY_POOL_CACHE.get(query_cache_key)
     if cached_query and loop.time() - cached_query[0] < 20:
+        if issue_context is not None and len(cached_query) > 2:
+            issue_context["fuzzy_title"] = cached_query[2]
         logger.info("SEARCH_TIMING stage=query_cache query=%r ms=%.1f files=%d", search_query, (time.perf_counter() - fetch_started) * 1000, len(cached_query[1]))
         return list(cached_query[1])
 
@@ -2024,7 +2026,10 @@ async def _fetch_candidate_files(
                             "Bounded fuzzy DB fallback matched query=%r files=%d best_score=%.3f",
                             search_query, len(accepted), best_score,
                         )
-                        QUERY_POOL_CACHE[query_cache_key] = (loop.time(), list(accepted))
+                        fuzzy_title = str(parse_file_entry(accepted[0]).get("title") or "").strip()
+                        QUERY_POOL_CACHE[query_cache_key] = (
+                            loop.time(), list(accepted), fuzzy_title
+                        )
                         if len(QUERY_POOL_CACHE) > 300:
                             QUERY_POOL_CACHE.pop(next(iter(QUERY_POOL_CACHE)))
                         if key:
