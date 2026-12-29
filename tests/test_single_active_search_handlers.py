@@ -26,7 +26,12 @@ class SingleActiveSearchHandlerTests(unittest.TestCase):
             for node in commands_tree.body
             if isinstance(node, ast.ImportFrom)
         ]
-        self.assertIn(("Premium", {"auto_filter"}), imports)
+        premium_import = next(
+            (names for module, names in imports if module == "Premium"),
+            set(),
+        )
+        self.assertIn("auto_filter", premium_import)
+        self.assertIn("record_trending_search", premium_import)
         self.assertFalse(any(module == "pmfilter" for module, _ in imports))
 
         premium_tree = _tree(ROOT / "plugins" / "Premium.py")
