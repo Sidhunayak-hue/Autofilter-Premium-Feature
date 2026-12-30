@@ -858,9 +858,13 @@ async def start(client, message):
     if not has_premium: 
         try:
             btn = []
-            chat = int(data.split("_", 2)[1])
-            settings      = await get_settings(chat)
-            fsub_channels = list(dict.fromkeys((settings.get('fsub', []) if settings else [])+ AUTH_CHANNELS)) 
+            # The second payload field is a group ID only for legacy file links.
+            # Some valid file identifiers/title slugs are non-numeric (e.g. "nightborn").
+            # In that case, skip group-specific settings but still enforce global Force Sub.
+            chat = grp_id if grp_id else None
+            settings = await get_settings(chat) if chat is not None else None
+            group_fsub_channels = (settings.get("fsub", []) if settings else []) or []
+            fsub_channels = list(dict.fromkeys(group_fsub_channels + list(AUTH_CHANNELS or []))) 
 
             # Check both subscription groups concurrently when both are configured.
             sub_tasks = []
