@@ -26,7 +26,6 @@ _SEARCH_METADATA_WORDS = {
     "quality", "resolution", "print", "video", "file", "files",
     "movie", "movies", "series", "episode", "episodes", "ep", "eps",
     "season", "seasons", "esub", "sub", "subs", "subtitle", "subtitles",
-    "360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k",
     "webrip", "webdl", "bluray", "brrip", "bdrip", "hdrip", "hdcam",
     "hdtc", "camrip", "tvrip", "hdtv", "dvdrip", "dvdscr", "predvd",
     "mkv", "mp4", "avi", "mov", "webm", "aac", "ac3", "eac3", "dts",
@@ -46,7 +45,6 @@ def normalize_search_title_query(query: str) -> str:
     text = re.sub(r"\b(?:all\s+)?seasons?\b", " ", text)
     text = re.sub(r"\b(?:one|\d+(?:\.\d+)?)\s*(?:gb|mb)\b", " ", text)
     text = re.sub(r"\blanguage\s+(?:are\s+)?(?:normal|any|all)\b", " ", text)
-    text = re.sub(r"\b(?:full\s*hd|high\s+definition)\b", " ", text)
     tokens = normalize_search_punctuation(text).split()
     return " ".join(token for token in tokens if token not in _SEARCH_METADATA_WORDS)
 
