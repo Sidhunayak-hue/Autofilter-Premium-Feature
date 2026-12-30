@@ -118,6 +118,10 @@ async def is_subscribed(bot, user_id, fsub_channels):
                         "expires_at": {"$gt": now},
                     })
                     if pending:
+                        logger.info(
+                            "FORCE_SUB_PENDING_REQUEST_FOUND bot_id=%s channel_id=%s user_id=%s",
+                            bot_id, channel_id, user_id
+                        )
                         return InlineKeyboardButton(
                             "⏳ Request Pending",
                             callback_data="fsub_pending"
