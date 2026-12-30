@@ -6,15 +6,49 @@ import difflib
 
 
 def normalize_search_punctuation(value: str) -> str:
-    """Normalize apostrophes and punctuation like the file indexer does."""
+    """Normalize punctuation while keeping possessive apostrophes from becoming stray tokens."""
     separators = str.maketrans({
         "'": " ", "’": " ", "‘": " ", "ʼ": " ", "＇": " ",
         ".": " ", "_": " ", "-": " ", ":": " ", "/": " ",
         "\\": " ", "(": " ", ")": " ", "[": " ", "]": " ",
-        "{": " ", "}": " ", "+": " ",
+        "{": " ", "}": " ", "+": " ", "&": " ", "!": " ",
+        "?": " ", ",": " ", ";": " ",
     })
-    text = str(value or "").casefold().translate(separators)
-    return re.sub(r"\s+", " ", text).strip()
+    text = str(value or "").casefold()
+    text = re.sub(r"(?<=[a-z0-9])['’]s\\b", "", text)
+    text = text.translate(separators)
+    return re.sub(r"\\s+", " ", text).strip()
+
+
+_SEARCH_METADATA_WORDS = {
+    "hd", "fhd", "uhd", "hdr", "hdr10", "sdr", "sd",
+    "audio", "audios", "language", "languages",
+    "quality", "resolution", "print", "video", "file", "files",
+    "movie", "movies", "series", "episode", "episodes", "ep", "eps",
+    "season", "seasons", "esub", "sub", "subs", "subtitle", "subtitles",
+    "360p", "480p", "540p", "720p", "1080p", "1440p", "2160p", "4k",
+    "webrip", "webdl", "bluray", "brrip", "bdrip", "hdrip", "hdcam",
+    "hdtc", "camrip", "tvrip", "hdtv", "dvdrip", "dvdscr", "predvd",
+    "mkv", "mp4", "avi", "mov", "webm", "aac", "ac3", "eac3", "dts",
+    "hevc", "x264", "x265",
+    "english", "eng", "hindi", "hin", "telugu", "tel", "thelugu",
+    "telgu", "telegu", "tamil", "tam", "thamil", "malayalam", "mal",
+    "kannada", "kan", "kannad", "punjabi", "pun", "bengali", "ben",
+    "marathi", "mar", "gujarati", "guj", "korean", "kor", "japanese", "jpn",
+}
+
+
+def normalize_search_title_query(query: str) -> str:
+    """Remove release, audio, quality, language, and episode-request metadata from a title query."""
+    text = str(query or "").casefold()
+    text = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", text)
+    text = re.sub(r"\\b(?:all\\s+)?(?:episodes?|eps?)\\b", " ", text)
+    text = re.sub(r"\\b(?:all\\s+)?seasons?\\b", " ", text)
+    text = re.sub(r"\\b(?:one|\\d+(?:\\.\\d+)?)\\s*(?:gb|mb)\\b", " ", text)
+    text = re.sub(r"\\blanguage\\s+(?:are\\s+)?(?:normal|any|all)\\b", " ", text)
+    text = re.sub(r"\\b(?:full\\s*hd|high\\s+definition)\\b", " ", text)
+    tokens = normalize_search_punctuation(text).split()
+    return " ".join(token for token in tokens if token not in _SEARCH_METADATA_WORDS)
 
 def build_search_tokens(*values: str | None) -> list[str]:
     """Build deterministic tokens for the MongoDB multikey search index.
@@ -46,7 +80,7 @@ def extract_requested_language(query: str) -> str | None:
     """Extract a supported language constraint from a Get Files deep link."""
     text = str(query or "").casefold()
     aliases = {
-        "telugu": ("telugu", "tel"),
+        "telugu": ("telugu", "tel", "thelugu", "telgu", "telegu"),
         "tamil": ("tamil", "tam"),
         "malayalam": ("malayalam", "mal"),
         "kannada": ("kannada", "kan"),
@@ -193,6 +227,19 @@ def matches_catalogue_entry_identity(
     return True
 
 
+def _title_identity_tokens(value: str) -> list[str]:
+    """Compare base movie identities without articles or a trailing volume/part label."""
+    tokens = normalize_search_punctuation(value).split()
+    tokens = [token for token in tokens if token not in {"a", "an", "the"}]
+    if (
+        len(tokens) >= 2
+        and tokens[-2] in {"vol", "volume", "part", "chapter"}
+        and (tokens[-1].isdigit() or tokens[-1] in {"i", "ii", "iii", "iv", "v"})
+    ):
+        tokens = tokens[:-2]
+    return tokens
+
+
 def _single_edit_distance(left: str, right: str) -> int:
     """Return Levenshtein distance, stopping once it exceeds one edit."""
     if abs(len(left) - len(right)) > 1:
@@ -252,6 +299,15 @@ def matches_requested_title_year(
         query_tokens = query_title.split()
         if not query_tokens:
             return False
+
+        # Movie uploads may omit an article from the request and append a
+        # volume/part suffix to the indexed filename. The release year has
+        # already been checked above, so compare these narrowly normalized
+        # base identities before applying the stricter fallback rules.
+        query_identity = _title_identity_tokens(query_title)
+        file_identity = _title_identity_tokens(file_title)
+        if query_identity and query_identity == file_identity:
+            return True
 
         # Series episode filenames are often incomplete or slightly
         # different from the canonical show title. For series candidates,
