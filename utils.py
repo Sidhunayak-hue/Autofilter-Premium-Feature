@@ -84,11 +84,11 @@ async def is_req_subscribed(bot, user_id, rqfsub_channels):
 
 async def is_subscribed(bot, user_id, fsub_channels):
     btn = []
-    # Known public invite links for channels that may not expose an invite
-    # link to the bot. Membership is still checked using the numeric chat ID.
-    public_links = {
-        -1003257633958: "https://t.me/TrollerMawa_Ofcl",
-    }
+    bot_id = getattr(getattr(bot, "me", None), "id", None) or (await bot.get_me()).id
+    bot_settings = await db.botcol.find_one({"bot_id": bot_id}) or {}
+    link_modes = bot_settings.get("FORCE_SUB_LINK_MODES", {}) or {}
+    # Keep the existing public link as a fallback only for the legacy channel.
+    public_links = {-1003257633958: "https://t.me/TrollerMawa_Ofcl"}
 
     async def check_channel(channel_id):
         try:
@@ -100,18 +100,16 @@ async def is_subscribed(bot, user_id, fsub_channels):
             return None
         except UserNotParticipant:
             try:
-                link = public_links.get(int(channel_id)) if str(channel_id).lstrip("-").isdigit() else None
-                if not link:
-                    chat = await bot.get_chat(channel_id)
-                    if getattr(chat, "username", None):
-                        link = f"https://t.me/{chat.username}"
-                    else:
-                        invite_link = await bot.create_chat_invite_link(channel_id)
-                        link = invite_link.invite_link
-                    title = chat.title
-                else:
-                    title = "TrollerMawa Official"
-                return InlineKeyboardButton("📌 Join Updates Channel 📌", url=link)
+                chat = await bot.get_chat(channel_id)
+                mode = link_modes.get(str(int(channel_id)), "direct")
+                # Request mode must use a Telegram join-request invite, even for public channels.
+                invite_link = await bot.create_chat_invite_link(
+                    channel_id,
+                    creates_join_request=(mode == "request")
+                )
+                link = invite_link.invite_link
+                button_text = "📨 Request to Join" if mode == "request" else "📌 Join Updates Channel 📌"
+                return InlineKeyboardButton(button_text, url=link)
             except Exception as e:
                 logger.exception("Could not create force-sub join link for %s", channel_id)
                 raise RuntimeError(
