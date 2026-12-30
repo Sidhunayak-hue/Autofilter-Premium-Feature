@@ -18,7 +18,7 @@ def normalize_search_punctuation(value: str) -> str:
 
 
 _SEARCH_METADATA_WORDS = {
-    "hd", "fhd", "uhd", "hdr", "hdr10", "sdr", "sd",
+    "hd", "fhd", "uhd", "hdr", "hdr10", "sdr", "sd", "full",
     "audio", "audios", "language", "languages",
     "quality", "resolution", "print", "video", "file", "files",
     "movie", "movies", "series", "episode", "episodes", "ep", "eps",
@@ -42,6 +42,7 @@ def normalize_search_title_query(query: str) -> str:
     text = re.sub(r"\b(?:all\s+)?seasons?\b", " ", text)
     text = re.sub(r"\b(?:one|\d+(?:\.\d+)?)\s*(?:gb|mb)\b", " ", text)
     text = re.sub(r"\blanguage\s+(?:are\s+)?(?:normal|any|all)\b", " ", text)
+    text = re.sub(r"\b(?:full\s*hd|high\s+definition)\b", " ", text)
     tokens = normalize_search_punctuation(text).split()
     # These are release/request suffixes, not global stop words: language names
     # and common quality terms can also be genuine words in movie titles
