@@ -62,11 +62,19 @@ TRENDING_LIMIT = 10
 
 
 async def _get_runtime_force_sub_channels(client):
-    """Read the admin-managed global Force Sub list, falling back to env config."""
+    """Read the same per-bot Force Sub config used by /start and join-request tracking.
+
+    Do not use Database.get_bot_setting here: that legacy helper queries the
+    `id` field, while admin-managed Force Sub records are keyed by `bot_id`.
+    The old mismatch made the initial Get Files check and its Try Again callback
+    enforce different channel lists.
+    """
     bot_id = getattr(getattr(client, "me", None), "id", None)
     if not bot_id:
         bot_id = (await client.get_me()).id
-    configured = await db.get_bot_setting(bot_id, "AUTH_CHANNELS", list(AUTH_CHANNELS or []))
+
+    settings = await db.botcol.find_one({"bot_id": int(bot_id)}) or {}
+    configured = settings.get("AUTH_CHANNELS", list(AUTH_CHANNELS or []))
     channels = []
     for value in configured or []:
         try:
@@ -75,6 +83,11 @@ async def _get_runtime_force_sub_channels(client):
             continue
         if channel_id not in channels:
             channels.append(channel_id)
+
+    logger.info(
+        "FORCE_SUB_RUNTIME_CONFIG bot_id=%s channel_ids=%s",
+        bot_id, channels,
+    )
     return channels
 TRENDING_TZ = pytz.timezone("Asia/Kolkata")
 
