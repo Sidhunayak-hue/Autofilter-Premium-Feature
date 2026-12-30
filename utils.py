@@ -108,9 +108,8 @@ async def is_subscribed(bot, user_id, fsub_channels):
             return None
         except UserNotParticipant:
             try:
-                # A request-mode invite is not membership. Remember a submitted
-                # request separately so retries show its pending state, never a
-                # fresh request link, until approval or the 48-hour expiry.
+                # A submitted join request satisfies Force Sub immediately.
+                # Do not wait for admin approval before allowing file delivery.
                 if mode == "request":
                     now = datetime.now(timezone.utc)
                     pending = await pending_requests.find_one({
@@ -119,13 +118,10 @@ async def is_subscribed(bot, user_id, fsub_channels):
                     })
                     if pending:
                         logger.info(
-                            "FORCE_SUB_PENDING_REQUEST_FOUND bot_id=%s channel_id=%s user_id=%s",
+                            "FORCE_SUB_PENDING_REQUEST_ACCEPTED bot_id=%s channel_id=%s user_id=%s",
                             bot_id, channel_id, user_id
                         )
-                        return InlineKeyboardButton(
-                            "⏳ Request Pending",
-                            callback_data="fsub_pending"
-                        )
+                        return None
                     await pending_requests.delete_one({"_id": pending_key})
 
                 chat = await bot.get_chat(channel_id)
