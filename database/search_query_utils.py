@@ -6,17 +6,14 @@ import difflib
 
 
 def normalize_search_punctuation(value: str) -> str:
-    """Normalize punctuation while keeping possessive apostrophes from becoming stray tokens."""
+    """Normalize apostrophes and punctuation like the file indexer does."""
     separators = str.maketrans({
         "'": " ", "’": " ", "‘": " ", "ʼ": " ", "＇": " ",
         ".": " ", "_": " ", "-": " ", ":": " ", "/": " ",
         "\\": " ", "(": " ", ")": " ", "[": " ", "]": " ",
-        "{": " ", "}": " ", "+": " ", "&": " ", "!": " ",
-        "?": " ", ",": " ", ";": " ",
+        "{": " ", "}": " ", "+": " ",
     })
-    text = str(value or "").casefold()
-    text = re.sub(r"(?<=[a-z0-9])['’]s\b", "", text)
-    text = text.translate(separators)
+    text = str(value or "").casefold().translate(separators)
     return re.sub(r"\s+", " ", text).strip()
 
 
