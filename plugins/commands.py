@@ -332,11 +332,50 @@ async def set_force_sub_link_mode(client, message):
     if channel_id not in channels:
         return await message.reply_text("⚠️ Add this channel first with /addfsub.")
     modes[str(channel_id)] = mode
+    update_fields = {"FORCE_SUB_LINK_MODES": modes}
+    request_link = None
+
+    # Provision request links when the mode is configured, not later inside
+    # an error handler. Every subscription/retry screen can then reuse the
+    # same persistent Telegram join-request URL.
+    if mode == "request":
+        settings = await db.botcol.find_one({"bot_id": bot_id}) or {}
+        saved_links = settings.get("FORCE_SUB_INVITE_LINKS", {}) or {}
+        saved = saved_links.get(str(channel_id), {}) or {}
+        request_link = saved.get("link") if saved.get("mode") == "request" else None
+        if not request_link:
+            try:
+                invite = await client.create_chat_invite_link(
+                    channel_id,
+                    creates_join_request=True,
+                )
+                request_link = getattr(invite, "invite_link", None)
+                if not request_link:
+                    raise RuntimeError("Telegram returned an empty join-request invite link")
+            except Exception as exc:
+                logger.exception(
+                    "FORCE_SUB_REQUEST_LINK_SETUP_FAILED bot_id=%s channel_id=%s",
+                    bot_id, channel_id,
+                )
+                return await message.reply_text(
+                    "❌ Could not create the Request to Join link. "
+                    "Check that I am an administrator with invite-user permission, "
+                    "then run /setfsubmode again."
+                )
+
+        saved_links[str(channel_id)] = {"mode": "request", "link": request_link}
+        update_fields["FORCE_SUB_INVITE_LINKS"] = saved_links
+
     await db.botcol.update_one(
-        {"bot_id": bot_id}, {"$set": {"FORCE_SUB_LINK_MODES": modes}}, upsert=True
+        {"bot_id": bot_id}, {"$set": update_fields}, upsert=True
+    )
+    logger.info(
+        "FORCE_SUB_MODE_CONFIGURED bot_id=%s channel_id=%s mode=%s request_link_ready=%s",
+        bot_id, channel_id, mode, bool(request_link),
     )
     return await message.reply_text(
         f"✅ Force Sub link mode updated to <b>{mode.upper()}</b> for <code>{channel_id}</code>."
+        + ("\n📨 Request link is created and saved." if mode == "request" else "")
     )
 
 
