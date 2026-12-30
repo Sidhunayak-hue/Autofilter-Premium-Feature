@@ -185,7 +185,7 @@ async def add_force_sub_channel(client, message):
         )
     target = parts[1].strip()
     try:
-        chat = await client.get_chat(int(target) if re.fullmatch(r"-?\\d+", target) else target)
+        chat = await client.get_chat(int(target) if re.fullmatch(r"-?\d+", target) else target)
         channel_id = int(chat.id)
         bot_id = getattr(getattr(client, "me", None), "id", None) or (await client.get_me()).id
         bot_member = await client.get_chat_member(channel_id, bot_id)
@@ -217,7 +217,7 @@ async def remove_force_sub_channel(client, message):
         return await message.reply_text("Usage: <code>/delfsub -1001234567890</code> or <code>/delfsub @channelusername</code>")
     target = parts[1].strip()
     try:
-        chat = await client.get_chat(int(target) if re.fullmatch(r"-?\\d+", target) else target)
+        chat = await client.get_chat(int(target) if re.fullmatch(r"-?\d+", target) else target)
         channel_id = int(chat.id)
         bot_id = getattr(getattr(client, "me", None), "id", None) or (await client.get_me()).id
         channels = await _get_force_sub_channels(client)
