@@ -59,6 +59,23 @@ MAX_CACHE_ENTRIES = 500
 
 TRENDING_COLLECTION = "daily_trending_searches"
 TRENDING_LIMIT = 10
+
+
+async def _get_runtime_force_sub_channels(client):
+    """Read the admin-managed global Force Sub list, falling back to env config."""
+    bot_id = getattr(getattr(client, "me", None), "id", None)
+    if not bot_id:
+        bot_id = (await client.get_me()).id
+    configured = await db.get_bot_setting(bot_id, "AUTH_CHANNELS", list(AUTH_CHANNELS or []))
+    channels = []
+    for value in configured or []:
+        try:
+            channel_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if channel_id not in channels:
+            channels.append(channel_id)
+    return channels
 TRENDING_TZ = pytz.timezone("Asia/Kolkata")
 
 
@@ -4054,11 +4071,11 @@ async def cb_handler(client: Client, query: CallbackQuery):
             if kk == "getfile":
                 # Get Files links carry a title slug, not a group ID.
                 settings = {}
-                fsub_channels = list(dict.fromkeys(AUTH_CHANNELS or []))
+                fsub_channels = await _get_runtime_force_sub_channels(client)
             else:
                 chat = file_id.split("_")[0]
                 settings = await get_settings(chat) or {}
-                fsub_channels = list(dict.fromkeys((settings.get('fsub', []) if settings else []) + AUTH_CHANNELS))
+                fsub_channels = list(dict.fromkeys((settings.get('fsub', []) if settings else []) + await _get_runtime_force_sub_channels(client)))
             btn += await is_subscribed(client, actor_id, fsub_channels)
             btn += await is_req_subscribed(client, actor_id, AUTH_REQ_CHANNELS)
             if btn:
