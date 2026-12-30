@@ -884,6 +884,26 @@ def _clean_picker_source_text(value) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _strip_file_container_suffix(value: str) -> str:
+    """Remove media/archive container suffixes without touching title tokens."""
+    text = str(value or "").strip()
+    # Multipart archives and split files: .zip.001, .rar.002, .7z.003,
+    # .mkv.001, and .part01.rar.
+    text = re.sub(
+        r"(?i)(?:\\.(?:zip|rar|7z|mkv|mp4|avi|mov|webm)\\.\\d{3,}|"
+        r"\\.part\\d+\\.(?:rar|7z)|\\.r\\d{2,})$",
+        "",
+        text,
+    )
+    # Ordinary media and archive extensions.
+    text = re.sub(
+        r"(?i)\\.(?:mkv|mp4|avi|mov|webm|zip|rar|7z)$",
+        "",
+        text,
+    )
+    return text.strip()
+
+
 def parse_file_entry(file) -> dict:
     file_name = getattr(file, "file_name", None) or ""
     caption = getattr(file, "caption", None) or ""
