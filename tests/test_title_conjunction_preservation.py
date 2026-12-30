@@ -131,5 +131,32 @@ class ActiveTitleConjunctionTests(unittest.TestCase):
             self.assertEqual(ast.unparse(enabled_arg), "settings.get('auto_delete', AUTO_DELETE)")
 
 
+
+    def test_countdown_worker_reports_real_notice_update_and_has_client_fallback(self):
+        source = (ROOT / "database" / "auto_delete.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="database/auto_delete.py")
+        worker = next(
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "run_auto_delete_worker"
+        )
+        calls = [
+            node for node in ast.walk(worker)
+            if isinstance(node, ast.Call)
+        ]
+        call_names = {
+            node.func.attr for node in calls
+            if isinstance(node.func, ast.Attribute)
+        }
+        self.assertIn("edit_text", call_names)
+        self.assertIn("edit_message_text", call_names)
+        self.assertIn("get_messages", call_names)
+        worker_text = ast.unparse(worker)
+        self.assertIn("AUTO_DELETE_COUNTDOWN_UPDATED", worker_text)
+        self.assertIn("AUTO_DELETE_COUNTDOWN_NOTICE_ID_MISSING", worker_text)
+        self.assertIn("AUTO_DELETE_COUNTDOWN_NOTICE_NOT_FOUND", worker_text)
+        self.assertIn("notice_updated", worker_text)
+
+
 if __name__ == "__main__":
     unittest.main()
