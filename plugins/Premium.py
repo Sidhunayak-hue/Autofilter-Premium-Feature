@@ -1624,13 +1624,15 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
         )
     )
 
-    # A single unambiguous title/year match should open directly, even for
-    # three-word queries such as "Wonder Woman 2017". File count is not title
-    # ambiguity: several files may belong to the same movie.
-    if len(entries) == 1 and (
+    # Keep short searches (one or two words) in the title picker even when
+    # the first parsed entry is an exact match. Short names such as "Earth"
+    # can also be prefixes/parts of other catalogue titles, so auto-opening
+    # the sole first-page match can hide valid alternatives from the user.
+    # Longer, fully specified titles retain the existing direct-open behavior.
+    if len(entries) == 1 and query_word_count > 2 and (
         single_entry_exact
         or single_entry_exact_with_year
-        or (query_word_count > 3 and clear_best_match)
+        or clear_best_match
     ):
         best_entry = entries[0]
 
