@@ -4,6 +4,7 @@ import logging
 from info import *
 from imdb import Cinemagoer
 import asyncio
+from datetime import datetime, timezone
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from pyrogram.errors import InputUserDeactivated, UserNotParticipant, FloodWait, UserIsBlocked, PeerIdInvalid, ChatAdminRequired, MessageNotModified
 from pyrogram import enums
@@ -88,23 +89,44 @@ async def is_subscribed(bot, user_id, fsub_channels):
     bot_settings = await db.botcol.find_one({"bot_id": bot_id}) or {}
     link_modes = bot_settings.get("FORCE_SUB_LINK_MODES", {}) or {}
     saved_links = bot_settings.get("FORCE_SUB_INVITE_LINKS", {}) or {}
-    # Keep the existing public link as a fallback only for the legacy channel.
-    public_links = {-1003257633958: "https://t.me/TrollerMawa_Ofcl"}
+    pending_requests = db.db["force_sub_pending_requests"]
 
     async def check_channel(channel_id):
+        channel_id = int(channel_id)
+        pending_key = f"{bot_id}:{channel_id}:{int(user_id)}"
+        mode = link_modes.get(str(channel_id), "direct")
         try:
             member = await bot.get_chat_member(channel_id, user_id)
             status = getattr(member, "status", None)
             status = getattr(status, "value", status)
             if str(status).lower() not in {"owner", "administrator", "member"}:
                 raise UserNotParticipant
+            try:
+                await pending_requests.delete_one({"_id": pending_key})
+            except Exception:
+                logger.warning("Could not clear approved Force Sub request %s", pending_key, exc_info=True)
             return None
         except UserNotParticipant:
             try:
+                # A request-mode invite is not membership. Remember a submitted
+                # request separately so retries show its pending state, never a
+                # fresh request link, until approval or the 48-hour expiry.
+                if mode == "request":
+                    now = datetime.now(timezone.utc)
+                    pending = await pending_requests.find_one({
+                        "_id": pending_key,
+                        "expires_at": {"$gt": now},
+                    })
+                    if pending:
+                        return InlineKeyboardButton(
+                            "⏳ Request Pending",
+                            callback_data="fsub_pending"
+                        )
+                    await pending_requests.delete_one({"_id": pending_key})
+
                 chat = await bot.get_chat(channel_id)
-                mode = link_modes.get(str(int(channel_id)), "direct")
                 # Request mode must use a Telegram join-request invite, even for public channels.
-                saved = saved_links.get(str(int(channel_id)), {}) or {}
+                saved = saved_links.get(str(channel_id), {}) or {}
                 if saved.get("mode") == mode and saved.get("link"):
                     link = saved["link"]
                 else:
@@ -113,7 +135,7 @@ async def is_subscribed(bot, user_id, fsub_channels):
                         creates_join_request=(mode == "request")
                     )
                     link = invite_link.invite_link
-                    saved_links[str(int(channel_id))] = {"mode": mode, "link": link}
+                    saved_links[str(channel_id)] = {"mode": mode, "link": link}
                     await db.botcol.update_one(
                         {"bot_id": bot_id},
                         {"$set": {"FORCE_SUB_INVITE_LINKS": saved_links}},
