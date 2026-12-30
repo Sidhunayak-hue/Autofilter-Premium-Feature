@@ -8,6 +8,7 @@ import asyncio
 import string
 import pytz
 from .Premium import auto_filter, record_trending_search
+from database.search_query_utils import extract_requested_language
 from Script import script
 from datetime import datetime, timedelta
 from database.refer import referdb
@@ -815,6 +816,11 @@ async def start(client, message):
         deep_link_quality = quality_match.group(1).lower() if quality_match else None
         if quality_match:
             movies = movies[:quality_match.start()]
+
+        # Parse language from the untouched Get Files slug before converting
+        # separators. Pass it explicitly so language intent cannot be lost or
+        # reinterpreted by later query normalization.
+        deep_link_language = extract_requested_language(movies.replace("-", " "))
         movie = movies.replace('-', ' ')
         message.text = movie
         # Exact SxxEyy deep links must filter episode and requested language
@@ -823,7 +829,8 @@ async def start(client, message):
         # the Get Files deep link is actually about to execute its search.
         await record_trending_search(movie)
         await auto_filter(
-            client, message, deep_link=True, deep_link_quality=deep_link_quality
+            client, message, deep_link=True, deep_link_quality=deep_link_quality,
+            deep_link_language=deep_link_language,
         )
         return
     
