@@ -58,7 +58,7 @@ class ForceSubPendingRequestTests(unittest.TestCase):
             and node.name == "_get_runtime_force_sub_channels"
         )
         body = ast.unparse(function)
-        self.assertIn('{"bot_id": int(bot_id)}', body)
+        self.assertIn("{'bot_id': int(bot_id)}", body)
         self.assertNotIn("get_bot_setting", body)
         self.assertIn("FORCE_SUB_RUNTIME_CONFIG", body)
 
