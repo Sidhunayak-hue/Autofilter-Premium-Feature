@@ -87,6 +87,7 @@ async def is_subscribed(bot, user_id, fsub_channels):
     bot_id = getattr(getattr(bot, "me", None), "id", None) or (await bot.get_me()).id
     bot_settings = await db.botcol.find_one({"bot_id": bot_id}) or {}
     link_modes = bot_settings.get("FORCE_SUB_LINK_MODES", {}) or {}
+    saved_links = bot_settings.get("FORCE_SUB_INVITE_LINKS", {}) or {}
     # Keep the existing public link as a fallback only for the legacy channel.
     public_links = {-1003257633958: "https://t.me/TrollerMawa_Ofcl"}
 
@@ -103,11 +104,21 @@ async def is_subscribed(bot, user_id, fsub_channels):
                 chat = await bot.get_chat(channel_id)
                 mode = link_modes.get(str(int(channel_id)), "direct")
                 # Request mode must use a Telegram join-request invite, even for public channels.
-                invite_link = await bot.create_chat_invite_link(
-                    channel_id,
-                    creates_join_request=(mode == "request")
-                )
-                link = invite_link.invite_link
+                saved = saved_links.get(str(int(channel_id)), {}) or {}
+                if saved.get("mode") == mode and saved.get("link"):
+                    link = saved["link"]
+                else:
+                    invite_link = await bot.create_chat_invite_link(
+                        channel_id,
+                        creates_join_request=(mode == "request")
+                    )
+                    link = invite_link.invite_link
+                    saved_links[str(int(channel_id))] = {"mode": mode, "link": link}
+                    await db.botcol.update_one(
+                        {"bot_id": bot_id},
+                        {"$set": {"FORCE_SUB_INVITE_LINKS": saved_links}},
+                        upsert=True
+                    )
                 button_text = "📨 Request to Join" if mode == "request" else "📌 Join Updates Channel 📌"
                 return InlineKeyboardButton(button_text, url=link)
             except Exception as e:
