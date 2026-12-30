@@ -111,6 +111,14 @@ class ActivePremiumSearchWiringTests(unittest.TestCase):
         self.assertIn("SMART_SEARCH_YEAR_CORRECTION_FALLBACK", source)
         self.assertIn("resolve_title_correction(correction_lookup_query)", source)
         self.assertIn("corrected_year_title", source)
+        self.assertIn(
+            "group_search = _strip_season_tokens(normalize_search_title_query(search)) or search",
+            source,
+        )
+        self.assertIn(
+            "year_query_title = simplify_search_query(_strip_season_tokens(normalize_search_title_query(db_search)))",
+            source,
+        )
 
         no_candidates = next(
             node for node in ast.walk(auto_filter)
