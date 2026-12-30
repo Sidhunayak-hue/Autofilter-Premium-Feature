@@ -5153,7 +5153,7 @@ async def auto_filter(
                     # "philospher stone" can accidentally match an unrelated
                     # file and prevent the canonical title retry from running.
                     # Fuzzy catalogue corrections remain miss-only below.
-                    correction_query = normalize_search_title_query(search)
+                    correction_query = _strip_quality_tokens(normalize_search_title_query(search))
                     correction_query = re.sub(
                         r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                     )
@@ -5364,7 +5364,7 @@ async def auto_filter(
                         # Only after the normal indexed search misses, resolve the
                         # title against verified aliases and the bounded poster catalogue.
                         # This keeps the existing fast path and all file filters intact.
-                        correction_query = normalize_search_title_query(search)
+                        correction_query = _strip_quality_tokens(normalize_search_title_query(search))
                         correction_query = re.sub(
                             r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                         )
