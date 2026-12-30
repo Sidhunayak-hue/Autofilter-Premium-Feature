@@ -227,7 +227,7 @@ async def remove_force_sub_channel(client, message):
         if channel_id not in channels:
             return await message.reply_text(f"ℹ️ <b>{chat.title}</b> is not in the managed Force Sub list.")
         channels.remove(channel_id)
-        await db.update_bot_setting(bot_id, "AUTH_CHANNELS", channels)
+        await db.botcol.update_one({"bot_id": bot_id}, {"$set": {"AUTH_CHANNELS": channels}}, upsert=True)
         await message.reply_text(f"✅ Removed <b>{chat.title}</b> from Force Sub.\nRemaining channels: <b>{len(channels)}</b>.")
         logger.info("FORCE_SUB_CHANNEL_REMOVED bot_id=%s channel_id=%s by=%s", bot_id, channel_id, message.from_user.id)
     except Exception:
@@ -281,7 +281,7 @@ async def list_force_sub_channels(client, message):
             suffix = f" — @{username}" if username else ""
         except Exception:
             name, suffix = str(channel_id), " — ⚠️ unable to fetch channel"
-        lines.append(f"{index}. <b>{name}</b>{suffix}\n   <code>{channel_id}</code>")
+        lines.append(f"{index}. <b>{name}</b>{suffix} — <b>{modes.get(str(channel_id), \"direct\").upper()}</b>\\n   <code>{channel_id}</code>")
     lines.append("\nAdd: <code>/addfsub @username</code>\nRemove: <code>/delfsub channel_id</code>")
     await message.reply_text("\n".join(lines))
 
