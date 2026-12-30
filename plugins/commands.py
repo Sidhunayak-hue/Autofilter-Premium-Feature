@@ -160,20 +160,23 @@ TIMEZONE = "Asia/Kolkata"
 
 # Global Force Sub channels are stored per bot in MongoDB so admins can
 # manage them from Telegram without changing Render environment variables.
-async def _get_force_sub_channels(client):
-    bot_id = getattr(getattr(client, "me", None), "id", None)
-    if not bot_id:
-        bot_id = (await client.get_me()).id
-    configured = await db.get_bot_setting(bot_id, "AUTH_CHANNELS", list(AUTH_CHANNELS or []))
+async def _get_force_sub_config(client):
+    bot_id = getattr(getattr(client, "me", None), "id", None) or (await client.get_me()).id
+    doc = await db.botcol.find_one({"bot_id": bot_id}) or {}
+    raw_channels = doc.get("AUTH_CHANNELS", list(AUTH_CHANNELS or []))
     channels = []
-    for value in configured or []:
+    for value in raw_channels or []:
         try:
             channel_id = int(value)
         except (TypeError, ValueError):
             continue
         if channel_id not in channels:
             channels.append(channel_id)
-    return channels
+    return bot_id, channels, (doc.get("FORCE_SUB_LINK_MODES", {}) or {})
+
+
+async def _get_force_sub_channels(client):
+    return (await _get_force_sub_config(client))[1]
 
 
 @Client.on_message(filters.private & filters.command(["addfsub", "fsubadd"]) & filters.user(ADMINS), group=90)
@@ -197,7 +200,7 @@ async def add_force_sub_channel(client, message):
         if channel_id in channels:
             return await message.reply_text(f"ℹ️ <b>{chat.title}</b> is already a Force Sub channel.")
         channels.append(channel_id)
-        await db.update_bot_setting(bot_id, "AUTH_CHANNELS", channels)
+        await db.botcol.update_one({"bot_id": bot_id}, {"$set": {"AUTH_CHANNELS": channels}}, upsert=True)
         await message.reply_text(
             f"✅ <b>{chat.title}</b> added to Force Sub.\n"
             f"Total mandatory channels: <b>{len(channels)}</b>."
@@ -232,9 +235,41 @@ async def remove_force_sub_channel(client, message):
         await message.reply_text("❌ Couldn't remove that channel. Send its valid Telegram username or numeric ID.")
 
 
+
+@Client.on_message(filters.private & filters.command(["setfsubmode", "fsubmode"]) & filters.user(ADMINS), group=90)
+async def set_force_sub_link_mode(client, message):
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 3:
+        return await message.reply_text(
+            "Usage:\n<code>/setfsubmode CHANNEL_ID request</code>\n"
+            "<code>/setfsubmode CHANNEL_ID direct</code>\n"
+            "request = users request to join; direct = users join immediately."
+        )
+    try:
+        channel_id = int((await client.get_chat(parts[1])).id)
+    except Exception:
+        try:
+            channel_id = int(parts[1])
+        except ValueError:
+            return await message.reply_text("⚠️ Invalid channel ID or username.")
+    mode = parts[2].strip().lower()
+    if mode not in {"request", "direct"}:
+        return await message.reply_text("⚠️ Mode must be request or direct.")
+    bot_id, channels, modes = await _get_force_sub_config(client)
+    if channel_id not in channels:
+        return await message.reply_text("⚠️ Add this channel first with /addfsub.")
+    modes[str(channel_id)] = mode
+    await db.botcol.update_one(
+        {"bot_id": bot_id}, {"$set": {"FORCE_SUB_LINK_MODES": modes}}, upsert=True
+    )
+    return await message.reply_text(
+        f"✅ Force Sub link mode updated to <b>{mode.upper()}</b> for <code>{channel_id}</code>."
+    )
+
+
 @Client.on_message(filters.private & filters.command(["fsub", "fsublist"]) & filters.user(ADMINS), group=90)
 async def list_force_sub_channels(client, message):
-    channels = await _get_force_sub_channels(client)
+    bot_id, channels, modes = await _get_force_sub_config(client)
     if not channels:
         return await message.reply_text("Force Sub is currently disabled: no mandatory channels are configured.")
     lines = ["<b>📢 FORCE SUB CHANNELS</b>", ""]
