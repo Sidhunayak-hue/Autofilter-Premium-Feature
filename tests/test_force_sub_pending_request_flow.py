@@ -22,7 +22,7 @@ class ForceSubPendingRequestTests(unittest.TestCase):
         self.assertIn("AUTH_CHANNELS", body)
         self.assertIn("FORCE_SUB_LINK_MODES", body)
         self.assertIn("force_sub_pending_requests", body)
-        self.assertIn('"FORCE_SUB_JOIN_REQUEST_RECEIVED"', body)
+        self.assertIn("FORCE_SUB_JOIN_REQUEST_RECEIVED", body)
 
     def test_membership_check_returns_pending_state_before_reissuing_invite(self):
         source = (ROOT / "utils.py").read_text(encoding="utf-8")
@@ -32,7 +32,7 @@ class ForceSubPendingRequestTests(unittest.TestCase):
             if isinstance(node, ast.AsyncFunctionDef) and node.name == "is_subscribed"
         )
         body = ast.unparse(function)
-        self.assertIn('"force_sub_pending_requests"', body)
+        self.assertIn("force_sub_pending_requests", body)
         self.assertIn("expires_at", body)
         self.assertIn("Request Pending", body)
         self.assertLess(body.index("Request Pending"), body.index("create_chat_invite_link"))
