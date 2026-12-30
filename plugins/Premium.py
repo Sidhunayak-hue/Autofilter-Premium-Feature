@@ -890,14 +890,14 @@ def _strip_file_container_suffix(value: str) -> str:
     # Multipart archives and split files: .zip.001, .rar.002, .7z.003,
     # .mkv.001, and .part01.rar.
     text = re.sub(
-        r"(?i)(?:\\.(?:zip|rar|7z|mkv|mp4|avi|mov|webm)\\.\\d{3,}|"
-        r"\\.part\\d+\\.(?:rar|7z)|\\.r\\d{2,})$",
+        r"(?i)(?:\.(?:zip|rar|7z|mkv|mp4|avi|mov|webm)\.\d{3,}|"
+        r"\.part\d+\.(?:rar|7z)|\.r\d{2,})$",
         "",
         text,
     )
     # Ordinary media and archive extensions.
     text = re.sub(
-        r"(?i)\\.(?:mkv|mp4|avi|mov|webm|zip|rar|7z)$",
+        r"(?i)\.(?:mkv|mp4|avi|mov|webm|zip|rar|7z)$",
         "",
         text,
     )
@@ -917,12 +917,7 @@ def parse_file_entry(file) -> dict:
     # prefer the caption only when it contains a longer title prefix before
     # the season/episode marker. Keep the filename preference for movies so
     # unrelated caption text cannot broaden movie identity matching.
-    name_stem = re.sub(
-        r"\.(mkv|mp4|avi|mov|webm)$",
-        "",
-        clean_name,
-        flags=re.IGNORECASE,
-    ).strip()
+    name_stem = _strip_file_container_suffix(clean_name)
     name_tokens = simplify_search_query(name_stem).split()
     caption_tokens = simplify_search_query(clean_caption).split()
     generic_name = (
@@ -954,12 +949,7 @@ def parse_file_entry(file) -> dict:
     # Use both filename and caption for season detection.
     season_source = f"{clean_name} {clean_caption}".strip()
 
-    raw = re.sub(
-        r"\.(mkv|mp4|avi|mov|webm)$",
-        "",
-        raw,
-        flags=re.IGNORECASE,
-    )
+    raw = _strip_file_container_suffix(raw)
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
     raw = re.sub(r"[._\-]+", " ", raw)
 
@@ -1035,10 +1025,7 @@ def parse_file_entry(file) -> dict:
     # final (possibly truncated) title token from the caption; don't replace
     # the title with unrelated caption text.
     if not season and clean_caption and head:
-        caption_raw = re.sub(
-            r"\.(mkv|mp4|avi|mov|webm)$", "", clean_caption,
-            flags=re.IGNORECASE,
-        )
+        caption_raw = _strip_file_container_suffix(clean_caption)
         caption_raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", caption_raw)
         caption_raw = re.sub(r"[._\-]+", " ", caption_raw)
         caption_normalized = _RIP_COMPOUND_RE.sub(
@@ -1079,12 +1066,7 @@ def parse_file_entry(file) -> dict:
     # and year remain in the indexed caption. Keep the filename-derived title,
     # but use the caption as a metadata fallback when the filename has no year.
     if not year and clean_caption:
-        caption_raw = re.sub(
-            r"\.(mkv|mp4|avi|mov|webm)$",
-            "",
-            clean_caption,
-            flags=re.IGNORECASE,
-        )
+        caption_raw = _strip_file_container_suffix(clean_caption)
         caption_raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", caption_raw)
         caption_raw = re.sub(r"[._\-]+", " ", caption_raw)
         caption_normalized = _RIP_COMPOUND_RE.sub(
