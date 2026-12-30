@@ -95,6 +95,41 @@ class ActiveTitleConjunctionTests(unittest.TestCase):
             "thor love and thunder",
         )
 
+    def test_file_delivery_respects_auto_delete_setting(self):
+        source = (ROOT / "plugins" / "commands.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="plugins/commands.py")
+        scheduler = next(
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_schedule_file_auto_delete"
+        )
+        argument_names = {arg.arg for arg in scheduler.args.args}
+        self.assertIn("enabled", argument_names)
+        self.assertTrue(any(
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.UnaryOp)
+            and isinstance(node.test.op, ast.Not)
+            and isinstance(node.test.operand, ast.Name)
+            and node.test.operand.id == "enabled"
+            for node in ast.walk(scheduler)
+        ))
+
+        delivery_calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_schedule_file_auto_delete"
+        ]
+        self.assertEqual(len(delivery_calls), 3)
+        for call in delivery_calls:
+            enabled_arg = next(
+                (kw.value for kw in call.keywords if kw.arg == "enabled"),
+                None,
+            )
+            self.assertIsNotNone(enabled_arg)
+            self.assertIsInstance(enabled_arg, ast.Call)
+            self.assertEqual(ast.unparse(enabled_arg), "settings.get('auto_delete', AUTO_DELETE)")
+
 
 if __name__ == "__main__":
     unittest.main()
