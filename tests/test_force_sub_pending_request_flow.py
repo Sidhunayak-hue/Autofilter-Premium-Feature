@@ -48,6 +48,34 @@ class ForceSubPendingRequestTests(unittest.TestCase):
         self.assertIn("delete_one", pending_branch)
         self.assertNotIn("expires_at", pending_branch)
 
+
+    def test_retry_callback_uses_the_same_bot_id_keyed_channel_config(self):
+        source = (ROOT / "plugins" / "Premium.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="plugins/Premium.py")
+        function = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_get_runtime_force_sub_channels"
+        )
+        body = ast.unparse(function)
+        self.assertIn('{"bot_id": int(bot_id)}', body)
+        self.assertNotIn("get_bot_setting", body)
+        self.assertIn("FORCE_SUB_RUNTIME_CONFIG", body)
+
+    def test_request_mode_provisions_and_persists_invite_during_setup(self):
+        source = (ROOT / "plugins" / "commands.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="plugins/commands.py")
+        function = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "set_force_sub_link_mode"
+        )
+        body = ast.unparse(function)
+        self.assertIn("create_chat_invite_link", body)
+        self.assertIn("creates_join_request=True", body)
+        self.assertIn("FORCE_SUB_INVITE_LINKS", body)
+        self.assertIn("FORCE_SUB_REQUEST_LINK_SETUP_FAILED", body)
+
     def test_existing_get_files_retry_routes_remain_connected(self):
         premium = (ROOT / "plugins" / "Premium.py").read_text(encoding="utf-8")
         commands = (ROOT / "plugins" / "commands.py").read_text(encoding="utf-8")
