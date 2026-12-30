@@ -23,6 +23,7 @@ def _load_active_title_parser():
         "_smart_title_case",
         "_clean_picker_source_text",
         "_extract_quality_from_file",
+        "_strip_file_container_suffix",
         "parse_file_entry",
     }
     nodes = []
