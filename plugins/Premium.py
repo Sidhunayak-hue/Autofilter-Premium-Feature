@@ -1725,9 +1725,13 @@ async def send_search_issue_log(
             getattr(message, "text", None)
             or getattr(message, "caption", None)
             or ""
-        ).strip()
+        )
+        # Do not normalize or trim the user's original request for the log.
+        # This keeps language, year, quality, and other requested title details
+        # exactly as entered; HTML <code> formatting below preserves the
+        # familiar monospace/typewriter appearance.
         processed_query = str(query_text or "").strip()
-        safe_query = raw_message or processed_query or "—"
+        safe_query = raw_message if raw_message else (processed_query or "—")
         normalized_type = str(issue_type).upper()
 
         if normalized_type == "NO_RESULTS":
