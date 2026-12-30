@@ -104,10 +104,26 @@ async def run_auto_delete_worker(client):
                                     job["_id"], chat_id, notice_id,
                                 )
                             else:
-                                await notice.edit_text(
-                                    f"<b>‼️ Deleting in {remaining_seconds}s, forward quickly...</b>",
-                                    parse_mode=enums.ParseMode.HTML,
+                                countdown_text = (
+                                    f"<b>‼️ Deleting in {remaining_seconds}s, forward quickly...</b>"
                                 )
+                                try:
+                                    await notice.edit_text(
+                                        countdown_text,
+                                        parse_mode=enums.ParseMode.HTML,
+                                    )
+                                except Exception as edit_error:
+                                    # Some client wrappers return a message object whose
+                                    # bound edit method is unavailable; retry through Client.
+                                    try:
+                                        await client.edit_message_text(
+                                            chat_id=chat_id,
+                                            message_id=int(notice_id),
+                                            text=countdown_text,
+                                            parse_mode=enums.ParseMode.HTML,
+                                        )
+                                    except Exception:
+                                        raise edit_error
                                 notice_updated = True
                                 logger.info(
                                     "AUTO_DELETE_COUNTDOWN_UPDATED job=%s chat=%s notice=%s remaining=%ss",
