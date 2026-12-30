@@ -19,6 +19,14 @@ class SearchMetadataFalseNegativeTests(unittest.TestCase):
             "the paradise",
         )
         self.assertEqual(
+            normalize_search_title_query("The Paradise 2026 Full HD"),
+            "the paradise",
+        )
+        self.assertEqual(
+            normalize_search_title_query("The Paradise 2026 High Definition"),
+            "the paradise",
+        )
+        self.assertEqual(
             normalize_search_title_query("I Am Kathalan 2024 thelugu audio"),
             "i am kathalan",
         )
