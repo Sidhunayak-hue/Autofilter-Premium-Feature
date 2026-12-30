@@ -46,7 +46,12 @@ def normalize_search_title_query(query: str) -> str:
     text = re.sub(r"\b(?:one|\d+(?:\.\d+)?)\s*(?:gb|mb)\b", " ", text)
     text = re.sub(r"\blanguage\s+(?:are\s+)?(?:normal|any|all)\b", " ", text)
     tokens = normalize_search_punctuation(text).split()
-    return " ".join(token for token in tokens if token not in _SEARCH_METADATA_WORDS)
+    # These are release/request suffixes, not global stop words: language names
+    # and common quality terms can also be genuine words in movie titles
+    # ("English Vinglish", "Hindi Medium"). Strip only a trailing metadata run.
+    while tokens and tokens[-1] in _SEARCH_METADATA_WORDS:
+        tokens.pop()
+    return " ".join(tokens)
 
 
 def build_search_tokens(*values: str | None) -> list[str]:
