@@ -59,7 +59,8 @@ class ForceSubPendingRequestTests(unittest.TestCase):
         )
         body = ast.unparse(function)
         self.assertIn("{'bot_id': int(bot_id)}", body)
-        self.assertNotIn("get_bot_setting", body)
+        self.assertNotIn("db.get_bot_setting(", body)
+        self.assertIn("db.botcol.find_one", body)
         self.assertIn("FORCE_SUB_RUNTIME_CONFIG", body)
 
     def test_request_mode_provisions_and_persists_invite_during_setup(self):
