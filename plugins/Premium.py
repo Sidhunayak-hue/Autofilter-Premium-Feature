@@ -25,7 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
-from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_language, extract_requested_season, matches_requested_title_year, matches_catalogue_entry_identity, is_plausible_release_year, compact_title_key
+from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_language, extract_requested_season, matches_requested_title_year, matches_catalogue_entry_identity, is_plausible_release_year, compact_title_key, normalize_search_title_query
 from database.series_quality_utils import select_episode_quality_fallback
 import html
 import hashlib
@@ -173,7 +173,8 @@ SEARCH_NOISE_TOKENS = {
     "mal", "malayalam", "eng", "english", "pun", "punjabi", "ben", "bengali",
     "mar", "marathi", "guj", "gujarati", "kor", "korean", "jpn", "japanese",
     "nf", "netflix", "sonyliv", "amzn", "prime", "hotstar", "zee5", "jio", "aha",
-    "ofcl", "official", "full", "movie", "movies", "series", "season", "ep", "episode"
+    "ofcl", "official", "full", "movie", "movies", "series", "season", "ep", "episode",
+    "hd", "audio", "thelugu", "telgu", "telegu", "thamil"
 }
 
 ALLOWED_AUTOPOST_QUALITIES = ("480p", "720p", "1080p")
@@ -777,6 +778,7 @@ def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
 def simplify_search_query(raw_text: str) -> str:
     text = (raw_text or "").strip().lower()
     text = re.sub(r"@\S+|https?://\S+|www\.\S+", " ", text)
+    text = re.sub(r"(?<=[a-z0-9])['’]s\b", "", text)
     text = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", text)
     # Treat title punctuation (including ampersands) as separators so
     # equivalent catalogue/file spellings normalize to the same title key.
@@ -5151,7 +5153,7 @@ async def auto_filter(
                     # "philospher stone" can accidentally match an unrelated
                     # file and prevent the canonical title retry from running.
                     # Fuzzy catalogue corrections remain miss-only below.
-                    correction_query = _strip_season_tokens(_strip_quality_tokens(search))
+                    correction_query = normalize_search_title_query(search)
                     correction_query = re.sub(
                         r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                     )
@@ -5208,12 +5210,11 @@ async def auto_filter(
                     # poster/title catalogue knows it (for example Dark 2017).
                     # Search the DB by title, but preserve the original query for
                     # build_search_entries() so it can still apply the year check.
-                    db_search = re.sub(
-                        r"(?<!\d)(?:19|20)\d{2}(?!\d)",
-                        " ",
-                        search,
-                    )
-                    db_search = re.sub(r"\s+", " ", db_search).strip() or search
+                    # Keep the original request intact for logs/posters, but query
+                    # MongoDB using title-only text with release/quality/audio/
+                    # language/episode metadata removed.
+                    db_search = normalize_search_title_query(search)
+                    db_search = re.sub(r"s+", " ", db_search).strip() or search
 
                     cache_key = f"{key}:{db_search}"
                     # Overlap poster lookup with the MongoDB search.
@@ -5245,7 +5246,7 @@ async def auto_filter(
                             corrected_query=fuzzy_title,
                         )
                     if requested_year:
-                        year_query_title = simplify_search_query(_strip_season_tokens(db_search))
+                        year_query_title = simplify_search_query(normalize_search_title_query(db_search))
                         year_candidate_rows = []
                         year_matches = []
                         year_counts = {}
@@ -5288,13 +5289,17 @@ async def auto_filter(
                                 "SMART_SEARCH_YEAR_NO_MATCH query=%r requested_year=%s",
                                 search, requested_year,
                             )
-                            if poster_task and not poster_task.done():
-                                poster_task.cancel()
-                            await send_no_files_log(client, message, search)
-                            return await advantage_spell_chok(
-                                client, message, search_override=search, skip_suggestions=True
+                            # A metadata or fuzzy-title query can retrieve real
+                            # candidates whose parsed titles differ slightly.
+                            # Treat this as a miss and continue into the existing
+                            # year-aware catalogue correction path below.
+                            files, offset, total_results = [], "", 0
+                            logger.info(
+                                "SMART_SEARCH_YEAR_CORRECTION_FALLBACK query=%r year=%s",
+                                year_query_title, requested_year,
                             )
-                        files, offset, total_results = _paginate_files(candidate_pool, 0, settings)
+                        else:
+                            files, offset, total_results = _paginate_files(candidate_pool, 0, settings)
                     if requested_seasons:
                         season_files = [
                             candidate for candidate in candidate_pool
@@ -5359,14 +5364,18 @@ async def auto_filter(
                         # Only after the normal indexed search misses, resolve the
                         # title against verified aliases and the bounded poster catalogue.
                         # This keeps the existing fast path and all file filters intact.
-                        correction_query = _strip_season_tokens(_strip_quality_tokens(search))
+                        correction_query = normalize_search_title_query(search)
                         correction_query = re.sub(
                             r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                         )
                         correction_query = re.sub(r"\s+", " ", correction_query).strip()
                         correction = None
                         if settings.get("spell_check", True) and correction_query:
-                            correction = await resolve_title_correction(correction_query)
+                            correction_lookup_query = (
+                                f"{correction_query} {requested_year}"
+                                if requested_year else correction_query
+                            )
+                            correction = await resolve_title_correction(correction_lookup_query)
 
                         if correction:
                             corrected_title = str(correction.get("title") or "").strip()
@@ -5395,41 +5404,48 @@ async def auto_filter(
                                     # The pool cache is message-scoped. Clear the
                                     # failed query's pool before retrying the canonical title.
                                     BASE_SEARCH_POOL_CACHE.pop(key, None)
-                                    corrected_db_search = re.sub(
-                                        r"(?<!\d)(?:19|20)\d{2}(?!\d)",
-                                        " ", corrected_search,
+                                    corrected_db_search = (
+                                        normalize_search_title_query(corrected_search)
+                                        or corrected_search
                                     )
-                                    corrected_db_search = re.sub(
-                                        r"\s+", " ", corrected_db_search
-                                    ).strip() or corrected_search
-                                    files, offset, total_results = await get_ordered_page_files(
+                                    corrected_pool = await _fetch_candidate_files(
                                         message.chat.id,
                                         corrected_db_search,
-                                        offset=0,
-                                        settings=settings,
-                                        cache_key=f"{key}:{corrected_db_search}",
+                                        key=key,
                                         strict_season=requested_season,
                                     )
-                                    if requested_seasons:
-                                        candidate_pool = await _fetch_candidate_files(
-                                            message.chat.id, corrected_db_search, key=key
+                                    if requested_year:
+                                        corrected_year_title = simplify_search_query(
+                                            normalize_search_title_query(corrected_search)
                                         )
-                                        season_files = [
-                                            candidate for candidate in candidate_pool
+                                        corrected_pool = [
+                                            candidate for candidate in corrected_pool
+                                            if matches_requested_title_year(
+                                                corrected_year_title,
+                                                requested_year,
+                                                simplify_search_query(
+                                                    parse_file_entry(candidate).get("title") or ""
+                                                ),
+                                                str(parse_file_entry(candidate).get("year") or ""),
+                                                allow_missing_file_year=True,
+                                                ignore_conflicting_file_year=(
+                                                    _extract_file_season(candidate) is not None
+                                                ),
+                                            )
+                                        ]
+                                    if requested_seasons:
+                                        corrected_pool = [
+                                            candidate for candidate in corrected_pool
                                             if any(
                                                 _file_matches_season(candidate, season)
                                                 for season in requested_seasons
                                             )
                                         ]
-                                        base_pool_files = season_files
-                                        _cache_set(BASE_SEARCH_POOL_CACHE, key, season_files)
-                                        files, offset, total_results = _paginate_files(
-                                            season_files, 0, settings
-                                        )
-                                    else:
-                                        base_pool_files = list(
-                                            BASE_SEARCH_POOL_CACHE.get(key) or files or []
-                                        )
+                                    base_pool_files = list(corrected_pool)
+                                    _cache_set(BASE_SEARCH_POOL_CACHE, key, corrected_pool)
+                                    files, offset, total_results = _paginate_files(
+                                        corrected_pool, 0, settings
+                                    )
 
                                     if files:
                                         search = corrected_search
@@ -5586,7 +5602,7 @@ async def auto_filter(
                     return
 
             # Build title entries only from the narrowed episode pool.
-            group_search = _strip_season_tokens(_strip_quality_tokens(search)) or search
+            group_search = normalize_search_title_query(search) or search
             group_entries = build_search_entries(group_search, source_files, limit=15)
             # Never fall back to the first broad MongoDB result.
             if not group_entries:
