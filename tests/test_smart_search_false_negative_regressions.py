@@ -35,8 +35,8 @@ class SearchMetadataFalseNegativeTests(unittest.TestCase):
             "hindi medium",
         )
 
-    def test_possessive_apostrophe_does_not_create_a_stray_s_token(self):
-        expected = "miss peregrine home for peculiar children"
+    def test_possessive_apostrophe_keeps_indexer_compatible_s_token(self):
+        expected = "miss peregrine s home for peculiar children"
         self.assertEqual(
             normalize_search_punctuation("Miss Peregrine's Home for Peculiar Children"),
             expected,
