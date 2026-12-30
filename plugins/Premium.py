@@ -782,7 +782,6 @@ def build_autopost_markup(get_files_url: str) -> InlineKeyboardMarkup:
 def simplify_search_query(raw_text: str) -> str:
     text = (raw_text or "").strip().lower()
     text = re.sub(r"@\S+|https?://\S+|www\.\S+", " ", text)
-    text = re.sub(r"(?<=[a-z0-9])['’]s\b", "", text)
     text = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", text)
     # Treat title punctuation (including ampersands) as separators so
     # equivalent catalogue/file spellings normalize to the same title key.
