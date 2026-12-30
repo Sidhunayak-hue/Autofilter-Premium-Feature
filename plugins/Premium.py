@@ -1024,7 +1024,7 @@ def parse_file_entry(file) -> dict:
     # For movie titles, recover only a clear continuation of the filename's
     # final (possibly truncated) title token from the caption; don't replace
     # the title with unrelated caption text.
-    if not season and clean_caption and head:
+    if clean_caption and head:
         caption_raw = _strip_file_container_suffix(clean_caption)
         caption_raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", caption_raw)
         caption_raw = re.sub(r"[._\-]+", " ", caption_raw)
