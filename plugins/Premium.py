@@ -5214,7 +5214,7 @@ async def auto_filter(
                     # MongoDB using title-only text with release/quality/audio/
                     # language/episode metadata removed.
                     db_search = normalize_search_title_query(search)
-                    db_search = re.sub(r"s+", " ", db_search).strip() or search
+                    db_search = re.sub(r"\s+", " ", db_search).strip() or search
 
                     cache_key = f"{key}:{db_search}"
                     # Overlap poster lookup with the MongoDB search.
