@@ -26,6 +26,14 @@ class SearchMetadataFalseNegativeTests(unittest.TestCase):
             normalize_search_title_query("Sacret Jewel all episode 2026"),
             "sacret jewel",
         )
+        self.assertEqual(
+            normalize_search_title_query("English Vinglish 2012"),
+            "english vinglish",
+        )
+        self.assertEqual(
+            normalize_search_title_query("Hindi Medium 2017"),
+            "hindi medium",
+        )
 
     def test_possessive_apostrophe_does_not_create_a_stray_s_token(self):
         expected = "miss peregrine home for peculiar children"
