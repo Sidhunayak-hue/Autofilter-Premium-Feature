@@ -5156,7 +5156,7 @@ async def auto_filter(
                     # "philospher stone" can accidentally match an unrelated
                     # file and prevent the canonical title retry from running.
                     # Fuzzy catalogue corrections remain miss-only below.
-                    correction_query = _strip_quality_tokens(normalize_search_title_query(search))
+                    correction_query = _strip_season_tokens(_strip_quality_tokens(normalize_search_title_query(search)))
                     correction_query = re.sub(
                         r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                     )
@@ -5249,7 +5249,7 @@ async def auto_filter(
                             corrected_query=fuzzy_title,
                         )
                     if requested_year:
-                        year_query_title = simplify_search_query(normalize_search_title_query(db_search))
+                        year_query_title = simplify_search_query(_strip_season_tokens(normalize_search_title_query(db_search)))
                         year_candidate_rows = []
                         year_matches = []
                         year_counts = {}
@@ -5367,7 +5367,7 @@ async def auto_filter(
                         # Only after the normal indexed search misses, resolve the
                         # title against verified aliases and the bounded poster catalogue.
                         # This keeps the existing fast path and all file filters intact.
-                        correction_query = _strip_quality_tokens(normalize_search_title_query(search))
+                        correction_query = _strip_season_tokens(_strip_quality_tokens(normalize_search_title_query(search)))
                         correction_query = re.sub(
                             r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", correction_query
                         )
@@ -5419,7 +5419,7 @@ async def auto_filter(
                                     )
                                     if requested_year:
                                         corrected_year_title = simplify_search_query(
-                                            normalize_search_title_query(corrected_search)
+                                            _strip_season_tokens(normalize_search_title_query(corrected_search))
                                         )
                                         corrected_pool = [
                                             candidate for candidate in corrected_pool
@@ -5605,7 +5605,7 @@ async def auto_filter(
                     return
 
             # Build title entries only from the narrowed episode pool.
-            group_search = normalize_search_title_query(search) or search
+            group_search = _strip_season_tokens(normalize_search_title_query(search)) or search
             group_entries = build_search_entries(group_search, source_files, limit=15)
             # Never fall back to the first broad MongoDB result.
             if not group_entries:
