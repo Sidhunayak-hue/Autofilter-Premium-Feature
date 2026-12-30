@@ -108,21 +108,38 @@ async def is_subscribed(bot, user_id, fsub_channels):
             return None
         except UserNotParticipant:
             try:
-                # A submitted join request satisfies Force Sub immediately.
-                # Do not wait for admin approval before allowing file delivery.
+                # A cached join-request event is not proof that the request is
+                # still pending: users can withdraw it without a bot update.
+                # Ask Telegram for the current pending-request list on every retry.
                 if mode == "request":
-                    now = datetime.now(timezone.utc)
-                    pending = await pending_requests.find_one({
-                        "_id": pending_key,
-                        "expires_at": {"$gt": now},
-                    })
-                    if pending:
+                    try:
+                        live_pending = False
+                        async for joiner in bot.get_chat_join_requests(channel_id):
+                            requester = getattr(joiner, "user", None)
+                            if requester and int(requester.id) == int(user_id):
+                                live_pending = True
+                                break
+                    except Exception as request_check_error:
+                        logger.exception(
+                            "FORCE_SUB_PENDING_REQUEST_CHECK_FAILED bot_id=%s channel_id=%s user_id=%s",
+                            bot_id, channel_id, user_id
+                        )
+                        raise RuntimeError(
+                            f"Could not verify pending join request for channel {channel_id}"
+                        ) from request_check_error
+
+                    if live_pending:
                         logger.info(
                             "FORCE_SUB_PENDING_REQUEST_ACCEPTED bot_id=%s channel_id=%s user_id=%s",
                             bot_id, channel_id, user_id
                         )
                         return None
+
                     await pending_requests.delete_one({"_id": pending_key})
+                    logger.info(
+                        "FORCE_SUB_PENDING_REQUEST_NOT_FOUND bot_id=%s channel_id=%s user_id=%s",
+                        bot_id, channel_id, user_id
+                    )
 
                 chat = await bot.get_chat(channel_id)
                 # Request mode must use a Telegram join-request invite, even for public channels.
