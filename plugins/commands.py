@@ -158,6 +158,100 @@ async def _react_to_start(message):
 
 TIMEZONE = "Asia/Kolkata"
 
+# Global Force Sub channels are stored per bot in MongoDB so admins can
+# manage them from Telegram without changing Render environment variables.
+async def _get_force_sub_channels(client):
+    bot_id = getattr(getattr(client, "me", None), "id", None)
+    if not bot_id:
+        bot_id = (await client.get_me()).id
+    configured = await db.get_bot_setting(bot_id, "AUTH_CHANNELS", list(AUTH_CHANNELS or []))
+    channels = []
+    for value in configured or []:
+        try:
+            channel_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if channel_id not in channels:
+            channels.append(channel_id)
+    return channels
+
+
+@Client.on_message(filters.private & filters.command(["addfsub", "fsubadd"]) & filters.user(ADMINS), group=90)
+async def add_force_sub_channel(client, message):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        return await message.reply_text(
+            "Usage: <code>/addfsub @channelusername</code> or <code>/addfsub -1001234567890</code>"
+        )
+    target = parts[1].strip()
+    try:
+        chat = await client.get_chat(int(target) if re.fullmatch(r"-?\\d+", target) else target)
+        channel_id = int(chat.id)
+        bot_id = getattr(getattr(client, "me", None), "id", None) or (await client.get_me()).id
+        bot_member = await client.get_chat_member(channel_id, bot_id)
+        status = getattr(bot_member, "status", None)
+        status = getattr(status, "value", status)
+        if str(status).lower() not in {"owner", "administrator"}:
+            return await message.reply_text("⚠️ Make me an administrator in that channel first, then run /addfsub again.")
+        channels = await _get_force_sub_channels(client)
+        if channel_id in channels:
+            return await message.reply_text(f"ℹ️ <b>{chat.title}</b> is already a Force Sub channel.")
+        channels.append(channel_id)
+        await db.update_bot_setting(bot_id, "AUTH_CHANNELS", channels)
+        await message.reply_text(
+            f"✅ <b>{chat.title}</b> added to Force Sub.\n"
+            f"Total mandatory channels: <b>{len(channels)}</b>."
+        )
+        logger.info("FORCE_SUB_CHANNEL_ADDED bot_id=%s channel_id=%s by=%s", bot_id, channel_id, message.from_user.id)
+    except Exception as exc:
+        logger.exception("Could not add Force Sub channel: %s", target)
+        await message.reply_text(
+            "❌ Couldn't add that channel. Check the channel ID/link and make sure I'm an administrator there."
+        )
+
+
+@Client.on_message(filters.private & filters.command(["delfsub", "fsubdel", "removefsub"]) & filters.user(ADMINS), group=90)
+async def remove_force_sub_channel(client, message):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        return await message.reply_text("Usage: <code>/delfsub -1001234567890</code> or <code>/delfsub @channelusername</code>")
+    target = parts[1].strip()
+    try:
+        chat = await client.get_chat(int(target) if re.fullmatch(r"-?\\d+", target) else target)
+        channel_id = int(chat.id)
+        bot_id = getattr(getattr(client, "me", None), "id", None) or (await client.get_me()).id
+        channels = await _get_force_sub_channels(client)
+        if channel_id not in channels:
+            return await message.reply_text(f"ℹ️ <b>{chat.title}</b> is not in the managed Force Sub list.")
+        channels.remove(channel_id)
+        await db.update_bot_setting(bot_id, "AUTH_CHANNELS", channels)
+        await message.reply_text(f"✅ Removed <b>{chat.title}</b> from Force Sub.\nRemaining channels: <b>{len(channels)}</b>.")
+        logger.info("FORCE_SUB_CHANNEL_REMOVED bot_id=%s channel_id=%s by=%s", bot_id, channel_id, message.from_user.id)
+    except Exception:
+        logger.exception("Could not remove Force Sub channel: %s", target)
+        await message.reply_text("❌ Couldn't remove that channel. Send its valid Telegram username or numeric ID.")
+
+
+@Client.on_message(filters.private & filters.command(["fsub", "fsublist"]) & filters.user(ADMINS), group=90)
+async def list_force_sub_channels(client, message):
+    channels = await _get_force_sub_channels(client)
+    if not channels:
+        return await message.reply_text("Force Sub is currently disabled: no mandatory channels are configured.")
+    lines = ["<b>📢 FORCE SUB CHANNELS</b>", ""]
+    for index, channel_id in enumerate(channels, 1):
+        try:
+            chat = await client.get_chat(channel_id)
+            name = chat.title or str(channel_id)
+            username = getattr(chat, "username", None)
+            suffix = f" — @{username}" if username else ""
+        except Exception:
+            name, suffix = str(channel_id), " — ⚠️ unable to fetch channel"
+        lines.append(f"{index}. <b>{name}</b>{suffix}\n   <code>{channel_id}</code>")
+    lines.append("\nAdd: <code>/addfsub @username</code>\nRemove: <code>/delfsub channel_id</code>")
+    await message.reply_text("\n".join(lines))
+
+
+
 BATCH_FILES = {}
 DEFAULT_AUTO_DELETE_SECONDS = 90
 
@@ -776,7 +870,7 @@ async def start(client, message):
         # before allowing a search to run from a group link.
         if not await db.has_premium_access(message.from_user.id):
             sub_buttons = []
-            fsub_channels = list(dict.fromkeys(AUTH_CHANNELS or []))
+            fsub_channels = await _get_force_sub_channels(client)
             sub_tasks = []
             if fsub_channels:
                 sub_tasks.append(asyncio.create_task(
@@ -864,7 +958,7 @@ async def start(client, message):
             chat = grp_id if grp_id else None
             settings = await get_settings(chat) if chat is not None else None
             group_fsub_channels = (settings.get("fsub", []) if settings else []) or []
-            fsub_channels = list(dict.fromkeys(group_fsub_channels + list(AUTH_CHANNELS or []))) 
+            fsub_channels = list(dict.fromkeys(group_fsub_channels + await _get_force_sub_channels(client))) 
 
             # Check both subscription groups concurrently when both are configured.
             sub_tasks = []
