@@ -4094,6 +4094,10 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     getattr(button, "text", "") == "⏳ Request Pending"
                     for row in btn for button in row
                 )
+                logger.info(
+                    "FORCE_SUB_RETRY_CHECK user_id=%s pending=%s remaining_buttons=%s",
+                    actor_id, has_pending_request, sum(len(row) for row in btn)
+                )
                 if has_pending_request:
                     return await query.answer(
                         "⏳ Your join request is pending admin approval. "
