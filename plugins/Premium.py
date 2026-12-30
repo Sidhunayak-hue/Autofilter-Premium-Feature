@@ -4047,6 +4047,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.edit('ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ᴀʟʟ ɪɴᴅᴇxᴇᴅ ꜰɪʟᴇꜱ ✅')
         return
 
+    elif query.data == "fsub_pending":
+        return await query.answer(
+            "Your join request is waiting for admin approval. After it is approved, tap Try Again.",
+            show_alert=True
+        )
+
     elif query.data.startswith("checksub"):
         try:
             callback_parts = query.data.split("#", 2)
@@ -4084,6 +4090,21 @@ async def cb_handler(client: Client, query: CallbackQuery):
                     await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
                 except MessageNotModified:
                     pass
+                has_pending_request = any(
+                    getattr(button, "text", "") == "⏳ Request Pending"
+                    for row in btn for button in row
+                )
+                logger.info(
+                    "FORCE_SUB_RETRY_CHECK user_id=%s pending=%s remaining_buttons=%s",
+                    actor_id, has_pending_request, sum(len(row) for row in btn)
+                )
+                if has_pending_request:
+                    return await query.answer(
+                        "⏳ Your join request is pending admin approval. "
+                        "Tap Try Again after the admin approves it. "
+                        "Join any other required channels that still show a Join button.",
+                        show_alert=True
+                    )
                 return await query.answer(
                     f"👋 Hello {first_name},\n\n"
                     "🛑 Yᴏᴜ ʜᴀᴠᴇ ɴᴏᴛ ᴊᴏɪɴᴇᴅ ᴀʟʟ ʀᴇǫᴜɪʀᴇᴅ ᴜᴘᴅᴀᴛᴇ Cʜᴀɴɴᴇʟs.\n"

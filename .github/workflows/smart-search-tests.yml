@@ -20,6 +20,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile changed Python files
-        run: python -m py_compile plugins/Premium.py plugins/pmfilter.py database/ia_filterdb.py database/title_corrections.py database/search_query_utils.py database/series_quality_utils.py tests/test_title_corrections.py tests/test_search_query_utils.py tests/test_series_quality_utils.py scripts/backfill_search_tokens.py
+        run: python -m py_compile plugins/Premium.py plugins/commands.py plugins/join_req.py utils.py plugins/pmfilter.py database/ia_filterdb.py database/title_corrections.py database/search_query_utils.py database/series_quality_utils.py tests/test_force_sub_pending_request_flow.py tests/test_checksub_callback_schema.py tests/test_title_corrections.py tests/test_search_query_utils.py tests/test_series_quality_utils.py scripts/backfill_search_tokens.py
       - name: Run Smart Search regression tests
         run: python -m unittest discover -s tests -p "test_*.py" -v

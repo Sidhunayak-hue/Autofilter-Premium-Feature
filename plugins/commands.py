@@ -179,6 +179,24 @@ async def _get_force_sub_channels(client):
     return (await _get_force_sub_config(client))[1]
 
 
+def _force_sub_prompt(button_rows):
+    has_pending_request = any(
+        getattr(button, "text", "") == "⏳ Request Pending"
+        for row in button_rows for button in row
+    )
+    if has_pending_request:
+        return (
+            "⏳ Your join request is waiting for admin approval. "
+            "After approval, tap Try Again.\n\n"
+            "Join any other required channels that still show a Join button."
+        )
+    return (
+        "Join our updates channel, then click Try Again "
+        "to get your requested file.\n\n"
+        "📢 Join: Updates Channel"
+    )
+
+
 @Client.on_message(filters.private & filters.command(["addfsub", "fsubadd"]) & filters.user(ADMINS), group=90)
 async def add_force_sub_channel(client, message):
     parts = (message.text or "").split(maxsplit=1)
@@ -940,9 +958,7 @@ async def start(client, message):
                     )
                 ])
                 await message.reply_text(
-                    "Join our updates channel, then click Try Again "
-                    "to get your requested file.\\n\\n"
-                    "📢 Join: Updates Channel",
+                    _force_sub_prompt(sub_buttons),
                     reply_markup=InlineKeyboardMarkup(sub_buttons)
                 )
                 logger.info(
@@ -1022,9 +1038,7 @@ async def start(client, message):
                     ])
                     reply_markup = InlineKeyboardMarkup(btn)
                 await message.reply_text(
-                    "Join our updates channel, then click Try Again "
-                    "to get your requested file.\n\n"
-                    "📢 Join: Updates Channel",
+                    _force_sub_prompt(btn),
                     reply_markup=reply_markup
                 )
                 return
