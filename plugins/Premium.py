@@ -1710,8 +1710,24 @@ async def send_search_issue_log(
         user = getattr(message, "from_user", None)
         chat = getattr(message, "chat", None)
         user_id = getattr(user, "id", 0) if user else 0
-        user_name = getattr(user, "first_name", None) or "Unknown"
-        safe_query = (query_text or getattr(message, "text", "") or "").strip()
+        first_name = getattr(user, "first_name", None) or ""
+        last_name = getattr(user, "last_name", None) or ""
+        user_name = (
+            getattr(user, "full_name", None)
+            or " ".join(part for part in (first_name, last_name) if part)
+            or "Unknown"
+        )
+        username = getattr(user, "username", None) if user else None
+        # Always retain exactly what the user sent. Some call sites pass a
+        # normalized/corrected search string; log that separately so failed
+        # requests never lose the original spelling or requested constraints.
+        raw_message = (
+            getattr(message, "text", None)
+            or getattr(message, "caption", None)
+            or ""
+        ).strip()
+        processed_query = str(query_text or "").strip()
+        safe_query = raw_message or processed_query or "—"
         normalized_type = str(issue_type).upper()
 
         if normalized_type == "NO_RESULTS":
@@ -1725,15 +1741,29 @@ async def send_search_issue_log(
         else:
             heading = "#Search Issue"
 
-        # Keep the same compact layout used by the existing Database log posts.
+        # Keep the familiar Database log layout, but include enough context
+        # to identify the user and distinguish the raw request from any
+        # normalized query used internally by Smart Search.
         lines = [
             heading,
             "",
             f'id : <a href="tg://user?id={user_id}">{user_id}</a>',
             f"Name : {html.escape(str(user_name))}",
-            "",
-            f"Message : <code>{html.escape(safe_query)}</code>",
         ]
+        if username:
+            lines.append(f"Username : @{html.escape(str(username))}")
+        if chat is not None:
+            chat_id = getattr(chat, "id", None)
+            chat_title = getattr(chat, "title", None) or getattr(chat, "username", None)
+            if chat_id is not None:
+                chat_label = f" ({chat_title})" if chat_title else ""
+                lines.append(f"Chat : <code>{chat_id}</code>{html.escape(chat_label)}")
+        message_id = getattr(message, "id", None)
+        if message_id is not None:
+            lines.append(f"Message ID : <code>{message_id}</code>")
+        lines.extend(["", f"Message : <code>{html.escape(safe_query)}</code>"])
+        if processed_query and processed_query != safe_query:
+            lines.append(f"Search query : <code>{html.escape(processed_query)}</code>")
         if corrected_query:
             label = "Corrected title" if normalized_type == "SPELLING_CORRECTED" else "Did you mean"
             lines.append(f"{label} : <code>{html.escape(str(corrected_query).strip())}</code>")

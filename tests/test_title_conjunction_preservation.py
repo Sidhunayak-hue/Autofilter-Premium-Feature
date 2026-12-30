@@ -23,6 +23,7 @@ def _load_active_title_parser():
         "_smart_title_case",
         "_clean_picker_source_text",
         "_extract_quality_from_file",
+        "_strip_file_container_suffix",
         "parse_file_entry",
     }
     nodes = []
@@ -93,6 +94,68 @@ class ActiveTitleConjunctionTests(unittest.TestCase):
             normalize("Thor Love and Thunder 1080p English"),
             "thor love and thunder",
         )
+
+    def test_file_delivery_respects_auto_delete_setting(self):
+        source = (ROOT / "plugins" / "commands.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="plugins/commands.py")
+        scheduler = next(
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_schedule_file_auto_delete"
+        )
+        argument_names = {arg.arg for arg in scheduler.args.args}
+        self.assertIn("enabled", argument_names)
+        self.assertTrue(any(
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.UnaryOp)
+            and isinstance(node.test.op, ast.Not)
+            and isinstance(node.test.operand, ast.Name)
+            and node.test.operand.id == "enabled"
+            for node in ast.walk(scheduler)
+        ))
+
+        delivery_calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_schedule_file_auto_delete"
+        ]
+        self.assertEqual(len(delivery_calls), 3)
+        for call in delivery_calls:
+            enabled_arg = next(
+                (kw.value for kw in call.keywords if kw.arg == "enabled"),
+                None,
+            )
+            self.assertIsNotNone(enabled_arg)
+            self.assertIsInstance(enabled_arg, ast.Call)
+            self.assertEqual(ast.unparse(enabled_arg), "settings.get('auto_delete', AUTO_DELETE)")
+
+
+
+    def test_countdown_worker_reports_real_notice_update_and_has_client_fallback(self):
+        source = (ROOT / "database" / "auto_delete.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="database/auto_delete.py")
+        worker = next(
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "run_auto_delete_worker"
+        )
+        calls = [
+            node for node in ast.walk(worker)
+            if isinstance(node, ast.Call)
+        ]
+        call_names = {
+            node.func.attr for node in calls
+            if isinstance(node.func, ast.Attribute)
+        }
+        self.assertIn("edit_text", call_names)
+        self.assertIn("edit_message_text", call_names)
+        self.assertIn("get_messages", call_names)
+        worker_text = ast.unparse(worker)
+        self.assertIn("AUTO_DELETE_COUNTDOWN_UPDATED", worker_text)
+        self.assertIn("AUTO_DELETE_COUNTDOWN_NOTICE_ID_MISSING", worker_text)
+        self.assertIn("AUTO_DELETE_COUNTDOWN_NOTICE_NOT_FOUND", worker_text)
+        self.assertIn("notice_updated", worker_text)
 
 
 if __name__ == "__main__":

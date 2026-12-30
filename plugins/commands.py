@@ -526,14 +526,21 @@ async def _countdown_delete_notice(client: Client, chat_id: int, notice_msg, tar
             logger.exception("AUTO_DELETE_NOTICE_CLEANUP_FAILED chat=%s", chat_id)
 
 
-async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: list[Message], reply_to_msg: Message | None = None, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>"):
+async def _schedule_file_auto_delete(client: Client, chat_id: int, sent_msgs: list[Message], reply_to_msg: Message | None = None, done_text: str = "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>", enabled: bool | None = None):
     """Persist deletion before returning, so Render restarts cannot lose it."""
-    del_seconds = _get_auto_delete_seconds()
-    notice = await _send_delete_notice(client, chat_id, reply_to_msg, del_seconds)
+    if enabled is None:
+        enabled = AUTO_DELETE
+    if not enabled:
+        logger.info("AUTO_DELETE_NOT_SCHEDULED chat=%s reason=disabled", chat_id)
+        return
+
     message_ids = [int(msg.id) for msg in (sent_msgs or []) if msg and getattr(msg, "id", None)]
     if not message_ids:
         logger.warning("AUTO_DELETE_NOT_SCHEDULED chat=%s reason=no_message_ids", chat_id)
         return
+
+    del_seconds = _get_auto_delete_seconds()
+    notice = await _send_delete_notice(client, chat_id, reply_to_msg, del_seconds)
     now = datetime.utcnow()
     job = {
         "chat_id": int(chat_id),
@@ -1024,6 +1031,7 @@ async def start(client, message):
                     filesarr,
                     reply_to_msg=filesarr[-1],
                     done_text="<b>ʏᴏᴜʀ ᴀʟʟ ᴠɪᴅᴇᴏꜱ/ғɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇssғᴜʟʟʏ !\\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ</b>",
+                    enabled=settings.get("auto_delete", AUTO_DELETE),
                 )
 
             if quota_applies:
@@ -1062,6 +1070,7 @@ async def start(client, message):
             await msg.edit_caption(f_caption, reply_markup=None)
             await _schedule_file_auto_delete(
                 client, message.from_user.id, [msg], reply_to_msg=msg,
+                enabled=settings.get("auto_delete", AUTO_DELETE),
             )
             if quota_applies:
                 await _send_daily_limit_notice(message, message.from_user.id)
@@ -1095,6 +1104,7 @@ async def start(client, message):
         _schedule_thunder_watch_button(msg, file_id, files)
         await _schedule_file_auto_delete(
             client, message.from_user.id, [msg], reply_to_msg=msg,
+            enabled=settings.get("auto_delete", AUTO_DELETE),
         )
         if quota_applies:
             await _send_daily_limit_notice(message, message.from_user.id)
