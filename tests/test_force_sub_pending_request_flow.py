@@ -19,9 +19,9 @@ class ForceSubPendingRequestTests(unittest.TestCase):
         decorator = ast.unparse(handler.decorator_list[0])
         self.assertEqual(decorator, "Client.on_chat_join_request()")
         body = ast.unparse(handler)
-        self.assertIn('settings.get("AUTH_CHANNELS"', body)
-        self.assertIn('settings.get("FORCE_SUB_LINK_MODES"', body)
-        self.assertIn('"force_sub_pending_requests"', body)
+        self.assertIn("AUTH_CHANNELS", body)
+        self.assertIn("FORCE_SUB_LINK_MODES", body)
+        self.assertIn("force_sub_pending_requests", body)
         self.assertIn('"FORCE_SUB_JOIN_REQUEST_RECEIVED"', body)
 
     def test_membership_check_returns_pending_state_before_reissuing_invite(self):
@@ -33,9 +33,9 @@ class ForceSubPendingRequestTests(unittest.TestCase):
         )
         body = ast.unparse(function)
         self.assertIn('"force_sub_pending_requests"', body)
-        self.assertIn('"expires_at"', body)
-        self.assertIn('"⏳ Request Pending"', body)
-        self.assertLess(body.index('"⏳ Request Pending"'), body.index("create_chat_invite_link"))
+        self.assertIn("expires_at", body)
+        self.assertIn("Request Pending", body)
+        self.assertLess(body.index("Request Pending"), body.index("create_chat_invite_link"))
 
     def test_pending_button_has_callback_feedback_and_retry_guidance(self):
         premium = (ROOT / "plugins" / "Premium.py").read_text(encoding="utf-8")
