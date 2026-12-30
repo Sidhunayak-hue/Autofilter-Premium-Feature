@@ -774,14 +774,14 @@ def _strip_file_container_suffix(value: str) -> str:
     # Multipart archives and split files: .zip.001, .rar.002, .7z.003,
     # .mkv.001, and .part01.rar.
     text = re.sub(
-        r"(?i)(?:\\.(?:zip|rar|7z|mkv|mp4|avi|mov|webm)\\.\\d{3,}|"
-        r"\\.part\\d+\\.(?:rar|7z)|\\.r\\d{2,})$",
+        r"(?i)(?:\.(?:zip|rar|7z|mkv|mp4|avi|mov|webm)\.\d{3,}|"
+        r"\.part\d+\.(?:rar|7z)|\.r\d{2,})$",
         "",
         text,
     )
     # Ordinary media and archive extensions.
     text = re.sub(
-        r"(?i)\\.(?:mkv|mp4|avi|mov|webm|zip|rar|7z)$",
+        r"(?i)\.(?:mkv|mp4|avi|mov|webm|zip|rar|7z)$",
         "",
         text,
     )
@@ -814,12 +814,7 @@ def parse_file_entry(file) -> dict:
     # Use both sources for season detection even when one supplies the title.
     season_source = f"{clean_name} {clean_caption}".strip()
 
-    raw = re.sub(
-        r"\.(mkv|mp4|avi|mov|webm)$",
-        "",
-        raw,
-        flags=re.IGNORECASE,
-    )
+    raw = _strip_file_container_suffix(raw)
     raw = re.sub(r"\(((?:19|20)\d{2})\)", r" \1 ", raw)
     raw = re.sub(r"[._\-]+", " ", raw)
 
