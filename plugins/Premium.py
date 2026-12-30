@@ -4983,6 +4983,7 @@ async def auto_filter(
     initial_quality=None,
     deep_link=False,
     deep_link_quality=None,
+    deep_link_language=None,
     initial_language=None,
 ):
     poster_task = None
@@ -5035,7 +5036,8 @@ async def auto_filter(
                         extract_requested_release_year(message_text) if deep_link else None
                     )
                     deep_requested_language = (
-                        extract_requested_language(message_text) if deep_link else None
+                        deep_link_language
+                        or (extract_requested_language(message_text) if deep_link else None)
                     )
                     search = message_text.lower()
 
