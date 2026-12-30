@@ -1113,8 +1113,11 @@ async def start(client, message):
 
             retry_rows = []
             try:
+                retry_channels = locals().get("fsub_channels")
+                if not retry_channels:
+                    retry_channels = await _get_force_sub_channels(client)
                 retry_rows = await _force_sub_request_link_buttons(
-                    client, await _get_force_sub_channels(client)
+                    client, retry_channels
                 )
             except Exception:
                 logger.exception(
