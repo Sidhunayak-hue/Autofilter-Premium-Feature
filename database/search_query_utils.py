@@ -15,9 +15,9 @@ def normalize_search_punctuation(value: str) -> str:
         "?": " ", ",": " ", ";": " ",
     })
     text = str(value or "").casefold()
-    text = re.sub(r"(?<=[a-z0-9])['’]s\\b", "", text)
+    text = re.sub(r"(?<=[a-z0-9])['’]s\b", "", text)
     text = text.translate(separators)
-    return re.sub(r"\\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()
 
 
 _SEARCH_METADATA_WORDS = {
@@ -41,14 +41,15 @@ _SEARCH_METADATA_WORDS = {
 def normalize_search_title_query(query: str) -> str:
     """Remove release, audio, quality, language, and episode-request metadata from a title query."""
     text = str(query or "").casefold()
-    text = re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", text)
-    text = re.sub(r"\\b(?:all\\s+)?(?:episodes?|eps?)\\b", " ", text)
-    text = re.sub(r"\\b(?:all\\s+)?seasons?\\b", " ", text)
-    text = re.sub(r"\\b(?:one|\\d+(?:\\.\\d+)?)\\s*(?:gb|mb)\\b", " ", text)
-    text = re.sub(r"\\blanguage\\s+(?:are\\s+)?(?:normal|any|all)\\b", " ", text)
-    text = re.sub(r"\\b(?:full\\s*hd|high\\s+definition)\\b", " ", text)
+    text = re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", text)
+    text = re.sub(r"\b(?:all\s+)?(?:episodes?|eps?)\b", " ", text)
+    text = re.sub(r"\b(?:all\s+)?seasons?\b", " ", text)
+    text = re.sub(r"\b(?:one|\d+(?:\.\d+)?)\s*(?:gb|mb)\b", " ", text)
+    text = re.sub(r"\blanguage\s+(?:are\s+)?(?:normal|any|all)\b", " ", text)
+    text = re.sub(r"\b(?:full\s*hd|high\s+definition)\b", " ", text)
     tokens = normalize_search_punctuation(text).split()
     return " ".join(token for token in tokens if token not in _SEARCH_METADATA_WORDS)
+
 
 def build_search_tokens(*values: str | None) -> list[str]:
     """Build deterministic tokens for the MongoDB multikey search index.
