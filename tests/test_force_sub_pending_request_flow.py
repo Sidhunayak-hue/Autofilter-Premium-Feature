@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ForceSubPendingRequestTests(unittest.TestCase):
+    # Regression coverage for the unified request-mode flow.
     def test_join_request_listener_tracks_dynamic_request_mode_channels(self):
         source = (ROOT / "plugins" / "join_req.py").read_text(encoding="utf-8")
         tree = ast.parse(source, filename="plugins/join_req.py")
