@@ -284,7 +284,7 @@ async def list_force_sub_channels(client, message):
         except Exception:
             name, suffix = str(channel_id), " — ⚠️ unable to fetch channel"
         mode_label = modes.get(str(channel_id), "direct").upper()
-        lines.append(f"{index}. <b>{name}</b>{suffix} — <b>{mode_label}</b>\\n   <code>{channel_id}</code>")
+        lines.append(f"{index}. <b>{name}</b>{suffix} — <b>{mode_label}</b>\n   <code>{channel_id}</code>")
     lines.append("\nAdd: <code>/addfsub @username</code>\nRemove: <code>/delfsub channel_id</code>")
     await message.reply_text("\n".join(lines))
 
