@@ -24,7 +24,7 @@ class ForceSubPendingRequestTests(unittest.TestCase):
         self.assertIn("force_sub_pending_requests", body)
         self.assertIn("FORCE_SUB_JOIN_REQUEST_RECEIVED", body)
 
-    def test_membership_check_returns_pending_state_before_reissuing_invite(self):
+    def test_pending_request_satisfies_gate_without_waiting_for_approval(self):
         source = (ROOT / "utils.py").read_text(encoding="utf-8")
         tree = ast.parse(source, filename="utils.py")
         function = next(
@@ -34,17 +34,21 @@ class ForceSubPendingRequestTests(unittest.TestCase):
         body = ast.unparse(function)
         self.assertIn("force_sub_pending_requests", body)
         self.assertIn("expires_at", body)
-        self.assertIn("Request Pending", body)
-        self.assertLess(body.index("Request Pending"), body.index("create_chat_invite_link"))
+        self.assertIn("FORCE_SUB_PENDING_REQUEST_ACCEPTED", body)
+        self.assertIn("return None", body)
+        pending_check = body.index("FORCE_SUB_PENDING_REQUEST_ACCEPTED")
+        invite_creation = body.index("create_chat_invite_link")
+        self.assertLess(pending_check, invite_creation)
+        pending_branch = body[pending_check:invite_creation]
+        self.assertIn("return None", pending_branch)
+        self.assertNotIn("Request Pending", pending_branch)
 
-    def test_pending_button_has_callback_feedback_and_retry_guidance(self):
+    def test_existing_get_files_retry_routes_remain_connected(self):
         premium = (ROOT / "plugins" / "Premium.py").read_text(encoding="utf-8")
         commands = (ROOT / "plugins" / "commands.py").read_text(encoding="utf-8")
         self.assertIn('query.data == "fsub_pending"', premium)
-        self.assertIn("pending admin approval", premium)
         self.assertIn("_force_sub_prompt(sub_buttons)", commands)
         self.assertIn("_force_sub_prompt(btn)", commands)
-        self.assertIn("Request Pending", commands)
 
 
 if __name__ == "__main__":
