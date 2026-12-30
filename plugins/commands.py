@@ -179,6 +179,59 @@ async def _get_force_sub_channels(client):
     return (await _get_force_sub_config(client))[1]
 
 
+async def _force_sub_request_link_buttons(client, channel_ids=None):
+    """Return saved request-mode invite links for a Force Sub error screen.
+
+    If a request link is not cached, try to create and persist one. Never use
+    a public channel URL as a substitute for a Telegram join-request link.
+    """
+    bot_id, configured_channels, modes = await _get_force_sub_config(client)
+    channels = channel_ids if channel_ids is not None else configured_channels
+    settings = await db.botcol.find_one({"bot_id": bot_id}) or {}
+    saved_links = settings.get("FORCE_SUB_INVITE_LINKS", {}) or {}
+    rows = []
+
+    for raw_channel_id in channels or []:
+        try:
+            channel_id = int(raw_channel_id)
+        except (TypeError, ValueError):
+            continue
+        if modes.get(str(channel_id), "direct") != "request":
+            continue
+
+        saved = saved_links.get(str(channel_id), {}) or {}
+        link = saved.get("link") if saved.get("mode") == "request" else None
+        if not link:
+            try:
+                invite = await client.create_chat_invite_link(
+                    channel_id,
+                    creates_join_request=True,
+                )
+                link = getattr(invite, "invite_link", None)
+                if not link:
+                    raise RuntimeError("Telegram returned an empty invite link")
+                saved_links[str(channel_id)] = {"mode": "request", "link": link}
+                await db.botcol.update_one(
+                    {"bot_id": bot_id},
+                    {"$set": {"FORCE_SUB_INVITE_LINKS": saved_links}},
+                    upsert=True,
+                )
+                logger.info(
+                    "FORCE_SUB_REQUEST_LINK_CREATED bot_id=%s channel_id=%s",
+                    bot_id, channel_id,
+                )
+            except Exception:
+                logger.exception(
+                    "FORCE_SUB_REQUEST_LINK_UNAVAILABLE bot_id=%s channel_id=%s",
+                    bot_id, channel_id,
+                )
+                continue
+
+        rows.append([InlineKeyboardButton("📨 Request to Join", url=link)])
+
+    return rows
+
+
 def _force_sub_prompt(button_rows):
     has_pending_request = any(
         getattr(button, "text", "") == "⏳ Request Pending"
@@ -1047,18 +1100,42 @@ async def start(client, message):
             # Never deliver a file when a required membership check failed.
             await log_error(client, f"❗️ Force Sub Error (blocked):\n\n{repr(e)}")
             logger.exception("FORCE_SUB_CHECK_UNAVAILABLE user_id=%s; blocking file delivery", message.from_user.id)
+
+            # Get Files deep links use getfile-<slug>, not the legacy
+            # underscore payload. Preserve both formats for Try Again.
             retry_data = message.command[1]
-            retry_key, retry_file = retry_data.split("_", 1) if "_" in retry_data else (retry_data, "")
-            retry_markup = InlineKeyboardMarkup([[
-                InlineKeyboardButton(
+            if retry_data.startswith("getfile-"):
+                retry_key, retry_file = "getfile", retry_data[len("getfile-"):]
+            elif "_" in retry_data:
+                retry_key, retry_file = retry_data.split("_", 1)
+            else:
+                retry_key, retry_file = retry_data, ""
+
+            retry_rows = []
+            try:
+                retry_rows = await _force_sub_request_link_buttons(
+                    client, await _get_force_sub_channels(client)
+                )
+            except Exception:
+                logger.exception(
+                    "Could not build fallback Force Sub request links for user_id=%s",
+                    message.from_user.id,
+                )
+
+            if retry_file:
+                retry_rows.append([InlineKeyboardButton(
                     "♻️ TRY AGAIN",
                     callback_data=f"checksub#{retry_key}#{retry_file}"
-                )
-            ]]) if retry_file else None
+                )])
+
+            retry_markup = InlineKeyboardMarkup(retry_rows) if retry_rows else None
             await message.reply_text(
-                "⚠️ I couldn't verify your channel subscription right now. "
-                "For your safety, file delivery is paused. Please try again shortly.",
-                reply_markup=retry_markup
+                "⚠️ <b>Subscription check unavailable.</b>\n\n"
+                "If you are not a channel member, use the Request to Join button below. "
+                "After submitting your request, tap Try Again. File delivery stays paused "
+                "until Telegram confirms your membership or pending join request.",
+                reply_markup=retry_markup,
+                parse_mode=enums.ParseMode.HTML,
             )
             return
 
