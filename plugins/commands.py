@@ -66,6 +66,31 @@ async def _send_indexed_media(client, chat_id, file_id, file_record, caption=Non
                     source_message_id = refreshed_message_id
                     break
 
+            # In multi-database mode, the primary DB may contain an older
+            # duplicate without source metadata while the secondary copy has
+            # already been refreshed. Check that copy before declaring the
+            # original message reference unavailable.
+            if (not source_chat_id or not source_message_id) and MULTIPLE_DB:
+                try:
+                    secondary_records = await Media2.find(
+                        {"file_id": file_id}
+                    ).to_list(length=1)
+                except Exception:
+                    logger.exception(
+                        "Could not inspect secondary DB source metadata for file=%s",
+                        file_id,
+                    )
+                    secondary_records = []
+
+                for secondary_record in secondary_records or []:
+                    secondary_chat_id = getattr(secondary_record, "source_chat_id", None)
+                    secondary_message_id = getattr(secondary_record, "source_message_id", None)
+                    if secondary_chat_id and secondary_message_id:
+                        file_record = secondary_record
+                        source_chat_id = secondary_chat_id
+                        source_message_id = secondary_message_id
+                        break
+
         if not source_chat_id or not source_message_id:
             logger.error(
                 "File delivery has no indexed source-message reference: file=%s cached_error=%s",
