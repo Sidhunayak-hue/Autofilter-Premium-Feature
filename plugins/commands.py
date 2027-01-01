@@ -43,8 +43,61 @@ async def _send_indexed_media(client, chat_id, file_id, file_record, caption=Non
     except Exception as cached_error:
         source_chat_id = getattr(file_record, "source_chat_id", None)
         source_message_id = getattr(file_record, "source_message_id", None)
+
+        # Some callers can hold an older in-memory record while the indexed
+        # database record has since been refreshed with its original source.
+        # Resolve that metadata only after cached delivery fails.
         if not source_chat_id or not source_message_id:
-            raise
+            try:
+                refreshed_records = await get_file_details(file_id)
+            except Exception:
+                logger.exception(
+                    "Could not refresh source metadata for failed file delivery: %s",
+                    file_id,
+                )
+                refreshed_records = []
+
+            for refreshed_record in refreshed_records or []:
+                refreshed_chat_id = getattr(refreshed_record, "source_chat_id", None)
+                refreshed_message_id = getattr(refreshed_record, "source_message_id", None)
+                if refreshed_chat_id and refreshed_message_id:
+                    file_record = refreshed_record
+                    source_chat_id = refreshed_chat_id
+                    source_message_id = refreshed_message_id
+                    break
+
+            # In multi-database mode, the primary DB may contain an older
+            # duplicate without source metadata while the secondary copy has
+            # already been refreshed. Check that copy before declaring the
+            # original message reference unavailable.
+            if (not source_chat_id or not source_message_id) and MULTIPLE_DB:
+                try:
+                    secondary_records = await Media2.find(
+                        {"file_id": file_id}
+                    ).to_list(length=1)
+                except Exception:
+                    logger.exception(
+                        "Could not inspect secondary DB source metadata for file=%s",
+                        file_id,
+                    )
+                    secondary_records = []
+
+                for secondary_record in secondary_records or []:
+                    secondary_chat_id = getattr(secondary_record, "source_chat_id", None)
+                    secondary_message_id = getattr(secondary_record, "source_message_id", None)
+                    if secondary_chat_id and secondary_message_id:
+                        file_record = secondary_record
+                        source_chat_id = secondary_chat_id
+                        source_message_id = secondary_message_id
+                        break
+
+        if not source_chat_id or not source_message_id:
+            logger.error(
+                "File delivery has no indexed source-message reference: file=%s cached_error=%s",
+                file_id,
+                cached_error,
+            )
+            raise cached_error
         try:
             copied = await client.copy_message(
                 chat_id=chat_id,
@@ -1092,11 +1145,19 @@ async def start(client, message):
             return await _send_daily_limit_notice(message, message.from_user.id)
 
         try:
-            msg = await client.send_cached_media(
-                chat_id=message.from_user.id,
-                file_id=file_id,
+            # The fallback deep link may contain an encoded file ID rather
+            # than a directly queryable database key. Resolve the decoded ID
+            # before delivery so source-message recovery has its metadata.
+            decoded_records = await get_file_details(file_id)
+            file_record = decoded_records[0] if decoded_records else None
+            msg = await _send_indexed_media(
+                client,
+                message.from_user.id,
+                file_id,
+                file_record,
+                caption=None,
                 protect_content=settings.get('file_secure', PROTECT_CONTENT),
-                reply_markup=None
+                reply_markup=None,
             )
             filetype = msg.media
             file = getattr(msg, filetype.value)
