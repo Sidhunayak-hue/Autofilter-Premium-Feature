@@ -10,6 +10,7 @@ from database.search_query_utils import (
     matches_requested_title_year,
     matches_catalogue_entry_identity,
     is_plausible_release_year,
+    is_exact_numbered_movie_title,
 )
 
 
@@ -135,6 +136,28 @@ class RequestedSeasonParsingTests(unittest.TestCase):
 
     def test_release_year_is_not_a_season(self):
         self.assertIsNone(extract_requested_season("Call 2020"))
+
+
+class NumberedMovieSeasonDisambiguationTests(unittest.TestCase):
+    def test_exact_numbered_movie_title_overrides_bare_season_shorthand(self):
+        self.assertTrue(
+            is_exact_numbered_movie_title("Jailer 2", "Jailer 2", None)
+        )
+
+    def test_numbered_movie_title_does_not_match_unrelated_movie(self):
+        self.assertFalse(
+            is_exact_numbered_movie_title("Jailer 2", "Jailer", None)
+        )
+
+    def test_numbered_series_candidate_does_not_override_season_shorthand(self):
+        self.assertFalse(
+            is_exact_numbered_movie_title("Vadhandhi 2", "Vadhandhi", 2)
+        )
+
+    def test_non_numbered_query_is_not_a_numbered_movie_title(self):
+        self.assertFalse(
+            is_exact_numbered_movie_title("Jailer", "Jailer", None)
+        )
 
 
 class CatalogueEntryIdentityTests(unittest.TestCase):

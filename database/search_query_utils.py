@@ -161,6 +161,25 @@ def extract_requested_season(value: str) -> int | None:
     return None
 
 
+def is_exact_numbered_movie_title(
+    query: str,
+    file_title: str,
+    file_season: int | None = None,
+) -> bool:
+    """Identify an exact numbered movie title without confusing it with a season.
+
+    The caller supplies the parsed candidate season. Bare trailing numbers
+    remain valid season shorthand unless an exact non-episodic movie title
+    exists in the same broad database candidate pool.
+    """
+    if file_season is not None:
+        return False
+    normalized_query = " ".join(str(query or "").casefold().split())
+    if not re.search(r"(?:^|\s)(?:[1-9]|1[0-9]|20)$", normalized_query):
+        return False
+    return compact_title_key(normalized_query) == compact_title_key(file_title)
+
+
 def matches_catalogue_entry_identity(
     entry_title: str,
     entry_year: str | int | None,
