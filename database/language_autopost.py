@@ -453,7 +453,10 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             "title": title,
             "season": season,
         }
-        global_docs = [item async for item in collection.find(series_query)]
+        global_docs = [
+            item async for item in collection.find(series_query)
+            if not year or not item.get("year") or str(item.get("year")) == year
+        ]
 
         merged_languages = set(languages)
         merged_sources = {source_key}
@@ -529,6 +532,7 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
             }
             channel_docs = [
                 item async for item in collection.find(channel_query)
+                if not year or not item.get("year") or str(item.get("year")) == year
             ]
             canonical = next(
                 (item for item in channel_docs if item.get("_id") == doc_id),
