@@ -171,6 +171,9 @@ DAILY_LIMIT_LOCK = asyncio.Lock()
 _DAILY_LIMIT_CONFIG_CACHE = {"expires": 0.0, "enabled": None}
 _PREMIUM_CHANNEL_CACHE = {}
 _PREMIUM_CHANNEL_CACHE_TTL = 15
+# Coalesce concurrent checks for the same user so a burst of file requests
+# does not issue duplicate get_chat_member calls before the short cache fills.
+_PREMIUM_CHANNEL_CHECK_TASKS = {}
 
 
 async def _ensure_daily_limit_config():
@@ -202,9 +205,31 @@ async def _ensure_daily_limit_config():
     return enabled
 
 
+async def _fetch_premium_channel_membership(client, user_id):
+    """Return (is_member, cache_result) for one Telegram membership lookup."""
+    try:
+        member = await client.get_chat_member(PREMIUM_ACCESS_CHANNEL_ID, int(user_id))
+    except UserNotParticipant:
+        # This is the normal answer for free users, not an operational failure.
+        return False, True
+    except Exception as exc:
+        # Fail closed on transient/API/permission errors, but do not cache them.
+        logger.warning("Premium channel membership lookup failed for %s: %s", user_id, exc)
+        return False, False
+
+    status = getattr(member, "status", None)
+    status = getattr(status, "value", status)
+    is_member = (
+        str(status).lower() in {"owner", "administrator", "member"}
+        or bool(getattr(member, "is_member", False))
+    )
+    return is_member, True
+
+
 async def _has_unlimited_file_access(client, user_id, paid_premium=None):
     try:
-        if int(user_id) in {int(x) for x in (ADMINS or [])}:
+        user_id = int(user_id)
+        if user_id in {int(x) for x in (ADMINS or [])}:
             return True
     except (TypeError, ValueError):
         pass
@@ -219,24 +244,29 @@ async def _has_unlimited_file_access(client, user_id, paid_premium=None):
         return True
 
     now = time.monotonic()
-    cached = _PREMIUM_CHANNEL_CACHE.get(int(user_id))
+    cached = _PREMIUM_CHANNEL_CACHE.get(user_id)
     if cached and now < cached[0]:
         return cached[1]
 
-    try:
-        member = await client.get_chat_member(PREMIUM_ACCESS_CHANNEL_ID, int(user_id))
-        status = getattr(member, "status", None)
-        status = getattr(status, "value", status)
-        is_member = (
-            str(status).lower() in {"owner", "administrator", "member"}
-            or bool(getattr(member, "is_member", False))
+    task = _PREMIUM_CHANNEL_CHECK_TASKS.get(user_id)
+    if task is None:
+        task = asyncio.create_task(
+            _fetch_premium_channel_membership(client, user_id)
         )
-        _PREMIUM_CHANNEL_CACHE[int(user_id)] = (now + _PREMIUM_CHANNEL_CACHE_TTL, is_member)
-        return is_member
-    except Exception as exc:
-        # Fail closed: if membership cannot be verified, apply the free limit.
-        logger.warning("Premium channel membership check failed for %s: %s", user_id, exc)
-        return False
+        _PREMIUM_CHANNEL_CHECK_TASKS[user_id] = task
+
+    try:
+        is_member, cache_result = await task
+    finally:
+        if task.done() and _PREMIUM_CHANNEL_CHECK_TASKS.get(user_id) is task:
+            _PREMIUM_CHANNEL_CHECK_TASKS.pop(user_id, None)
+
+    if cache_result:
+        _PREMIUM_CHANNEL_CACHE[user_id] = (
+            time.monotonic() + _PREMIUM_CHANNEL_CACHE_TTL,
+            is_member,
+        )
+    return is_member
 
 
 async def _reserve_daily_file_slots(client, user_id, requested, has_premium=None):
