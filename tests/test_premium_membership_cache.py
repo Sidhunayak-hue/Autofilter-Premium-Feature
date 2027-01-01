@@ -22,13 +22,13 @@ class PremiumMembershipCacheTests(unittest.TestCase):
     def test_non_members_are_handled_as_expected_not_participant_results(self):
         lookup = ast.unparse(self.functions["_fetch_premium_channel_membership"])
         self.assertIn("except UserNotParticipant", lookup)
-        self.assertIn("return False, True", lookup)
+        self.assertIn("return (False, True)", lookup)
         self.assertNotIn("logger.warning", lookup.split("except UserNotParticipant:", 1)[1].split("except Exception", 1)[0])
 
     def test_transient_errors_fail_closed_without_negative_caching(self):
         lookup = ast.unparse(self.functions["_fetch_premium_channel_membership"])
         self.assertIn("except Exception", lookup)
-        self.assertIn("return False, False", lookup)
+        self.assertIn("return (False, False)", lookup)
 
     def test_concurrent_checks_share_one_in_flight_lookup(self):
         access = ast.unparse(self.functions["_has_unlimited_file_access"])
