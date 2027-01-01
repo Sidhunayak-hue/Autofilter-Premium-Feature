@@ -1,0 +1,24 @@
+name: Auto-delete queue regression
+
+on:
+  push:
+    branches:
+      - "fix/auto-delete-queue-throughput"
+  pull_request:
+    paths:
+      - "database/auto_delete.py"
+      - "tests/test_auto_delete_queue_throughput.py"
+      - ".github/workflows/auto-delete-regression.yml"
+
+jobs:
+  auto-delete-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile auto-delete worker
+        run: python -m py_compile database/auto_delete.py
+      - name: Run auto-delete queue regression tests
+        run: python tests/test_auto_delete_queue_throughput.py
