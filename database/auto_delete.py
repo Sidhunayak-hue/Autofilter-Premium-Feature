@@ -3,6 +3,7 @@ import logging
 from datetime import datetime, timedelta
 
 from pyrogram import enums
+from pyrogram.errors import MessageNotModified
 from database.users_chats_db import db
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,9 @@ async def run_auto_delete_worker(client):
                                         countdown_text,
                                         parse_mode=enums.ParseMode.HTML,
                                     )
+                                except MessageNotModified:
+                                    # The visible countdown already has the desired value.
+                                    pass
                                 except Exception as edit_error:
                                     # Some client wrappers return a message object whose
                                     # bound edit method is unavailable; retry through Client.
@@ -152,6 +156,9 @@ async def run_auto_delete_worker(client):
                                             text=countdown_text,
                                             parse_mode=enums.ParseMode.HTML,
                                         )
+                                    except MessageNotModified:
+                                        # The fallback also confirms the desired text is present.
+                                        pass
                                     except Exception:
                                         raise edit_error
                                 notice_updated = True
@@ -202,11 +209,15 @@ async def run_auto_delete_worker(client):
                     try:
                         notice = await client.get_messages(chat_id, int(notice_id))
                         if notice and not getattr(notice, "empty", False):
-                            await notice.edit_text(
-                                job.get("done_text")
-                                or "<b>Your file was successfully deleted.</b>",
-                                parse_mode=enums.ParseMode.HTML,
-                            )
+                            try:
+                                await notice.edit_text(
+                                    job.get("done_text")
+                                    or "<b>Your file was successfully deleted.</b>",
+                                    parse_mode=enums.ParseMode.HTML,
+                                )
+                            except MessageNotModified:
+                                # The completion text is already visible; still remove the notice.
+                                pass
                             _schedule_notice_cleanup(
                                 client, chat_id, int(notice_id), job["_id"]
                             )
