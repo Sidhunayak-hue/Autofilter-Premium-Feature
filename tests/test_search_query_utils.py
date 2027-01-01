@@ -149,6 +149,26 @@ class NumberedMovieSeasonDisambiguationTests(unittest.TestCase):
             is_exact_numbered_movie_title("Jailer 2", "Jailer", None)
         )
 
+    def test_short_sequel_query_matches_numbered_chapter_filename(self):
+        self.assertTrue(
+            is_exact_numbered_movie_title("KGF 2", "KGF Chapter 2", None)
+        )
+
+    def test_short_sequel_query_matches_numbered_part_filename(self):
+        self.assertTrue(
+            is_exact_numbered_movie_title("Movie 2", "Movie Part 2", None)
+        )
+
+    def test_chapter_alias_does_not_match_different_installment(self):
+        self.assertFalse(
+            is_exact_numbered_movie_title("KGF 2", "KGF Chapter 1", None)
+        )
+
+    def test_chapter_alias_does_not_match_unrelated_title(self):
+        self.assertFalse(
+            is_exact_numbered_movie_title("KGF 2", "KGF Chapter 2 Tribute", None)
+        )
+
     def test_numbered_series_candidate_does_not_override_season_shorthand(self):
         self.assertFalse(
             is_exact_numbered_movie_title("Vadhandhi 2", "Vadhandhi", 2)

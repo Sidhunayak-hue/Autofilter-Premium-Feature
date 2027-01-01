@@ -177,7 +177,28 @@ def is_exact_numbered_movie_title(
     normalized_query = " ".join(str(query or "").casefold().split())
     if not re.search(r"(?:^|\s)(?:[1-9]|1[0-9]|20)$", normalized_query):
         return False
-    return compact_title_key(normalized_query) == compact_title_key(file_title)
+    query_key = compact_title_key(normalized_query)
+    file_key = compact_title_key(file_title)
+    if query_key == file_key:
+        return True
+
+    # Some sequel filenames spell the installment as a numbered chapter
+    # (for example, the user searches "KGF 2" while the indexed title is
+    # "KGF Chapter 2"). Accept only a single recognized label immediately
+    # before the same trailing installment number; do not drop arbitrary
+    # title words or accept a candidate with season metadata.
+    query_tokens = normalize_search_punctuation(normalized_query).split()
+    file_tokens = normalize_search_punctuation(file_title).split()
+    labels = {"chapter", "chap", "part", "volume", "vol"}
+    if (
+        len(query_tokens) >= 2
+        and len(file_tokens) == len(query_tokens) + 1
+        and file_tokens[-1] == query_tokens[-1]
+        and file_tokens[-2] in labels
+        and file_tokens[:-2] == query_tokens[:-1]
+    ):
+        return True
+    return False
 
 
 def matches_catalogue_entry_identity(
