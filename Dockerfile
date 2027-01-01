@@ -13,8 +13,9 @@ RUN pip install --no-cache-dir --upgrade pip --root-user-action=ignore && \
 
 COPY . .
 
-# Fail the image build if the auto-delete or Premium membership regressions return.
+# Fail the image build if delivery, auto-delete, or Premium membership regressions return.
 RUN python -m py_compile database/auto_delete.py plugins/commands.py && \
+    python tests/test_file_delivery_recovery.py && \
     python tests/test_auto_delete_queue_throughput.py && \
     python tests/test_premium_membership_cache.py
 
