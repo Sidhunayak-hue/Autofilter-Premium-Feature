@@ -442,114 +442,240 @@ async def post_language_movie_update(bot, media_info, source_chat_id, source_mes
                     )
         return
 
-    # Series: combine every detected language that routes to the same channel
-    # into one persistent season record and one Telegram post.
-    destinations = {}
-    for language in languages:
-        chat_id = channels.get(language)
-        if not chat_id:
-            logger.info("AUTOPOST_SKIPPED reason=language_not_configured language=%s title=%r", language, base_name)
-            continue
-        destinations.setdefault(int(chat_id), set()).add(language)
-    if not destinations:
-        return
+    # Series: aggregate languages globally for this title/season before routing.
+    # Every configured destination gets the same complete language list, and each
+    # later upload edits the existing post in every affected channel.
+    global_lock_key = f"series:global:{title.casefold()}:s{season:02d}:{year}"
+    lock = _LOCKS.setdefault(global_lock_key, asyncio.Lock())
+    async with lock:
+        series_query = {
+            "content_type": "series",
+            "title": title,
+            "season": season,
+        }
+        global_docs = [item async for item in collection.find(series_query)]
 
-    for chat_id, destination_languages in destinations.items():
-        lock_key = f"series:{chat_id}:{base_name.casefold()}:s{season:02d}"
-        lock = _LOCKS.setdefault(lock_key, asyncio.Lock())
-        async with lock:
-            doc_id = lock_key
-            query = {"content_type": "series", "title": title, "season": season, "chat_id": chat_id}
-            legacy_docs = [item async for item in collection.find(query)]
-            canonical = next((item for item in legacy_docs if item.get("_id") == doc_id), None)
-            existing_docs = [item for item in legacy_docs if item.get("_id") != doc_id]
+        merged_languages = set(languages)
+        merged_sources = {source_key}
+        merged_qualities = set(qualities)
+        merged_episodes = {
+            str(ep) for ep in _extract_episodes(filename, caption)
+        }
+        for item in global_docs:
+            if item.get("language"):
+                merged_languages.update(
+                    _get_languages(str(item.get("language")))
+                    or [str(item["language"]).strip().lower()]
+                )
+            for value in item.get("languages") or []:
+                normalized = _LANGUAGE_ALIASES.get(
+                    str(value).strip().lower(), str(value).strip().lower()
+                )
+                if normalized:
+                    merged_languages.add(normalized)
+            merged_sources.update(item.get("source_keys") or [])
+            merged_qualities.update(
+                str(value).strip().lower()
+                for value in (item.get("qualities") or [])
+                if str(value).strip().lower() in _QUALITY_ORDER
+            )
+            merged_episodes.update(
+                str(ep) for ep in (item.get("episodes") or []) if str(ep).isdigit()
+            )
 
-            # Fold older per-language records into the new combined record.
-            # Keep one existing Telegram message and remove duplicate legacy posts.
-            merged_languages = set(destination_languages)
-            merged_sources = set()
-            merged_qualities = set(qualities)
-            merged_episodes = {str(ep) for ep in _extract_episodes(filename, caption)}
-            kept_message_id = (canonical or {}).get("message_id")
-            for old in legacy_docs:
-                merged_sources.update(old.get("source_keys") or [])
-                merged_qualities.update(old.get("qualities") or [])
-                merged_episodes.update(str(ep) for ep in (old.get("episodes") or []))
-                if old.get("language"):
-                    merged_languages.add(str(old["language"]).lower())
-                if not kept_message_id and old.get("message_id"):
-                    kept_message_id = old["message_id"]
+        merged_languages = {
+            _LANGUAGE_ALIASES.get(str(value).strip().lower(), str(value).strip().lower())
+            for value in merged_languages
+            if str(value).strip()
+        }
+        destination_chat_ids = sorted({
+            int(chat_id)
+            for language, chat_id in channels.items()
+            if _LANGUAGE_ALIASES.get(str(language).strip().lower())
+            in merged_languages
+        })
+        if not destination_chat_ids:
+            logger.info(
+                "AUTOPOST_SKIPPED reason=no_series_destinations title=%r season=%s languages=%s",
+                base_name, season, sorted(merged_languages),
+            )
+            return
 
-            merged_sources.add(source_key)
+        ordered_episodes = sorted(merged_episodes, key=lambda value: int(value))
+        ordered_qualities = [
+            quality for quality in _QUALITY_ORDER if quality in merged_qualities
+        ]
+        username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
+        markup = None
+        if username:
+            link_title = f"{base_name} S{season:02d}"
+            deep_link = (
+                f"https://t.me/{username}?start=getfile-"
+                f"{quote(link_title.replace(' ', '-'))}"
+            )
+            markup = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "Get Files", url=deep_link, style=ButtonStyle.PRIMARY
+                )
+            ]])
+
+        for chat_id in destination_chat_ids:
+            doc_id = f"series:{chat_id}:{base_name.casefold()}:s{season:02d}"
+            channel_query = {
+                "content_type": "series",
+                "title": title,
+                "season": season,
+                "chat_id": chat_id,
+            }
+            channel_docs = [
+                item async for item in collection.find(channel_query)
+            ]
+            canonical = next(
+                (item for item in channel_docs if item.get("_id") == doc_id),
+                None,
+            )
+            legacy_docs = [
+                item for item in channel_docs if item.get("_id") != doc_id
+            ]
+            candidates = ([canonical] if canonical else []) + legacy_docs
+            kept_message_id = next(
+                (
+                    item.get("message_id")
+                    for item in candidates
+                    if item and item.get("message_id")
+                ),
+                None,
+            )
+
+            # Preserve any channel-local metadata while forcing the global
+            # language inventory into every destination's canonical record.
+            channel_sources = set(merged_sources)
+            channel_qualities = set(ordered_qualities)
+            channel_episodes = set(ordered_episodes)
+            for item in candidates:
+                if not item:
+                    continue
+                channel_sources.update(item.get("source_keys") or [])
+                channel_qualities.update(
+                    str(value).strip().lower()
+                    for value in (item.get("qualities") or [])
+                    if str(value).strip().lower() in _QUALITY_ORDER
+                )
+                channel_episodes.update(
+                    str(ep) for ep in (item.get("episodes") or [])
+                    if str(ep).isdigit()
+                )
+
+            final_qualities = [
+                quality for quality in _QUALITY_ORDER
+                if quality in channel_qualities
+            ]
+            final_episodes = sorted(channel_episodes, key=lambda value: int(value))
             await collection.update_one(
                 {"_id": doc_id},
                 {
                     "$setOnInsert": {
                         "chat_id": chat_id,
-                        "content_type": "series", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                        "content_type": "series",
+                        "created_at": __import__("datetime").datetime.now(
+                            __import__("datetime").timezone.utc
+                        ),
                     },
-                    "$set": {"title": title, "year": year, "season": season, "message_id": kept_message_id},
-                    "$addToSet": {
-                        "source_keys": {"$each": sorted(merged_sources)},
-                        "qualities": {"$each": sorted(merged_qualities)},
-                        "episodes": {"$each": sorted(merged_episodes, key=lambda value: int(value))},
-                        "languages": {"$each": sorted(merged_languages)},
+                    "$set": {
+                        "title": title,
+                        "year": year,
+                        "season": season,
+                        "message_id": kept_message_id,
+                        "languages": sorted(merged_languages),
+                        "qualities": final_qualities,
+                        "episodes": final_episodes,
+                        "source_keys": sorted(channel_sources),
                     },
                 },
                 upsert=True,
             )
-            doc = await collection.find_one({"_id": doc_id})
-            # Remove old language-specific records and duplicate channel posts.
-            for old in existing_docs:
+
+            # Retire duplicate records/posts in this channel only.
+            for old in legacy_docs:
                 old_message_id = old.get("message_id")
-                if old_message_id and old_message_id != doc.get("message_id"):
+                if old_message_id and old_message_id != kept_message_id:
                     try:
                         await bot.delete_messages(chat_id, int(old_message_id))
-                        logger.info("AUTOPOST_LEGACY_DUPLICATE_REMOVED chat_id=%s message_id=%s title=%r",
-                            chat_id, old_message_id, base_name)
+                        logger.info(
+                            "AUTOPOST_SERIES_LEGACY_DUPLICATE_REMOVED "
+                            "chat_id=%s message_id=%s title=%r season=%s",
+                            chat_id, old_message_id, base_name, season,
+                        )
                     except Exception:
-                        logger.exception("AUTOPOST_LEGACY_DUPLICATE_REMOVE_FAILED chat_id=%s message_id=%s",
-                            chat_id, old_message_id)
+                        logger.exception(
+                            "AUTOPOST_SERIES_LEGACY_DUPLICATE_REMOVE_FAILED "
+                            "chat_id=%s message_id=%s",
+                            chat_id, old_message_id,
+                        )
                 await collection.delete_one({"_id": old["_id"]})
 
-            markup = None
-            username = str(getattr(temp, "U_NAME", "") or "").lstrip("@")
-            if username:
-                link_title = f"{base_name} S{season:02d}"
-                deep_link = f"https://t.me/{username}?start=getfile-{quote(link_title.replace(' ', '-'))}"
-                markup = InlineKeyboardMarkup([[
-                    InlineKeyboardButton("Get Files", url=deep_link, style=ButtonStyle.PRIMARY)
-                ]])
+            doc = await collection.find_one({"_id": doc_id})
             text = _post_text(doc)
             message_id = doc.get("message_id")
             if message_id:
                 try:
-                    await bot.edit_message_caption(chat_id=chat_id, message_id=int(message_id),
-                        caption=text, reply_markup=markup, parse_mode=ParseMode.HTML)
-                    logger.info("AUTOPOST_SERIES_CAPTION_UPDATED chat_id=%s message_id=%s title=%r season=%s languages=%s episodes=%s",
-                        chat_id, message_id, base_name, season, doc.get("languages"), doc.get("episodes"))
+                    await bot.edit_message_caption(
+                        chat_id=chat_id,
+                        message_id=int(message_id),
+                        caption=text,
+                        reply_markup=markup,
+                        parse_mode=ParseMode.HTML,
+                    )
+                    logger.info(
+                        "AUTOPOST_SERIES_CAPTION_UPDATED chat_id=%s message_id=%s "
+                        "title=%r season=%s languages=%s episodes=%s",
+                        chat_id, message_id, base_name, season,
+                        doc.get("languages"), doc.get("episodes"),
+                    )
                 except MessageNotModified:
                     pass
                 except Exception:
-                    # Never send a second post just because an edit failed.
-                    logger.exception("AUTOPOST_SERIES_CAPTION_EDIT_FAILED chat_id=%s message_id=%s title=%r season=%s",
-                        chat_id, message_id, base_name, season)
+                    # Do not create a duplicate if Telegram rejects an edit.
+                    logger.exception(
+                        "AUTOPOST_SERIES_CAPTION_EDIT_FAILED chat_id=%s "
+                        "message_id=%s title=%r season=%s",
+                        chat_id, message_id, base_name, season,
+                    )
                 continue
 
             try:
                 sent = await _send_poster_post(bot, chat_id, doc, text, markup)
-                await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
-                logger.info("AUTOPOST_SERIES_SENT chat_id=%s message_id=%s title=%r season=%s languages=%s episodes=%s",
-                    chat_id, sent.id, base_name, season, doc.get("languages"), doc.get("episodes"))
+                await collection.update_one(
+                    {"_id": doc_id},
+                    {"$set": {"message_id": sent.id, "chat_id": chat_id}},
+                )
+                logger.info(
+                    "AUTOPOST_SERIES_SENT chat_id=%s message_id=%s title=%r "
+                    "season=%s languages=%s episodes=%s",
+                    chat_id, sent.id, base_name, season,
+                    doc.get("languages"), doc.get("episodes"),
+                )
             except FloodWait as exc:
                 await asyncio.sleep(int(getattr(exc, "value", 5)) + 1)
                 try:
                     sent = await _send_poster_post(bot, chat_id, doc, text, markup)
-                    await collection.update_one({"_id": doc_id}, {"$set": {"message_id": sent.id, "chat_id": chat_id}})
-                    logger.info("AUTOPOST_SERIES_SENT chat_id=%s message_id=%s title=%r season=%s retry=true",
-                        chat_id, sent.id, base_name, season)
+                    await collection.update_one(
+                        {"_id": doc_id},
+                        {"$set": {"message_id": sent.id, "chat_id": chat_id}},
+                    )
+                    logger.info(
+                        "AUTOPOST_SERIES_SENT chat_id=%s message_id=%s "
+                        "title=%r season=%s retry=true",
+                        chat_id, sent.id, base_name, season,
+                    )
                 except Exception:
-                    logger.exception("AUTOPOST_SERIES_FAILED chat_id=%s title=%r season=%s retry=true", chat_id, base_name, season)
+                    logger.exception(
+                        "AUTOPOST_SERIES_FAILED chat_id=%s title=%r "
+                        "season=%s retry=true",
+                        chat_id, base_name, season,
+                    )
             except Exception:
-                logger.exception("AUTOPOST_SERIES_FAILED chat_id=%s title=%r season=%s", chat_id, base_name, season)
-
+                logger.exception(
+                    "AUTOPOST_SERIES_FAILED chat_id=%s title=%r season=%s",
+                    chat_id, base_name, season,
+                )
