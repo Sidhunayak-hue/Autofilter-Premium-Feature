@@ -50,6 +50,17 @@ class AutoDeleteQueueThroughputTests(unittest.TestCase):
         self.assertIn("_NOTICE_CLEANUP_TASKS.add", scheduler_text)
         self.assertIn("task.add_done_callback", scheduler_text)
 
+    def test_unchanged_telegram_notices_are_treated_as_success(self):
+        worker_text = ast.unparse(self.functions["run_auto_delete_worker"])
+        self.assertGreaterEqual(worker_text.count("MessageNotModified"), 3)
+        imports = [
+            node.module
+            for node in self.tree.body
+            if isinstance(node, ast.ImportFrom)
+        ]
+        self.assertIn("pyrogram.errors", imports)
+
+
     def test_countdown_update_and_delete_retry_paths_remain_present(self):
         worker_text = ast.unparse(self.functions["run_auto_delete_worker"])
         self.assertIn("next_update_at", worker_text)
