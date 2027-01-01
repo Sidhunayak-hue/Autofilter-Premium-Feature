@@ -56,6 +56,36 @@ async def _delete_ids_strict(client, chat_id, message_ids):
     return remaining
 
 
+_NOTICE_CLEANUP_TASKS = set()
+
+
+async def _delete_notice_after_delay(client, chat_id, notice_id, job_id):
+    """Delete the completion notice later without blocking the job queue."""
+    try:
+        await asyncio.sleep(5)
+        await client.delete_messages(chat_id, [int(notice_id)])
+        logger.info(
+            "AUTO_DELETE_NOTICE_REMOVED job=%s chat=%s notice=%s",
+            job_id, chat_id, notice_id,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception(
+            "AUTO_DELETE_NOTICE_CLEANUP_FAILED job=%s chat=%s notice=%s",
+            job_id, chat_id, notice_id,
+        )
+
+
+def _schedule_notice_cleanup(client, chat_id, notice_id, job_id):
+    """Keep delayed notice cleanup alive while the worker handles other jobs."""
+    task = asyncio.create_task(
+        _delete_notice_after_delay(client, chat_id, notice_id, job_id)
+    )
+    _NOTICE_CLEANUP_TASKS.add(task)
+    task.add_done_callback(_NOTICE_CLEANUP_TASKS.discard)
+
+
 async def run_auto_delete_worker(client):
     """Resume persisted deletion jobs and retry every message until removed."""
     collection = db.db["auto_delete_jobs"]
@@ -177,8 +207,9 @@ async def run_auto_delete_worker(client):
                                 or "<b>Your file was successfully deleted.</b>",
                                 parse_mode=enums.ParseMode.HTML,
                             )
-                            await asyncio.sleep(5)
-                            await notice.delete()
+                            _schedule_notice_cleanup(
+                                client, chat_id, int(notice_id), job["_id"]
+                            )
                     except Exception:
                         logger.exception(
                             "AUTO_DELETE_NOTICE_CLEANUP_FAILED job=%s", job["_id"]
