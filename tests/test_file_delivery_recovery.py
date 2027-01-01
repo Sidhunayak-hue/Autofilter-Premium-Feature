@@ -18,11 +18,16 @@ def _function_node(source, name):
     raise AssertionError(f"{name} not found")
 
 
-def _load_send_helper(get_file_details):
+def _load_send_helper(get_file_details, *, multiple_db=False, media2=None):
     source = COMMANDS.read_text(encoding="utf-8")
     node = _function_node(source, "_send_indexed_media")
     module = ast.Module(body=[node], type_ignores=[])
-    namespace = {"get_file_details": get_file_details, "logger": logging.getLogger("delivery-test")}
+    namespace = {
+        "get_file_details": get_file_details,
+        "logger": logging.getLogger("delivery-test"),
+        "MULTIPLE_DB": multiple_db,
+        "Media2": media2,
+    }
     exec(compile(module, str(COMMANDS), "exec"), namespace)
     return namespace["_send_indexed_media"]
 
@@ -42,6 +47,24 @@ class FakeClient:
     async def copy_message(self, **kwargs):
         self.copy_calls.append(kwargs)
         return "copied-message"
+
+
+class FakeQuery:
+    def __init__(self, records):
+        self.records = records
+
+    async def to_list(self, length=1):
+        return self.records[:length]
+
+
+class FakeMediaModel:
+    def __init__(self, records):
+        self.records = records
+        self.queries = []
+
+    def find(self, query):
+        self.queries.append(query)
+        return FakeQuery(self.records)
 
 
 class FileDeliveryRecoveryTests(unittest.TestCase):
@@ -94,6 +117,22 @@ class FileDeliveryRecoveryTests(unittest.TestCase):
         self.assertEqual(result, "copied-message")
         self.assertEqual(client.copy_calls[0]["from_chat_id"], -100456)
         self.assertEqual(client.copy_calls[0]["message_id"], 789)
+
+    def test_cached_failure_checks_secondary_db_for_source_metadata(self):
+        async def lookup(_file_id):
+            return [SimpleNamespace(source_chat_id=None, source_message_id=None)]
+
+        secondary = FakeMediaModel([
+            SimpleNamespace(source_chat_id=-100789, source_message_id=987)
+        ])
+        client = FakeClient(RuntimeError("MEDIA_EMPTY"))
+        send = _load_send_helper(lookup, multiple_db=True, media2=secondary)
+        result = asyncio.run(send(client, 123, "file-a", None))
+
+        self.assertEqual(result, "copied-message")
+        self.assertEqual(secondary.queries, [{"file_id": "file-a"}])
+        self.assertEqual(client.copy_calls[0]["from_chat_id"], -100789)
+        self.assertEqual(client.copy_calls[0]["message_id"], 987)
 
     def test_cached_failure_without_any_source_reference_preserves_original_error(self):
         async def lookup(_file_id):
