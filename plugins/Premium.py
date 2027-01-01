@@ -25,7 +25,7 @@ from database.poster_db import find_poster_record
 from database.title_corrections import resolve_title_correction, resolve_verified_alias, normalize_title_key, rebuild_search_query
 import asyncio
 import difflib
-from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_language, extract_requested_season, matches_requested_title_year, matches_catalogue_entry_identity, is_plausible_release_year, compact_title_key, normalize_search_title_query
+from database.search_query_utils import extract_multi_season_request, extract_requested_release_year, extract_requested_language, extract_requested_season, matches_requested_title_year, matches_catalogue_entry_identity, is_plausible_release_year, compact_title_key, normalize_search_title_query, is_exact_numbered_movie_title
 from database.series_quality_utils import select_episode_quality_fallback
 import html
 import hashlib
@@ -5127,24 +5127,65 @@ async def auto_filter(
                             requested_seasons, search,
                         )
                     else:
-                        # Preserve the existing strict single-season behavior.
+                        # Preserve strict season handling, but disambiguate the
+                        # legacy bare-number shorthand against the indexed files.
+                        # A sequel such as "Jailer 2" must remain a movie title
+                        # when the DB contains an exact non-episodic title match.
                         requested_season = extract_requested_season(search)
                         if requested_season is not None:
-                            # Explicit S02/Season 2 markers are removed by the
-                            # normal stripper. Also remove a plain trailing season
-                            # number ("Vadhandhi 2") without touching years or
-                            # quality labels.
-                            season_stripped = _strip_season_tokens(search)
-                            if season_stripped == search:
-                                season_stripped = re.sub(
-                                    r"\s+(?:0*[1-9]|1[0-9]|20)$", "", search,
-                                    flags=re.IGNORECASE,
-                                ).strip()
-                            search = season_stripped or search
-                            logger.info(
-                                "Explicit season request detected: season=%d title_query=%r",
-                                requested_season, search,
+                            bare_number_match = re.search(
+                                r"\s+(?:0*[1-9]|1[0-9]|20)$", search
                             )
+                            explicit_season_marker = re.search(
+                                r"(?<![A-Z0-9])(?:S\s*0*(?:1[0-9]|20|[1-9])|Season\s*0*(?:1[0-9]|20|[1-9]))(?![A-Z0-9])",
+                                search, re.IGNORECASE,
+                            )
+                            numbered_movie_candidates = []
+                            if bare_number_match and not explicit_season_marker:
+                                numbered_title = search
+                                base_title = search[:bare_number_match.start()].strip()
+                                if base_title:
+                                    numbered_movie_candidates = await _fetch_candidate_files(
+                                        message.chat.id,
+                                        base_title,
+                                        strict_season=None,
+                                    )
+                                    exact_numbered_movie = any(
+                                        is_exact_numbered_movie_title(
+                                            numbered_title,
+                                            parse_file_entry(candidate).get("title"),
+                                            _extract_file_season(candidate),
+                                        )
+                                        for candidate in numbered_movie_candidates
+                                    )
+                                    if exact_numbered_movie:
+                                        requested_season = None
+                                        _cache_set(
+                                            BASE_SEARCH_POOL_CACHE,
+                                            key,
+                                            numbered_movie_candidates,
+                                        )
+                                        logger.info(
+                                            "NUMBERED_MOVIE_SEASON_DISAMBIGUATION query=%r base_query=%r candidates=%d action=preserve_movie_title",
+                                            numbered_title, base_title,
+                                            len(numbered_movie_candidates),
+                                        )
+                            if requested_season is not None:
+                                # Explicit S02/Season 2 markers are removed by
+                                # the normal stripper. Keep the historical bare
+                                # trailing-number shorthand when no exact movie
+                                # title exists in the candidate pool.
+                                season_stripped = _strip_season_tokens(search)
+                                if season_stripped == search:
+                                    season_stripped = re.sub(
+                                        r"\s+(?:0*[1-9]|1[0-9]|20)$", "", search,
+                                        flags=re.IGNORECASE,
+                                    ).strip()
+                                search = season_stripped or search
+                                logger.info(
+                                    "Explicit season request detected: season=%d title_query=%r",
+                                    requested_season, search,
+                                )
 
                     try:
                         settings = await get_settings(message.chat.id) or {}
