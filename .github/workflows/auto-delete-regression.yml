@@ -1,6 +1,9 @@
 name: Auto-delete queue regression
 
 on:
+  push:
+    branches:
+      - "fix/auto-delete-queue-throughput"
   pull_request:
     paths:
       - "database/auto_delete.py"
