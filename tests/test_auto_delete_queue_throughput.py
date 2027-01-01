@@ -25,7 +25,7 @@ class AutoDeleteQueueThroughputTests(unittest.TestCase):
         self.assertIn("_schedule_notice_cleanup", worker_text)
         self.assertLess(
             worker_text.index("_schedule_notice_cleanup"),
-            worker_text.index('collection.delete_one({"_id": job["_id"]})'),
+            worker_text.index("collection.delete_one"),
         )
 
         notice_branch = next(
