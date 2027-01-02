@@ -66,6 +66,24 @@ def _trending_day_key():
     return datetime.now(TRENDING_TZ).strftime("%Y-%m-%d")
 
 
+_BACKGROUND_TASKS = set()
+
+
+async def _run_background_task(coro, label: str):
+    try:
+        await coro
+    except Exception:
+        logger.exception("Background task failed: %s", label)
+
+
+def _schedule_background(coro, label: str):
+    """Run non-critical analytics writes without delaying a user's search reply."""
+    task = asyncio.create_task(_run_background_task(coro, label))
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
+
+
 async def record_trending_search(query_text: str):
     """Count every actual search attempt, including searches with zero results."""
     query = re.sub(r"\s+", " ", str(query_text or "")).strip()
@@ -2791,7 +2809,7 @@ async def give_filter(client, message):
             except Exception:
                 pass
     if message.from_user:
-        await mdb.update_top_messages(message.from_user.id, message.text)
+        _schedule_background(mdb.update_top_messages(message.from_user.id, message.text), "update_top_messages")
     if message.chat.id != SUPPORT_CHAT_ID:
         settings = await get_settings(message.chat.id)
         try:
@@ -2801,13 +2819,13 @@ async def give_filter(client, message):
                         return
                     return await message.delete()
                 # Count this group search in the shared daily trending collection.
-                await record_trending_search(message.text)
+                _schedule_background(record_trending_search(message.text), "record_trending_search")
                 await auto_filter(client, message)
         except KeyError:
             pass
     else:
         search = message.text
-        await record_trending_search(search)
+        _schedule_background(record_trending_search(search), "record_trending_search")
         _, _, total_results = await get_search_results(chat_id=message.chat.id, query=search.lower(), offset=0, filter=True)
         if total_results == 0:
             return
@@ -2879,7 +2897,7 @@ async def run_trending_search(client, query):
         await query.answer("Searching…")
         search_message = await query.message.reply_text(search_text)
         # A trending-button click launches a fresh search event.
-        await record_trending_search(search_text)
+        _schedule_background(record_trending_search(search_text), "record_trending_search")
         await auto_filter(client, search_message)
     except Exception as e:
         logger.exception("Trending search callback failed: %s", e)
@@ -2907,11 +2925,11 @@ async def pm_text(bot, message):
         return
     try:
         if user_id:
-            await mdb.update_top_messages(user_id, content)
+            _schedule_background(mdb.update_top_messages(user_id, content), "update_top_messages")
         pm_search = await db.pm_search_status(bot_id)
         if pm_search:
             # Count private-chat searches in the same collection used by every group.
-            await record_trending_search(content)
+            _schedule_background(record_trending_search(content), "record_trending_search")
             await auto_filter(bot, message)
         else:
             await message.reply_text(
