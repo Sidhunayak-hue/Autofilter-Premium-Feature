@@ -94,9 +94,8 @@ class SearchMetadataFalseNegativeTests(unittest.TestCase):
 
 class ActivePremiumSearchWiringTests(unittest.TestCase):
     def test_bro_is_not_removed_as_conversational_noise(self):
-        source = (ROOT / "plugins" / "Premium.py").read_text(encoding="utf-8")
-        self.assertIn("|movie(s)?|new|latest|helo|that|find|dubbed|link|", source)
-        self.assertNotRegex(source, r"\|latest\|bro\|bruh\|broh\|")
+        self.assertEqual(normalize_search_title_query("Bro"), "bro")
+        self.assertEqual(normalize_search_title_query("Bro 2026"), "bro")
 
     def test_active_premium_handler_uses_shared_normalizer_and_year_rescue(self):
         source = (ROOT / "plugins" / "Premium.py").read_text(encoding="utf-8")
