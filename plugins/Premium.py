@@ -1609,37 +1609,42 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     # matches can still open directly.
     query_norm = simplify_search_query(query_text)
     query_word_count = len(query_norm.split())
-    single_entry_title = simplify_search_query(
-        entries[0].get("title") or entries[0].get("label") or ""
-    ) if len(entries) == 1 else ""
-    single_entry_year = str(entries[0].get("year") or "").strip() if len(entries) == 1 else ""
-    single_entry_identity = simplify_search_query(
-        f"{entries[0].get('title') or entries[0].get('label') or ''} {single_entry_year}"
-    ) if len(entries) == 1 else ""
-    single_entry_exact = bool(
-        query_norm and (
-            single_entry_title == query_norm
-            or compact_title_key(single_entry_title) == compact_title_key(query_norm)
+    best_entry = entries[0]
+    best_title = str(best_entry.get("title") or best_entry.get("label") or "")
+    best_title_norm = simplify_search_query(best_title)
+    best_year = str(best_entry.get("year") or "").strip()
+    query_year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", str(query_text or ""))
+    query_year = query_year_match.group(1) if query_year_match else ""
+    query_title_text = (
+        re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", str(query_text or ""))
+        if query_year else str(query_text or "")
+    )
+    query_title_norm = simplify_search_query(query_title_text)
+    exact_title_match = bool(
+        query_title_norm and (
+            best_title_norm == query_title_norm
+            or compact_title_key(best_title_norm) == compact_title_key(query_title_norm)
         )
     )
-    single_entry_exact_with_year = bool(
-        query_norm and (
-            single_entry_identity == query_norm
-            or compact_title_key(single_entry_identity) == compact_title_key(query_norm)
-        )
+    exact_identity_match = bool(
+        exact_title_match and query_year and best_year == query_year
     )
+    same_title_entries = [
+        entry for entry in entries
+        if simplify_search_query(entry.get("title") or entry.get("label") or "") == best_title_norm
+    ]
+    unambiguous_exact_title = bool(
+        exact_title_match and not query_year and len(same_title_entries) == 1
+    )
+    exact_catalogue_match = exact_identity_match or unambiguous_exact_title
 
-    # Keep short searches (one or two words) in the title picker even when
-    # the first parsed entry is an exact match. Short names such as "Earth"
-    # can also be prefixes/parts of other catalogue titles, so auto-opening
-    # the sole first-page match can hide valid alternatives from the user.
-    # Longer, fully specified titles retain the existing direct-open behavior.
-    if len(entries) == 1 and query_word_count > 2 and (
-        single_entry_exact
-        or single_entry_exact_with_year
-        or clear_best_match
+    # An exact title+year identity wins over weaker fuzzy alternatives. If
+    # the user omitted the year, auto-open only when that exact title has one
+    # catalogue identity; multiple releases with the same title stay ambiguous.
+    # Preserve the existing conservative best-match rule for non-exact searches.
+    if exact_catalogue_match or (
+        len(entries) == 1 and query_word_count > 2 and clear_best_match
     ):
-        best_entry = entries[0]
 
         if best_entry.get("type") == "series":
             await message.reply_text(
