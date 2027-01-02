@@ -5288,22 +5288,18 @@ async def auto_filter(
                     poster_task = asyncio.create_task(get_search_poster_url(search))
                     candidate_started = time.perf_counter()
                     search_issue_context = {}
-                    files, offset, total_results = await get_ordered_page_files(
-                        message.chat.id,
-                        db_search,
-                        offset=0,
-                        settings=settings,
-                        cache_key=cache_key,
-                        strict_season=requested_season,
-                        issue_context=search_issue_context,
-                    )
-                    # Keep the complete DB candidate pool for title grouping. The
-                    # paginated first page can contain only one franchise entry (e.g.
-                    # Jurassic Park 1993) while later pages contain its sequels.
+                    # Fetch the full candidate pool once, then derive the first
+                    # page from that same pool. Previously the page helper fetched
+                    # it once and the following full-pool fetch repeated every DB
+                    # variant and fuzzy fallback when the first search returned no
+                    # files (empty pools are intentionally not cached).
                     candidate_pool = await _fetch_candidate_files(
                         message.chat.id, db_search, key=key,
                         strict_season=requested_season,
                         issue_context=search_issue_context,
+                    )
+                    files, offset, total_results = _paginate_files(
+                        candidate_pool, 0, settings
                     )
                     fuzzy_title = str(search_issue_context.get("fuzzy_title") or "").strip()
                     if fuzzy_title and normalize_title_key(fuzzy_title) != normalize_title_key(correction_query):
