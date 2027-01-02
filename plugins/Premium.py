@@ -5095,7 +5095,7 @@ async def auto_filter(
                     find = search.split(" ")
                     search = ""
                     removes = [
-                        "in", "upload", "series", "full", "web", "tv",
+                        "upload", "series", "full", "web", "tv",
                         "horror", "thriller", "mystery", "print", "file",
                         "telugu", "tel", "tamil", "tam", "malayalam", "mal",
                         "kannada", "kan", "english", "eng", "hindi", "hin",
