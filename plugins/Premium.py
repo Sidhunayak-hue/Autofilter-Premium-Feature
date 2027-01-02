@@ -1613,10 +1613,10 @@ async def maybe_show_simplified_picker(client, message, query_text: str, files: 
     best_title = str(best_entry.get("title") or best_entry.get("label") or "")
     best_title_norm = simplify_search_query(best_title)
     best_year = str(best_entry.get("year") or "").strip()
-    query_year_match = re.search(r"(?<!\\d)((?:19|20)\\d{2})(?!\\d)", str(query_text or ""))
+    query_year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(query_text or ""))
     query_year = query_year_match.group(1) if query_year_match else ""
     query_title_text = (
-        re.sub(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)", " ", str(query_text or ""))
+        re.sub(r"(?<!\d)(?:19|20)\d{2}(?!\d)", " ", str(query_text or ""))
         if query_year else str(query_text or "")
     )
     query_title_norm = simplify_search_query(query_title_text)
