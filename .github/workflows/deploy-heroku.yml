@@ -18,9 +18,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Install Heroku CLI
+        run: |
+          curl -fsSL https://cli-assets.heroku.com/install.sh | sh
+          heroku --version
+
       - name: Deploy application
         uses: akhileshns/heroku-deploy@v3.14.15
         with:
           heroku_api_key: ${{ secrets.HEROKU_API_KEY }}
           heroku_app_name: demo-filter-bot
           heroku_email: ${{ secrets.HEROKU_EMAIL }}
+          dontautocreate: true
