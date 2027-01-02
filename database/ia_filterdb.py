@@ -103,7 +103,7 @@ SEARCH_NOISE_WORDS = {
     "brrip", "bdrip", "hdrip",
     "ofcl", "official", "movie",
     "movies", "series", "with",
-    "and", "in"
+    "in"
 }
 
 
